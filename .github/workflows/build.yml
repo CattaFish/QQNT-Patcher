@@ -1,11 +1,16 @@
 name: Build QQNT Patch & Signature Killer
 
 on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - '**.md'
   workflow_dispatch:
     inputs:
       apk_url:
-        description: '官方原版 QQ.apk 直链下载 URL'
-        required: true
+        description: '官方原版 QQ.apk 直链下载 URL（留空则自动从 qqDecoder 获取最新地址）'
+        required: false
         type: string
       signer:
         description: '签名模式 (killer=免Root去签 / debug=纯净签名 / none=免签)'
@@ -16,6 +21,23 @@ on:
           - killer
           - debug
           - none
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
+
+env:
+  QQ_DECODER_LATEST_URL: https://raw.githubusercontent.com/CattaFish/qqDecoder/main/data/telegram_android_latest_version.txt
+  TOOLS_SPEC: |
+    baksmali.jar https://bitbucket.org/JesusFreke/smali/downloads/baksmali-2.5.2.jar
+    smali.jar https://bitbucket.org/JesusFreke/smali/downloads/smali-2.5.2.jar
+    dexlib2.jar https://repo1.maven.org/maven2/org/smali/dexlib2/2.5.2/dexlib2-2.5.2.jar
+    guava.jar https://repo1.maven.org/maven2/com/google/guava/guava/18.0/guava-18.0.jar
+    bsh.aar https://repo1.maven.org/maven2/io/github/copylibs/beanshell-android-lambda/3.0.0.beta10/beanshell-android-lambda-3.0.0.beta10.aar
+    dx.jar https://repo1.maven.org/maven2/com/jakewharton/android/repackaged/dalvik-dx/9.0.0_r3/dalvik-dx-9.0.0_r3.jar
+    protobuf.jar https://repo1.maven.org/maven2/com/google/protobuf/protobuf-java/3.25.3/protobuf-java-3.25.3.jar
+    android.jar https://raw.githubusercontent.com/Sable/android-platforms/master/android-30/android.jar
+    arsclib.jar https://repo1.maven.org/maven2/io/github/reandroid/ARSCLib/1.4.0/ARSCLib-1.4.0.jar
 
 jobs:
   build:
@@ -33,20 +55,130 @@ jobs:
           repository: 'HSSkyBoy/NeoApk'
           path: 'NeoApk'
 
-      - name: 3. Setup Java 17
+      - name: 3. 解析构建参数与上游原包地址
+        id: resolve
+        env:
+          INPUT_APK_URL: ${{ github.event.inputs.apk_url }}
+          INPUT_SIGNER: ${{ github.event.inputs.signer }}
+        run: |
+          python3 - << 'PYEOF'
+          import hashlib
+          import os
+          import re
+          import subprocess
+          import urllib.request
+
+          def set_output(k, v):
+              with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+                  f.write(f"{k}={v}\n")
+
+          signer = (os.environ.get("INPUT_SIGNER") or "").strip() or "killer"
+          if signer not in ("killer", "debug", "none"):
+              raise SystemExit(f"Unsupported signer: {signer}")
+
+          apk_url = (os.environ.get("INPUT_APK_URL") or "").strip()
+          qq_version = ""
+
+          if not apk_url:
+              latest_txt_url = os.environ["QQ_DECODER_LATEST_URL"]
+              last_err = None
+              raw_text = ""
+              for _ in range(3):
+                  try:
+                      req = urllib.request.Request(
+                          latest_txt_url,
+                          headers={"User-Agent": "QQNT-Patcher-CI"}
+                      )
+                      with urllib.request.urlopen(req, timeout=15) as resp:
+                          raw_text = resp.read().decode("utf-8", errors="ignore")
+                      break
+                  except Exception as e:
+                      last_err = e
+              if not raw_text:
+                  raise SystemExit(f"Failed to fetch latest QQ URL from {latest_txt_url}: {last_err}")
+
+              lines = [ln.strip() for ln in raw_text.splitlines() if ln.strip()]
+              for ln in lines:
+                  if ln.startswith(("http://", "https://")) and not apk_url:
+                      apk_url = ln
+                  elif not qq_version:
+                      qq_version = ln
+              if not apk_url:
+                  raise SystemExit(f"No APK URL found in {latest_txt_url}:\n{raw_text}")
+
+          if not qq_version:
+              m = re.search(r'(\d+\.\d+\.\d+\.\d+)', apk_url)
+              qq_version = m.group(1) if m else "custom"
+
+          # Inspect remote HTTP HEAD metadata so QQ.apk cache key invalidates if the remote binary changes
+          head_fp = ""
+          try:
+              res = subprocess.run(
+                  ["curl", "-fsSLI", "--retry", "2", "--max-time", "10", apk_url],
+                  capture_output=True, text=True, check=False
+              )
+              if res.returncode == 0 and res.stdout:
+                  hdrs = {}
+                  for ln in res.stdout.splitlines():
+                      if ln.upper().startswith("HTTP/"):
+                          hdrs.clear()
+                      elif ":" in ln:
+                          k, v = ln.split(":", 1)
+                          hdrs[k.strip().lower()] = v.strip()
+                  head_fp = "|".join([
+                      hdrs.get("etag", ""),
+                      hdrs.get("last-modified", ""),
+                      hdrs.get("content-length", ""),
+                      hdrs.get("x-cos-meta-md5", ""),
+                  ])
+          except Exception:
+              pass
+
+          apk_cache_key = hashlib.sha256(f"{apk_url}|{head_fp}".encode("utf-8")).hexdigest()[:16]
+          neoapk_commit = subprocess.check_output(["git", "-C", "NeoApk", "rev-parse", "HEAD"], text=True).strip()
+          tools_hash = hashlib.sha256(os.environ["TOOLS_SPEC"].strip().encode("utf-8")).hexdigest()[:16]
+
+          print(f"signer={signer}")
+          print(f"qq_version={qq_version}")
+          print(f"apk_url={apk_url}")
+          print(f"apk_cache_key={apk_cache_key}")
+          print(f"neoapk_commit={neoapk_commit}")
+          print(f"tools_hash={tools_hash}")
+
+          set_output("signer", signer)
+          set_output("qq_version", qq_version)
+          set_output("apk_url", apk_url)
+          set_output("apk_cache_key", apk_cache_key)
+          set_output("neoapk_commit", neoapk_commit)
+          set_output("tools_hash", tools_hash)
+          PYEOF
+
+      - name: 4. Setup Java 17
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: 4. Setup Android SDK & NDK
-        run: |
-          yes | ${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager --licenses >/dev/null || true
-          ${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager --install "build-tools;34.0.0" "platforms;android-34" "ndk;27.0.11902837" >/dev/null || true
-          echo "${ANDROID_HOME}/build-tools/34.0.0" >> $GITHUB_PATH
-          echo "${ANDROID_HOME}/platform-tools" >> $GITHUB_PATH
+      - name: 5. 缓存 NeoApk 构建产物
+        id: cache-neoapk
+        uses: actions/cache@v4
+        with:
+          path: qqPatch/tools/neoapk.jar
+          key: ${{ runner.os }}-neoapk-jar-v1-${{ steps.resolve.outputs.neoapk_commit }}
 
-      - name: 5. 编译 NeoApk (单体 JAR 产物)
+      - name: 6. 缓存 NeoApk Gradle 依赖
+        if: steps.cache-neoapk.outputs.cache-hit != 'true'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-neoapk-gradle-v1-${{ hashFiles('NeoApk/**/*.gradle*', 'NeoApk/gradle/wrapper/**') }}
+          restore-keys: |
+            ${{ runner.os }}-neoapk-gradle-v1-
+
+      - name: 7. 编译 NeoApk (单体 JAR 产物)
+        if: steps.cache-neoapk.outputs.cache-hit != 'true'
         run: |
           cd NeoApk
           cat << 'GRADLE_EOF' >> build.gradle.kts
@@ -71,7 +203,43 @@ jobs:
           mkdir -p ../qqPatch/tools
           cp build/libs/NeoApk-*-all.jar ../qqPatch/tools/neoapk.jar
 
-      - name: 6. 确保 xHook 源码就绪
+      - name: 8. 缓存 killer_native (libzcraft.so)
+        id: cache-killer-native
+        uses: actions/cache@v4
+        with:
+          path: |
+            qqPatch/tools/killer_lib/arm64-v8a/libzcraft.so
+            qqPatch/tools/killer_lib/armeabi-v7a/libzcraft.so
+            qqPatch/tools/killer_lib/x86/libzcraft.so
+            qqPatch/tools/killer_lib/x86_64/libzcraft.so
+          key: ${{ runner.os }}-killer-native-v1-${{ hashFiles('qqPatch/killer_native/**') }}
+
+      - name: 9. Setup Android SDK & NDK
+        run: |
+          SDKM=$(command -v sdkmanager || find "${ANDROID_HOME}/cmdline-tools" -maxdepth 3 -name sdkmanager -type f 2>/dev/null | head -n 1 || true)
+          PKGS=()
+          if [ ! -d "${ANDROID_HOME}/build-tools/34.0.0" ]; then
+            PKGS+=("build-tools;34.0.0")
+          fi
+          if [ "${{ steps.cache-killer-native.outputs.cache-hit }}" != "true" ] && [ ! -d "${ANDROID_HOME}/ndk/27.0.11902837" ]; then
+            PKGS+=("ndk;27.0.11902837")
+          fi
+          if [ "${#PKGS[@]}" -gt 0 ]; then
+            if [ -z "$SDKM" ]; then
+              echo "Error: sdkmanager not found under ANDROID_HOME=$ANDROID_HOME" >&2
+              exit 1
+            fi
+            echo "Installing Android SDK packages: ${PKGS[*]}"
+            yes | "$SDKM" --licenses >/dev/null || true
+            "$SDKM" --install "${PKGS[@]}" >/dev/null
+          else
+            echo "Required Android SDK/NDK components already present."
+          fi
+          echo "${ANDROID_HOME}/build-tools/34.0.0" >> "$GITHUB_PATH"
+          echo "${ANDROID_HOME}/platform-tools" >> "$GITHUB_PATH"
+
+      - name: 10. 确保 xHook 源码就绪
+        if: steps.cache-killer-native.outputs.cache-hit != 'true'
         run: |
           cd qqPatch/killer_native
           if [ ! -f xhook.c ]; then
@@ -86,7 +254,8 @@ jobs:
           fi
           ls -la
 
-      - name: 7. 编译 killer_native (libzcraft.so, 4 ABI)
+      - name: 11. 编译 killer_native (libzcraft.so, 4 ABI)
+        if: steps.cache-killer-native.outputs.cache-hit != 'true'
         run: |
           cd qqPatch
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.0.11902837"
@@ -95,48 +264,163 @@ jobs:
             cmake -S killer_native -B build_native/$ABI \
               -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
               -DANDROID_ABI=$ABI -DANDROID_PLATFORM=android-21 -DCMAKE_BUILD_TYPE=Release
-            cmake --build build_native/$ABI
+            cmake --build build_native/$ABI --parallel
             mkdir -p tools/killer_lib/$ABI
             cp build_native/$ABI/libzcraft.so tools/killer_lib/$ABI/libzcraft.so
           done
           ls -la tools/killer_lib/*/
 
-      - name: 8. 下载基础组件 (内联，替代 setup_tools.sh)
+      - name: 12. 缓存基础组件与调试签名密钥
+        id: cache-tools
+        uses: actions/cache@v4
+        with:
+          path: |
+            qqPatch/tools/baksmali.jar
+            qqPatch/tools/smali.jar
+            qqPatch/tools/dexlib2.jar
+            qqPatch/tools/guava.jar
+            qqPatch/tools/bsh.jar
+            qqPatch/tools/dx.jar
+            qqPatch/tools/protobuf.jar
+            qqPatch/tools/android.jar
+            qqPatch/tools/arsclib.jar
+            qqPatch/tools/debug.keystore
+          key: ${{ runner.os }}-tools-jars-v1-${{ steps.resolve.outputs.tools_hash }}
+
+      - name: 13. 下载基础组件与初始化调试密钥
+        if: steps.cache-tools.outputs.cache-hit != 'true'
+        run: |
+          python3 - << 'PYEOF'
+          import concurrent.futures
+          import os
+          import subprocess
+          import zipfile
+
+          tools_dir = os.path.join("qqPatch", "tools")
+          os.makedirs(tools_dir, exist_ok=True)
+
+          items = []
+          for line in os.environ["TOOLS_SPEC"].splitlines():
+              line = line.strip()
+              if not line:
+                  continue
+              name, url = line.split(None, 1)
+              items.append((name, url))
+
+          def download(item):
+              name, url = item
+              dst = os.path.join(tools_dir, name)
+              print(f"Downloading {name} <- {url}")
+              subprocess.run(
+                  ["curl", "-fL", "--retry", "3", "--retry-delay", "2", "-sS", "-o", dst, url],
+                  check=True
+              )
+              if name == "bsh.aar":
+                  bsh_jar = os.path.join(tools_dir, "bsh.jar")
+                  with zipfile.ZipFile(dst, "r") as zf:
+                      with open(bsh_jar, "wb") as out:
+                          out.write(zf.read("classes.jar"))
+                  os.remove(dst)
+
+          with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+              list(pool.map(download, items))
+
+          ks = os.path.join(tools_dir, "debug.keystore")
+          if not os.path.exists(ks):
+              subprocess.run([
+                  "keytool", "-genkeypair", "-v",
+                  "-keystore", ks,
+                  "-alias", "androiddebugkey",
+                  "-keyalg", "RSA", "-keysize", "2048", "-validity", "10000",
+                  "-storepass", "android", "-keypass", "android",
+                  "-dname", "CN=Android Debug,O=Android,C=US",
+              ], check=True)
+          PYEOF
+          ls -la qqPatch/tools/
+
+      - name: 14. 缓存官方原版 QQ.apk
+        id: cache-qq-apk
+        uses: actions/cache@v4
+        with:
+          path: qqPatch/QQ.apk
+          key: ${{ runner.os }}-qq-apk-v1-${{ steps.resolve.outputs.apk_cache_key }}
+
+      - name: 15. 下载并校验官方原版 QQ
+        env:
+          APK_URL: ${{ steps.resolve.outputs.apk_url }}
         run: |
           cd qqPatch
-          mkdir -p tools
-          curl -fL --retry 3 -o tools/baksmali.jar  https://bitbucket.org/JesusFreke/smali/downloads/baksmali-2.5.2.jar
-          curl -fL --retry 3 -o tools/smali.jar     https://bitbucket.org/JesusFreke/smali/downloads/smali-2.5.2.jar
-          curl -fL --retry 3 -o tools/dexlib2.jar   https://repo1.maven.org/maven2/org/smali/dexlib2/2.5.2/dexlib2-2.5.2.jar
-          curl -fL --retry 3 -o tools/guava.jar     https://repo1.maven.org/maven2/com/google/guava/guava/18.0/guava-18.0.jar
-          curl -fL --retry 3 -o tools/bsh.aar       https://repo1.maven.org/maven2/io/github/copylibs/beanshell-android-lambda/3.0.0.beta10/beanshell-android-lambda-3.0.0.beta10.aar
-          python3 -c "import zipfile, os; open('tools/bsh.jar','wb').write(zipfile.ZipFile('tools/bsh.aar').read('classes.jar')); os.remove('tools/bsh.aar')"
-          curl -fL --retry 3 -o tools/dx.jar        https://repo1.maven.org/maven2/com/jakewharton/android/repackaged/dalvik-dx/9.0.0_r3/dalvik-dx-9.0.0_r3.jar
-          curl -fL --retry 3 -o tools/protobuf.jar  https://repo1.maven.org/maven2/com/google/protobuf/protobuf-java/3.25.3/protobuf-java-3.25.3.jar
-          curl -fL --retry 3 -o tools/android.jar   https://raw.githubusercontent.com/Sable/android-platforms/master/android-30/android.jar
-          curl -fL --retry 3 -o tools/arsclib.jar   https://repo1.maven.org/maven2/io/github/reandroid/ARSCLib/1.4.0/ARSCLib-1.4.0.jar
-          ls -la tools/
+          if [ "${{ steps.cache-qq-apk.outputs.cache-hit }}" != "true" ] || [ ! -s QQ.apk ]; then
+            echo "正在下载原版 QQ.apk: $APK_URL"
+            curl -fL --retry 3 --retry-delay 3 -sS -o QQ.apk "$APK_URL"
+          fi
+          if ! python3 -c "import sys, zipfile; z = zipfile.ZipFile(sys.argv[1]); sys.exit(0 if 'AndroidManifest.xml' in z.namelist() else 1)" QQ.apk 2>/dev/null; then
+            echo "QQ.apk 校验失败，重新下载..."
+            rm -f QQ.apk
+            curl -fL --retry 3 --retry-delay 3 -sS -o QQ.apk "$APK_URL"
+            python3 -c "import sys, zipfile; z = zipfile.ZipFile(sys.argv[1]); assert 'AndroidManifest.xml' in z.namelist()" QQ.apk
+          fi
+          # Normalize mtime to integer seconds so it matches tar-restored timestamps for apk_meta_cache.json
+          touch -d "@$(stat -c %Y QQ.apk)" QQ.apk
+          ls -lh QQ.apk
 
-      - name: 9. 下载官方原版 QQ
+      - name: 16. 缓存 patcher 增量构建产物 (build_cache)
+        id: cache-build
+        uses: actions/cache@v4
+        with:
+          path: qqPatch/build_cache
+          key: ${{ runner.os }}-build-cache-v1-${{ steps.resolve.outputs.apk_cache_key }}-${{ steps.resolve.outputs.tools_hash }}-${{ steps.resolve.outputs.neoapk_commit }}-${{ hashFiles('qqPatch/patcher.py', 'qqPatch/DexPatcher.java', 'qqPatch/src/**', 'qqPatch/rules/**', 'qqPatch/pipeline/**', 'qqPatch/killer/**', 'qqPatch/icons/**', 'qqPatch/preset_plugins/**', 'qqPatch/tools/*.java') }}
+          restore-keys: |
+            ${{ runner.os }}-build-cache-v1-${{ steps.resolve.outputs.apk_cache_key }}-${{ steps.resolve.outputs.tools_hash }}-
+
+      - name: 17. 执行自动化构建与打包流水线
+        env:
+          SIGNER: ${{ steps.resolve.outputs.signer }}
         run: |
           cd qqPatch
-          curl -fL --retry 3 -sS -o QQ.apk "${{ github.event.inputs.apk_url }}"
+          python3 patcher.py --signer="$SIGNER" QQ.apk QQ_Patched.apk
 
-      - name: 10. 执行自动化构建与打包流水线
-        run: |
-          cd qqPatch
-          python3 patcher.py --signer=${{ github.event.inputs.signer }} QQ.apk QQ_Patched.apk
-
-      - name: 11. 上传编译产物
+      - name: 18. 上传编译产物
         uses: actions/upload-artifact@v4
         with:
           name: QQ_Patched_Signed
           path: qqPatch/QQ_Patched.apk
           retention-days: 7
 
-      - name: 12. 上传 killer_libs (供本地离线复用)
+      - name: 19. 上传 killer_libs (供本地离线复用)
         uses: actions/upload-artifact@v4
         with:
           name: killer_libs
           path: qqPatch/tools/killer_lib/**
           retention-days: 30
+
+      - name: 20. 输出构建摘要
+        if: always()
+        env:
+          QQ_VERSION: ${{ steps.resolve.outputs.qq_version }}
+          SIGNER: ${{ steps.resolve.outputs.signer }}
+          CACHE_NEOAPK: ${{ steps.cache-neoapk.outputs.cache-hit }}
+          CACHE_NATIVE: ${{ steps.cache-killer-native.outputs.cache-hit }}
+          CACHE_TOOLS: ${{ steps.cache-tools.outputs.cache-hit }}
+          CACHE_APK: ${{ steps.cache-qq-apk.outputs.cache-hit }}
+          CACHE_BUILD: ${{ steps.cache-build.outputs.cache-hit }}
+        run: |
+          {
+            echo "### QQNT-Patcher 构建报告"
+            echo ""
+            echo "- **触发方式**: \`${{ github.event_name }}\`"
+            echo "- **目标 QQ 版本**: \`${QQ_VERSION}\`"
+            echo "- **签名模式**: \`${SIGNER}\`"
+            if [ -f qqPatch/QQ_Patched.apk ]; then
+              SIZE_MB=$(python3 -c 'import os; print("%.2f MB" % (os.path.getsize("qqPatch/QQ_Patched.apk") / (1024 * 1024)))')
+              echo "- **产物体积**: \`${SIZE_MB}\`"
+            fi
+            echo ""
+            echo "| 缓存项 | 命中状态 |"
+            echo "| --- | --- |"
+            echo "| NeoApk JAR | \`${CACHE_NEOAPK:-false}\` |"
+            echo "| killer_native (.so) | \`${CACHE_NATIVE:-false}\` |"
+            echo "| 基础组件 JARs | \`${CACHE_TOOLS:-false}\` |"
+            echo "| 官方原版 QQ.apk | \`${CACHE_APK:-false}\` |"
+            echo "| build_cache (DEX/规则缓存) | \`${CACHE_BUILD:-false}\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
