@@ -1,6 +1,7 @@
 package com.tencent.qqnt.patch.modules.chat;
 
 import android.content.Context;
+import com.tencent.qqnt.patch.AppContext;
 import com.tencent.qqnt.patch.IPatchModule;
 import com.tencent.qqnt.patch.plugin.FloatingBallManager;
 
@@ -11,6 +12,11 @@ public class FloatingBallModule implements IPatchModule {
     @Override
     public void onInit(Context context) {
         FloatingBallManager.init(context);
+    }
+
+    @Override
+    public void onConfigReload() {
+        AppContext.runOnUIThread(FloatingBallManager::refreshVisibility);
     }
 
     @Override

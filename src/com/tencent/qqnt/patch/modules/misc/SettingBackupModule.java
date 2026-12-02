@@ -26,10 +26,6 @@ import com.tencent.qqnt.patch.IPatchModule;
 import com.tencent.qqnt.patch.ModuleManager;
 import com.tencent.qqnt.patch.config.ConfigManager;
 import com.tencent.qqnt.patch.config.FeatureConfig;
-import com.tencent.qqnt.patch.modules.chat.MeowModule;
-import com.tencent.qqnt.patch.modules.chat.ModifyPicSummaryModule;
-import com.tencent.qqnt.patch.modules.purify.SimplifySettingMeModule;
-import com.tencent.qqnt.patch.plugin.FloatingBallManager;
 import com.tencent.qqnt.patch.plugin.PluginManager;
 import com.tencent.qqnt.patch.ui.NativeSettingHelper;
 import com.tencent.qqnt.patch.ui.SettingDialogBuilder;
@@ -106,7 +102,7 @@ public class SettingBackupModule implements IPatchModule {
 
     @Override
     public String getSubName() {
-        return "导入与导出 Zzz 模块开关及各项配置";
+        return "导入导出 Zzz 模块开关与配置";
     }
 
     @Override
@@ -172,7 +168,7 @@ public class SettingBackupModule implements IPatchModule {
         int liveModuleCount = countLiveEnabledModules();
 
         SettingDialogBuilder dlg = SettingDialogBuilder.build(activity, "Zzz 设置备份");
-        dlg.setSubTitle("当前已保存 " + liveEntries.size() + " 项配置 (" + liveModuleCount + " 个模块已开启)");
+        dlg.setSubTitle("当前 " + liveEntries.size() + " 项配置，" + liveModuleCount + " 个模块已开启");
 
         dlg.addTip("目录: " + dirPath + " (点击复制)", v -> {
             if (UiUtils.copyToClipboard(activity, "zzz_backup_dir", dirPath)) {
@@ -186,7 +182,7 @@ public class SettingBackupModule implements IPatchModule {
         final int[] selectedIdx = new int[]{0};
 
         if (backupFiles.isEmpty()) {
-            dlg.addTip("暂无本地备份文件，可直接导出或从外部文件导入", null);
+            dlg.addTip("暂无本地备份", null);
         } else {
             List<SettingDialogBuilder.OptionCard> cards = new ArrayList<>();
             SimpleDateFormat sdf = new SimpleDateFormat("MM-dd HH:mm", Locale.getDefault());
@@ -213,7 +209,11 @@ public class SettingBackupModule implements IPatchModule {
                 }
         ));
 
-        dlg.addTip("也可点击此处从剪贴板导入 JSON", v -> handleClipboardImport(activity, mainDialogRef[0], onRefresh));
+        dlg.addCustomView(buildClipboardButton(
+                activity,
+                dlg,
+                v -> handleClipboardImport(activity, mainDialogRef[0], onRefresh)
+        ));
 
         if (backupFiles.isEmpty()) {
             dlg.setPositiveButton(null, null);
@@ -276,6 +276,21 @@ public class SettingBackupModule implements IPatchModule {
         return row;
     }
 
+    private static View buildClipboardButton(
+            Activity activity,
+            SettingDialogBuilder dlg,
+            View.OnClickListener onClick
+    ) {
+        TextView btn = createCardButton(activity, dlg, "从剪贴板导入 JSON", dlg.textColor, onClick);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        lp.bottomMargin = SettingDialogBuilder.dp2px(activity, 8);
+        btn.setLayoutParams(lp);
+        return btn;
+    }
+
     private static TextView createCardButton(
             Activity activity,
             SettingDialogBuilder dlg,
@@ -315,14 +330,14 @@ public class SettingBackupModule implements IPatchModule {
         int liveModuleCount = countLiveEnabledModules();
 
         SettingDialogBuilder dlg = SettingDialogBuilder.build(activity, "导出 Zzz 设置");
-        dlg.setSubTitle("当前共 " + liveEntries.size() + " 项配置 (" + liveModuleCount + " 个模块已开启)");
+        dlg.setSubTitle("当前 " + liveEntries.size() + " 项配置，" + liveModuleCount + " 个模块已开启");
         dlg.addInput("备份文件名", defaultName, true, false, null);
 
         final int[] targetMode = new int[]{0};
         dlg.addRadioCards(Arrays.asList(
                 new SettingDialogBuilder.OptionCard("保存到本地目录", backupDir.getAbsolutePath()),
-                new SettingDialogBuilder.OptionCard("导出到系统目录", "通过系统文件管理器另存为 .json，卸载重装后仍保留"),
-                new SettingDialogBuilder.OptionCard("复制到剪贴板", "将配置 JSON 文本复制到剪贴板，便于分享或粘贴")
+                new SettingDialogBuilder.OptionCard("导出到系统目录", "通过系统文件管理器另存为 .json"),
+                new SettingDialogBuilder.OptionCard("复制到剪贴板", "将配置 JSON 文本复制到剪贴板")
         ), 0, idx -> targetMode[0] = idx);
 
         dlg.setNegativeButton("返回", d -> {
@@ -413,7 +428,7 @@ public class SettingBackupModule implements IPatchModule {
 
         BackupPackage pkg = parseBackupJson(clipText, "剪贴板");
         if (pkg == null) {
-            ToastHelper.show(activity, "剪贴板内容不是有效的 Zzz 设置备份");
+            ToastHelper.show(activity, "剪贴板里不是有效的设置备份");
             return;
         }
 
@@ -438,9 +453,9 @@ public class SettingBackupModule implements IPatchModule {
         dlg.setSubTitle("来源: " + pkg.sourceName);
 
         StringBuilder info = new StringBuilder();
-        info.append("配置项: ").append(pkg.entries.size())
-                .append(" 项 | 启用模块: ").append(pkg.enabledModules)
-                .append(" 个 | 脚本开关: ").append(pkg.enabledPlugins).append(" 个");
+        info.append("共 ").append(pkg.entries.size())
+                .append(" 项配置，开启 ").append(pkg.enabledModules)
+                .append(" 个模块、").append(pkg.enabledPlugins).append(" 个脚本");
         if (!pkg.exportedAt.isEmpty()) {
             info.append("\n导出时间: ").append(pkg.exportedAt);
         }
@@ -450,8 +465,8 @@ public class SettingBackupModule implements IPatchModule {
         dlg.addTip(info.toString(), null);
 
         dlg.addSwitch(
-                "覆盖现有配置",
-                "开启：清空当前设置后还原；关闭：仅合并备份中的项",
+                "覆盖现有设置",
+                "开启：清空当前设置后再还原\n关闭：只合并备份里的设置",
                 true,
                 checked -> replaceExisting[0] = checked
         );
@@ -470,7 +485,7 @@ public class SettingBackupModule implements IPatchModule {
                 String err = performImport(appCtx, pkg, overwrite);
                 AppContext.runOnUIThread(() -> {
                     if (err == null) {
-                        ToastHelper.show(appCtx, "已导入 " + pkg.entries.size() + " 项设置 (部分功能需重启 QQ 生效)");
+                        ToastHelper.show(appCtx, "已导入 " + pkg.entries.size() + " 项设置，部分功能重启 QQ 后生效");
                         if (onRefresh != null) onRefresh.run();
                         if (!activity.isFinishing() && !activity.isDestroyed()) {
                             showMainDialog(activity, onRefresh);
@@ -491,26 +506,10 @@ public class SettingBackupModule implements IPatchModule {
         }
         boolean ok = ConfigManager.importAllEntries(pkg.entries, overwrite);
         if (!ok) {
-            return "持久化写入失败";
+            return "写入配置失败";
         }
 
-        try {
-            MeowModule.reloadConfigFromStorage();
-        } catch (Throwable ignored) {}
-
-        try {
-            SimplifySettingMeModule.reloadConfigFromStorage();
-        } catch (Throwable ignored) {}
-
-        try {
-            ModifyPicSummaryModule.reloadConfigFromStorage();
-        } catch (Throwable ignored) {}
-
-        try {
-            if (FeatureConfig.has("floating_ball")) {
-                AppContext.runOnUIThread(FloatingBallManager::refreshVisibility);
-            }
-        } catch (Throwable ignored) {}
+        ModuleManager.dispatchConfigReload();
 
         try {
             if (FeatureConfig.has("script")) {
@@ -646,7 +645,7 @@ public class SettingBackupModule implements IPatchModule {
                         BackupPackage pkg = (raw != null) ? parseBackupJson(raw, displayName) : null;
                         AppContext.runOnUIThread(() -> {
                             if (pkg == null) {
-                                ToastHelper.show(appCtx, "文件不是有效的 Zzz 设置备份或体积过大");
+                                ToastHelper.show(appCtx, "备份文件无效或过大");
                                 return;
                             }
                             if (!act.isFinishing() && !act.isDestroyed()) {

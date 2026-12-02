@@ -107,6 +107,11 @@ public class MeowModule implements IPatchModule {
     }
 
     @Override
+    public void onConfigReload() {
+        reloadConfigFromStorage();
+    }
+
+    @Override
     public void onSendMsg(ArrayList<MsgElement> elements) {
         if (!isEnabled() || elements == null || elements.isEmpty()) return;
         ensureConfigLoaded();

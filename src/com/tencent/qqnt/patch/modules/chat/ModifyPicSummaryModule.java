@@ -65,6 +65,11 @@ public class ModifyPicSummaryModule implements IPatchModule {
     }
 
     @Override
+    public void onConfigReload() {
+        reloadConfigFromStorage();
+    }
+
+    @Override
     public void setEnabled(boolean enabled) {
         IPatchModule.super.setEnabled(enabled);
         if (enabled && (sCachedSummary == null || sCachedSummary.isEmpty())) {

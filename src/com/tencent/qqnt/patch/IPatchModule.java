@@ -42,6 +42,7 @@ public interface IPatchModule {
     }
 
     default void onInit(Context context) {}
+    default void onConfigReload() {}
     default byte[] onMsfPush(IQQNTWrapperSession session, String cmd, byte[] buf) { return buf; }
     default void onSendMsg(ArrayList<MsgElement> elements) {}
     default void onRecvMsg(List<MsgRecord> msgList) {}

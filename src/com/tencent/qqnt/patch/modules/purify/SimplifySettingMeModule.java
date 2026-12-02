@@ -136,6 +136,11 @@ public class SimplifySettingMeModule implements IPatchModule {
     }
 
     @Override
+    public void onConfigReload() {
+        reloadConfigFromStorage();
+    }
+
+    @Override
     public List<Object> getSubSettingItems(ClassLoader cl, Activity activity, Runnable onRefresh) {
         int count = getHiddenIds().size();
         boolean hideRed = isHideRedDotConfigOn();

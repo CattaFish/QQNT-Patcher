@@ -222,4 +222,15 @@ public class ModuleManager {
             }
         }
     }
+
+    public static void dispatchConfigReload() {
+        ensureInitialized();
+        for (IPatchModule m : sModules) {
+            try {
+                m.onConfigReload();
+            } catch (Throwable t) {
+                PLog.w(TAG, "[" + m.getId() + "] onConfigReload 异常: " + t.getMessage());
+            }
+        }
+    }
 }
