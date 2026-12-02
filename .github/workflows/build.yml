@@ -374,17 +374,45 @@ jobs:
             ${{ runner.os }}-build-cache-v1-${{ steps.resolve.outputs.apk_cache_key }}-${{ steps.resolve.outputs.tools_hash }}-
 
       - name: 17. 执行自动化构建与打包流水线
+        id: build
         env:
           SIGNER: ${{ steps.resolve.outputs.signer }}
+          QQ_VERSION: ${{ steps.resolve.outputs.qq_version }}
         run: |
           cd qqPatch
           python3 patcher.py --signer="$SIGNER" QQ.apk QQ_Patched.apk
+          python3 - << 'PYEOF'
+          import json
+          import os
+          import re
+
+          ver = (os.environ.get("QQ_VERSION") or "").strip()
+          if not ver or ver == "custom":
+              meta_path = os.path.join("build_cache", "apk_meta_cache.json")
+              if os.path.isfile(meta_path):
+                  try:
+                      with open(meta_path, "r", encoding="utf-8") as f:
+                          ver = (json.load(f).get("version_name") or "").strip()
+                  except Exception:
+                      pass
+
+          safe_ver = re.sub(r'[^A-Za-z0-9._-]+', '_', ver).strip('._-') or "custom"
+          out_name = f"QQ_{safe_ver}_Patched.apk"
+          if not os.path.isfile("QQ_Patched.apk"):
+              raise SystemExit("QQ_Patched.apk not found")
+          if out_name != "QQ_Patched.apk":
+              os.replace("QQ_Patched.apk", out_name)
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+              f.write(f"apk_name={out_name}\n")
+          print(f"Output APK: {out_name} ({os.path.getsize(out_name) / (1024 * 1024):.2f} MB)")
+          PYEOF
 
       - name: 18. 上传编译产物
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: QQ_Patched_Signed
-          path: qqPatch/QQ_Patched.apk
+          path: qqPatch/${{ steps.build.outputs.apk_name }}
+          archive: false
           retention-days: 7
 
       - name: 19. 上传 killer_libs (供本地离线复用)
@@ -399,6 +427,7 @@ jobs:
         env:
           QQ_VERSION: ${{ steps.resolve.outputs.qq_version }}
           SIGNER: ${{ steps.resolve.outputs.signer }}
+          APK_NAME: ${{ steps.build.outputs.apk_name }}
           CACHE_NEOAPK: ${{ steps.cache-neoapk.outputs.cache-hit }}
           CACHE_NATIVE: ${{ steps.cache-killer-native.outputs.cache-hit }}
           CACHE_TOOLS: ${{ steps.cache-tools.outputs.cache-hit }}
@@ -411,8 +440,9 @@ jobs:
             echo "- **触发方式**: \`${{ github.event_name }}\`"
             echo "- **目标 QQ 版本**: \`${QQ_VERSION}\`"
             echo "- **签名模式**: \`${SIGNER}\`"
-            if [ -f qqPatch/QQ_Patched.apk ]; then
-              SIZE_MB=$(python3 -c 'import os; print("%.2f MB" % (os.path.getsize("qqPatch/QQ_Patched.apk") / (1024 * 1024)))')
+            if [ -n "$APK_NAME" ] && [ -f "qqPatch/${APK_NAME}" ]; then
+              SIZE_MB=$(python3 -c 'import os, sys; print("%.2f MB" % (os.path.getsize(sys.argv[1]) / (1024 * 1024)))' "qqPatch/${APK_NAME}")
+              echo "- **产物文件**: \`${APK_NAME}\`"
               echo "- **产物体积**: \`${SIZE_MB}\`"
             fi
             echo ""
