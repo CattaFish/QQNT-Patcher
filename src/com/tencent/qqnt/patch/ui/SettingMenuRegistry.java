@@ -9,6 +9,7 @@ import com.tencent.qqnt.patch.config.ConfigManager;
 import com.tencent.qqnt.patch.config.FeatureConfig;
 import com.tencent.qqnt.patch.config.UpdateHelper;
 import com.tencent.qqnt.patch.modules.misc.AccountBackupModule;
+import com.tencent.qqnt.patch.modules.misc.SettingBackupModule;
 import com.tencent.qqnt.patch.util.ChatHistoryHelper;
 import com.tencent.qqnt.patch.util.CustomIconHelper;
 import com.tencent.qqnt.patch.util.PLog;
@@ -51,6 +52,16 @@ public class SettingMenuRegistry {
             @Override public String getFeatureId() { return AccountBackupModule.FEATURE_ID; }
             @Override public Object createView(ClassLoader cl, Activity activity, Runnable onRefresh) {
                 return AccountBackupModule.createSettingView(cl, activity, onRefresh);
+            }
+        });
+
+        register(new FeatureSettingItem() {
+            @Override public String getCategory() { return IPatchModule.CATEGORY_MISC; }
+            @Override public String getGroupName() { return ""; }
+            @Override public String getTitle() { return "Zzz 设置备份"; }
+            @Override public String getFeatureId() { return SettingBackupModule.FEATURE_ID; }
+            @Override public Object createView(ClassLoader cl, Activity activity, Runnable onRefresh) {
+                return SettingBackupModule.createSettingView(cl, activity, onRefresh);
             }
         });
         

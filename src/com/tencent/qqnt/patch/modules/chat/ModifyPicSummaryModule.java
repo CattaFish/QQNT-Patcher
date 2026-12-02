@@ -112,6 +112,11 @@ public class ModifyPicSummaryModule implements IPatchModule {
         }
     }
 
+    public static void reloadConfigFromStorage() {
+        sLocalFileLastModified = -1L;
+        fetchNextSummary();
+    }
+
     public static void fetchNextSummary() {
         boolean useLocal = ConfigManager.isPicSummaryUseLocal();
 

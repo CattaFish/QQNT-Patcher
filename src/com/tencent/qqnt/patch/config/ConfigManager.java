@@ -6,7 +6,10 @@ import com.tencent.qqnt.patch.AppContext;
 import com.tencent.qqnt.patch.util.PLog;
 
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 
 public class ConfigManager {
@@ -172,4 +175,100 @@ public class ConfigManager {
     public static void setPicSummaryKey(String key) { setString(KEY_PIC_SUMMARY_KEY, key); }
     public static boolean isPicSummaryUseLocal() { return hasFlag(KEY_PIC_SUMMARY_USE_LOCAL); }
     public static void setPicSummaryUseLocal(boolean useLocal) { setFlag(KEY_PIC_SUMMARY_USE_LOCAL, useLocal); }
+
+    public static String getAlias(String moduleId) {
+        return moduleId != null ? ID_ALIASES.get(moduleId) : null;
+    }
+
+    /**
+     * 导出当前 zzz_patcher_config 中的全部持久化配置项（排除临时更新状态标记）
+     */
+    public static Map<String, Object> exportAllEntries() {
+        ensureCacheLoaded();
+        Map<String, Object> snapshot = new TreeMap<>();
+        SharedPreferences sp = getPreferences();
+        if (sp == null) return snapshot;
+
+        synchronized (sFlagCache) {
+            Map<String, ?> all = sp.getAll();
+            if (all != null) {
+                for (Map.Entry<String, ?> entry : all.entrySet()) {
+                    String key = entry.getKey();
+                    Object val = entry.getValue();
+                    if (key == null || key.isEmpty() || FLAG_HAS_NEW_VERSION.equals(key) || val == null) {
+                        continue;
+                    }
+                    if (val instanceof Set<?>) {
+                        Set<String> copy = new LinkedHashSet<>();
+                        for (Object item : (Set<?>) val) {
+                            if (item != null) copy.add(String.valueOf(item));
+                        }
+                        snapshot.put(key, copy);
+                    } else {
+                        snapshot.put(key, val);
+                    }
+                }
+            }
+        }
+        return snapshot;
+    }
+
+    /**
+     * 导入配置项并同步刷新内存布尔缓存
+     */
+    public static boolean importAllEntries(Map<String, Object> entries, boolean replaceExisting) {
+        ensureCacheLoaded();
+        SharedPreferences sp = getPreferences();
+        if (sp == null || entries == null) return false;
+
+        synchronized (sFlagCache) {
+            boolean hadNewVersion = Boolean.TRUE.equals(sFlagCache.get(FLAG_HAS_NEW_VERSION));
+            SharedPreferences.Editor editor = sp.edit();
+            if (replaceExisting) {
+                editor.clear();
+                sFlagCache.clear();
+                if (hadNewVersion) {
+                    editor.putBoolean(FLAG_HAS_NEW_VERSION, true);
+                    sFlagCache.put(FLAG_HAS_NEW_VERSION, true);
+                }
+            }
+
+            for (Map.Entry<String, Object> entry : entries.entrySet()) {
+                String key = entry.getKey();
+                Object val = entry.getValue();
+                if (key == null || key.isEmpty() || FLAG_HAS_NEW_VERSION.equals(key) || val == null) {
+                    continue;
+                }
+                if (val instanceof Boolean) {
+                    boolean b = (Boolean) val;
+                    editor.putBoolean(key, b);
+                    sFlagCache.put(key, b);
+                } else if (val instanceof String) {
+                    editor.putString(key, (String) val);
+                    sFlagCache.remove(key);
+                } else if (val instanceof Integer) {
+                    editor.putInt(key, (Integer) val);
+                    sFlagCache.remove(key);
+                } else if (val instanceof Long) {
+                    editor.putLong(key, (Long) val);
+                    sFlagCache.remove(key);
+                } else if (val instanceof Float) {
+                    editor.putFloat(key, (Float) val);
+                    sFlagCache.remove(key);
+                } else if (val instanceof Set<?>) {
+                    Set<String> strSet = new LinkedHashSet<>();
+                    for (Object item : (Set<?>) val) {
+                        if (item != null) strSet.add(String.valueOf(item));
+                    }
+                    editor.putStringSet(key, strSet);
+                    sFlagCache.remove(key);
+                }
+            }
+
+            boolean committed = editor.commit();
+            sCacheLoaded = true;
+            PLog.i("Config", "导入配置完成: " + entries.size() + " 项 (overwrite=" + replaceExisting + ", committed=" + committed + ")");
+            return committed;
+        }
+    }
 }

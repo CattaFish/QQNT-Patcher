@@ -118,6 +118,7 @@ public class ModuleManager {
         register(new com.tencent.qqnt.patch.modules.misc.AccountBackupModule());
         register(new com.tencent.qqnt.patch.modules.misc.LoginSettingModule());
         register(new com.tencent.qqnt.patch.modules.misc.OneClickLikeModule());
+        register(new com.tencent.qqnt.patch.modules.misc.SettingBackupModule());
         register(new com.tencent.qqnt.patch.modules.misc.UnlockLikeLimitModule());
     }
 

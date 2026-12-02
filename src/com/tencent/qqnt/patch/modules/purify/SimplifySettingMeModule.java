@@ -231,6 +231,12 @@ public class SimplifySettingMeModule implements IPatchModule {
         return tv;
     }
 
+    public static void reloadConfigFromStorage() {
+        sHiddenIds = null;
+        sHideRedDot = null;
+        sConfigVersion.incrementAndGet();
+    }
+
     private static boolean isHideRedDotConfigOn() {
         Boolean cached = sHideRedDot;
         if (cached != null) {
