@@ -205,17 +205,53 @@ public class MsgSender {
             Object handler = getHandler.invoke(runtime, "com.tencent.mobileqq.paiyipai.PaiYiPaiHandler");
             if (handler == null) return;
 
-            for (Method m : handler.getClass().getMethods()) {
-                Class<?>[] p = m.getParameterTypes();
-                if (p.length == 4 && p[0] == String.class && p[1] == String.class) {
-                    m.invoke(handler, toUin, peerUin, chatType, 1);
-                    return;
-                } else if (p.length == 4 && p[0] == int.class && p[1] == int.class) {
-                    m.invoke(handler, chatType, 1, toUin, peerUin);
-                    return;
-                }
+            Method target = findPaiMethod(handler.getClass().getDeclaredMethods());
+            if (target == null) {
+                target = findPaiMethod(handler.getClass().getMethods());
+            }
+            if (target == null) return;
+
+            target.setAccessible(true);
+            Class<?>[] p = target.getParameterTypes();
+            if (p.length == 3) {
+                target.invoke(handler, toUin, peerUin, chatType);
+            } else if (p[0] == String.class) {
+                target.invoke(handler, toUin, peerUin, chatType, 1);
+            } else {
+                target.invoke(handler, chatType, 1, toUin, peerUin);
             }
         } catch (Throwable ignored) {}
+    }
+
+    private static Method findPaiMethod(Method[] methods) {
+        Method fourArgPreferred = null;
+        Method fourArgStringFallback = null;
+        Method legacyIntFallback = null;
+
+        for (Method m : methods) {
+            Class<?>[] p = m.getParameterTypes();
+            if (p.length == 3 && p[0] == String.class && p[1] == String.class && p[2] == int.class) {
+                return m;
+            }
+            if (p.length == 4 && p[0] == String.class && p[1] == String.class && p[2] == int.class && p[3] == int.class) {
+                if ("N2".equals(m.getName())) {
+                    continue;
+                }
+                if ("M2".equals(m.getName())) {
+                    fourArgPreferred = m;
+                } else if (fourArgStringFallback == null) {
+                    fourArgStringFallback = m;
+                }
+            } else if (p.length == 4 && p[0] == int.class && p[1] == int.class && p[2] == String.class && p[3] == String.class) {
+                if (legacyIntFallback == null) {
+                    legacyIntFallback = m;
+                }
+            }
+        }
+
+        if (fourArgPreferred != null) return fourArgPreferred;
+        if (fourArgStringFallback != null) return fourArgStringFallback;
+        return legacyIntFallback;
     }
 
     public static void recall(int chatType, String peerUin, long msgId) {

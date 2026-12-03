@@ -8,6 +8,7 @@ import com.tencent.qqnt.patch.util.PLog;
 
 import bsh.BshMethod;
 import bsh.Interpreter;
+import bsh.Primitive;
 
 import java.io.File;
 import java.io.PrintWriter;
@@ -191,7 +192,12 @@ public class PluginCompiler {
     }
 
     public void invokeMsgMenuItem(String callback, Object msgData) {
-        invokeScriptMethod(callback, new Class[]{Object.class}, new Object[]{msgData});
+        invokeMsgCallback(callback, msgData);
+    }
+
+    private void invokeMsgCallback(String callback, Object msgData) {
+        Class<?> msgType = (msgData != null) ? msgData.getClass() : com.tencent.qqnt.patch.plugin.bean.MsgData.class;
+        invokeScriptMethod(callback, new Class[]{msgType}, new Object[]{msgData});
     }
 
     private void invokeScriptMethod(String methodName, Class<?>[] types, Object[] args) {
@@ -199,21 +205,57 @@ public class PluginCompiler {
         ClassLoader originalTCCL = Thread.currentThread().getContextClassLoader();
         Thread.currentThread().setContextClassLoader(loader);
         try {
-            BshMethod m = interpreter.getNameSpace().getMethod(methodName, types);
-            if (m == null) {
-                Class<?>[] altTypes = types.clone();
-                for (int i = 0; i < altTypes.length; i++) {
-                    if (altTypes[i] == int.class) altTypes[i] = Integer.class;
+            Class<?>[] effectiveTypes = types.clone();
+            if (args != null) {
+                for (int i = 0; i < effectiveTypes.length && i < args.length; i++) {
+                    if (effectiveTypes[i] == Object.class && args[i] != null) {
+                        effectiveTypes[i] = args[i].getClass();
+                    }
                 }
-                m = interpreter.getNameSpace().getMethod(methodName, altTypes);
+            }
+
+            BshMethod m = interpreter.getNameSpace().getMethod(methodName, effectiveTypes);
+            if (m == null) {
+                Class<?>[] altTypes = effectiveTypes.clone();
+                boolean changed = false;
+                for (int i = 0; i < altTypes.length; i++) {
+                    if (altTypes[i] == int.class) {
+                        altTypes[i] = Integer.class;
+                        changed = true;
+                    } else if (altTypes[i] == long.class) {
+                        altTypes[i] = Long.class;
+                        changed = true;
+                    }
+                }
+                if (changed) {
+                    m = interpreter.getNameSpace().getMethod(methodName, altTypes);
+                }
             }
             if (m != null) {
-                m.invoke(args, interpreter);
+                m.invoke(sanitizeBshArgs(args), interpreter);
             }
-        } catch (Throwable ignored) {}
-        finally {
+        } catch (Throwable t) {
+            Throwable realEx = (t instanceof InvocationTargetException)
+                    ? ((InvocationTargetException) t).getTargetException()
+                    : t;
+            PLog.w("Plugin", "[" + mPluginId + "] 调用脚本方法 [" + methodName + "] 异常: " + realEx);
+        } finally {
             Thread.currentThread().setContextClassLoader(originalTCCL);
         }
+    }
+
+    private static Object[] sanitizeBshArgs(Object[] args) {
+        if (args == null) return null;
+        for (int i = 0; i < args.length; i++) {
+            if (args[i] == null) {
+                Object[] wrapped = args.clone();
+                for (int j = i; j < wrapped.length; j++) {
+                    if (wrapped[j] == null) wrapped[j] = Primitive.NULL;
+                }
+                return wrapped;
+            }
+        }
+        return args;
     }
 
     public void invokeMenuItem(String callback, int cType, String peerUin, String name) {
@@ -245,7 +287,7 @@ public class PluginCompiler {
             }
 
             if (targetMethod != null) {
-                targetMethod.invoke(invokeArgs, interpreter);
+                targetMethod.invoke(sanitizeBshArgs(invokeArgs), interpreter);
             }
         } catch (Throwable t) {
             Throwable realEx = (t instanceof InvocationTargetException) ? ((InvocationTargetException) t).getTargetException() : t;
@@ -256,7 +298,7 @@ public class PluginCompiler {
     }
 
     public void onMsg(Object msgData) {
-        invokeScriptMethod("onMsg", new Class[]{Object.class}, new Object[]{msgData});
+        invokeMsgCallback("onMsg", msgData);
     }
 
     public String getMsg(String original) {

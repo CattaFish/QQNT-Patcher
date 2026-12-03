@@ -304,8 +304,17 @@ public class DoubleTapRepeatModule implements IPatchModule {
             if (msgService != null) {
                 long msgId = 0L;
                 try {
-                    Method genMethod = msgService.getClass().getMethod("generateMsgUniqueId", int.class);
-                    Object res = genMethod.invoke(msgService, contact.getChatType());
+                    Method genMethod;
+                    Object[] genArgs;
+                    try {
+                        genMethod = msgService.getClass().getMethod("generateMsgUniqueId", int.class, long.class);
+                        genArgs = new Object[]{contact.getChatType(), System.currentTimeMillis()};
+                    } catch (NoSuchMethodException e) {
+                        genMethod = msgService.getClass().getMethod("generateMsgUniqueId", int.class);
+                        genArgs = new Object[]{contact.getChatType()};
+                    }
+                    genMethod.setAccessible(true);
+                    Object res = genMethod.invoke(msgService, genArgs);
                     if (res instanceof Long) msgId = (Long) res;
                 } catch (Throwable ignored) {}
 

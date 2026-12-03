@@ -35,6 +35,7 @@ import java.util.concurrent.Executors;
 public class ModifyPicSummaryModule implements IPatchModule {
 
     private static final String TAG = "PicSummary";
+    private static final int MAX_SUMMARY_LENGTH = 30;
     private static volatile String sCachedSummary = "";
     private static final ExecutorService sNetWorker = Executors.newSingleThreadExecutor();
     private static volatile boolean sIsFetching = false;
@@ -148,7 +149,7 @@ public class ModifyPicSummaryModule implements IPatchModule {
                 fetchFromHttpApi(configInput);
             } else {
                 sCurrentSourceDesc = "指定外显";
-                sCachedSummary = configInput.length() <= 30 ? configInput : configInput.substring(0, 30);
+                sCachedSummary = truncateSummary(configInput);
             }
         }
     }
@@ -202,7 +203,7 @@ public class ModifyPicSummaryModule implements IPatchModule {
             if (!sLocalLines.isEmpty()) {
                 int index = sRandom.nextInt(sLocalLines.size());
                 String picked = sLocalLines.get(index);
-                sCachedSummary = picked.length() <= 30 ? picked : picked.substring(0, 30);
+                sCachedSummary = truncateSummary(picked);
                 sCurrentSourceDesc = "本地词库(" + txtFile.getName() + ")";
             } else {
                 sCachedSummary = "";
@@ -246,13 +247,9 @@ public class ModifyPicSummaryModule implements IPatchModule {
                         Object json = response.startsWith("[") ? new JSONArray(response) : new JSONObject(response);
                         Object val = findFirstValueByKey(json, key);
                         String strVal = val != null ? val.toString().trim() : "";
-                        sCachedSummary = strVal.length() <= 30 ? strVal : strVal.substring(0, 30);
+                        sCachedSummary = truncateSummary(strVal);
                     } else {
-                        if (response.length() <= 30) {
-                            sCachedSummary = response;
-                        } else {
-                            sCachedSummary = apiUrl.length() <= 30 ? apiUrl : "";
-                        }
+                        sCachedSummary = truncateSummary(response);
                     }
                     PLog.d(TAG, "预拉取下条 API 外显: " + sCachedSummary);
                 }
@@ -345,5 +342,10 @@ public class ModifyPicSummaryModule implements IPatchModule {
             ToastHelper.show(activity, "已保存图片外显配置");
             if (onSaved != null) onSaved.run();
         }).show();
+    }
+
+    private static String truncateSummary(String text) {
+        if (text == null) return "";
+        return text.length() <= MAX_SUMMARY_LENGTH ? text : text.substring(0, MAX_SUMMARY_LENGTH);
     }
 }
