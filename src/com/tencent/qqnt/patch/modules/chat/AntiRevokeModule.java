@@ -1,7 +1,10 @@
 package com.tencent.qqnt.patch.modules.chat;
 
+import android.content.Context;
+import android.content.SharedPreferences;
 import com.tencent.mobileqq.qroute.QRoute;
 import com.tencent.qqnt.kernel.nativeinterface.IKernelMsgService;
+import com.tencent.qqnt.kernel.nativeinterface.IMsgOperateCallback;
 import com.tencent.qqnt.kernel.nativeinterface.IQQNTWrapperSession;
 import com.tencent.qqnt.kernel.nativeinterface.MsgRecord;
 import com.tencent.qqnt.kernelpublic.nativeinterface.Contact;
@@ -9,23 +12,32 @@ import com.tencent.qqnt.kernelpublic.nativeinterface.JsonGrayElement;
 import com.tencent.qqnt.ntrelation.friendsinfo.api.IFriendsInfoService;
 import com.tencent.qqnt.patch.AppContext;
 import com.tencent.qqnt.patch.IPatchModule;
+import com.tencent.qqnt.patch.plugin.MsgSender;
 import com.tencent.qqnt.patch.util.MiniProto;
 import com.tencent.qqnt.patch.util.PLog;
 import com.tencent.relation.common.api.IRelationNTUinAndUidApi;
 
 import java.io.ByteArrayOutputStream;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 public class AntiRevokeModule implements IPatchModule {
 
     private static final String TAG = "AntiRevoke";
     private static final String CMD_MSG_PUSH = "trpc.msg.olpush.OlPushService.MsgPush";
     private static final String CMD_SYNC_PUSH = "trpc.msg.register_proxy.RegisterProxy.InfoSyncPush";
+    private static final String CMD_GROUP_SYNC_PUSH = "trpc.msg.register_proxy.RegisterProxy.GroupMsgPush";
+    private static final String CMD_C2C_SYNC_PUSH = "trpc.msg.register_proxy.RegisterProxy.C2cMsgPush";
 
     private static final long BUSI_ID_C2C = 2021L;
     private static final long BUSI_ID_GROUP = 2022L;
@@ -33,24 +45,77 @@ public class AntiRevokeModule implements IPatchModule {
     // 0x857 通知总线中，群消息撤回的专属枚举值 (opt_enum_type == 7)
     private static final int ENUM_TYPE_GROUP_RECALL = 7;
 
-    private static volatile Class<?> sMessageFacadeClz = null;
-    private static volatile Method sQueryMsgMethod = null;
+    private static final int CMD_GROUP_SYS = 0x2DC;
+    private static final int SUB_GROUP_RECALL = 0x11;
+    private static final int CMD_C2C_SYS = 0x210;
+    private static final int SUB_C2C_RECALL = 0x8A;
+
+    private static final String PREF_NAME = "qqnt_patch_anti_revoke";
+    private static final String PREF_KEY_HISTORY = "revoked_keys";
+    private static final int MAX_REVOKED_CACHE = 500;
+    private static final int MAX_SEEN_CACHE = 4096;
+    private static final long DB_QUERY_TIMEOUT_MS = 1500L;
+
+    private static final int LOCAL_NOT_FOUND = 0;
+    private static final int LOCAL_EXISTS_INTACT = 1;
+    private static final int LOCAL_EXISTS_GRAYTIP = 2;
+
+    private static volatile String sCachedSelfUin = "";
+    private static volatile String sCachedSelfUid = "";
+    private static volatile boolean sPrefsLoaded = false;
+
+    private static volatile ClassLoader sCachedKernelCl = null;
+    private static volatile Method sQueryMsgsWithFilterExM = null;
+    private static volatile Method sGetLatestDbMsgsM = null;
+    private static volatile Constructor<?> sChatInfoCtor = null;
+    private static volatile Constructor<?> sQueryMsgsParamsCtor = null;
+
+    private static volatile Field sFieldMsgType = null;
+    private static volatile Field sFieldSubMsgType = null;
+    private static volatile Field sFieldMsgTime = null;
+    private static volatile Field sFieldMsgRandom = null;
+    private static volatile Field sFieldRecallTime = null;
+    private static volatile boolean sRecordFieldsInit = false;
 
     @Override public String getId() { return "anti_revoke"; }
     @Override public String getName() { return "消息防撤回"; }
     @Override public boolean defaultEnabled() { return false; }
 
     private static final Set<String> sRevokedCache = Collections.synchronizedSet(
-            Collections.newSetFromMap(new LinkedHashMap<String, Boolean>(100, 0.75f, true) {
+            Collections.newSetFromMap(new LinkedHashMap<String, Boolean>(128, 0.75f, true) {
                 @Override
                 protected boolean removeEldestEntry(Map.Entry<String, Boolean> eldest) {
-                    return size() > 300;
+                    return size() > MAX_REVOKED_CACHE;
+                }
+            })
+    );
+
+    private static final Set<String> sSeenMsgCache = Collections.synchronizedSet(
+            Collections.newSetFromMap(new LinkedHashMap<String, Boolean>(512, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, Boolean> eldest) {
+                    return size() > MAX_SEEN_CACHE;
                 }
             })
     );
 
     @Override
-    public void onRecvMsg(List<MsgRecord> msgList) {}
+    public void onInit(Context context) {
+        ensureRevokedPrefsLoaded(context);
+    }
+
+    @Override
+    public void onRecvMsg(List<MsgRecord> msgList) {
+        if (msgList == null || msgList.isEmpty()) return;
+        for (MsgRecord rec : msgList) {
+            if (rec == null || rec.peerUid == null || rec.peerUid.isEmpty() || rec.msgSeq <= 0) {
+                continue;
+            }
+            if (!isRecallTipRecord(rec)) {
+                sSeenMsgCache.add(buildKey(rec.chatType, rec.peerUid, rec.msgSeq));
+            }
+        }
+    }
 
     @Override
     public byte[] onMsfPush(IQQNTWrapperSession session, String cmd, byte[] buf) {
@@ -74,10 +139,12 @@ public class AntiRevokeModule implements IPatchModule {
             return buf;
         }
 
-        // 2. 漫游离线同步 (InfoSyncPush)
-        if (CMD_SYNC_PUSH.equals(cmd)) {
+        // 2. 漫游离线同步与增量补拉推送 (InfoSyncPush / GroupMsgPush / C2cMsgPush)
+        if (CMD_SYNC_PUSH.equals(cmd)
+                || CMD_GROUP_SYNC_PUSH.equals(cmd)
+                || CMD_C2C_SYNC_PUSH.equals(cmd)) {
             if (hasRecallSignature(buf)) {
-                return filterProtoTree(buf);
+                return filterProtoTree(session, buf);
             }
             return buf;
         }
@@ -87,159 +154,25 @@ public class AntiRevokeModule implements IPatchModule {
 
     private static int checkRevokeType(byte[] buf) {
         if (buf == null || buf.length < 5) return 0;
-        int limit = Math.min(buf.length - 4, 150);
-        for (int i = 0; i < limit; i++) {
-            if (buf[i] == 0x08) {
-                // 0x08 0xDC 0x05 0x10 0x11: 群系统推送 0x2DC (732) 的子命令 0x11 (17)
-                if ((buf[i + 1] & 0xFF) == 0xDC && (buf[i + 2] & 0xFF) == 0x05
-                        && (buf[i + 3] & 0xFF) == 0x10 && (buf[i + 4] & 0xFF) == 0x11) {
-                    return 1;
-                }
-                // 0x08 0x90 0x04 0x10 0x8A 0x01: C2C系统推送 0x210 (528) 的子命令 0x8A (138)
-                if (i + 5 < buf.length && (buf[i + 1] & 0xFF) == 0x90 && (buf[i + 2] & 0xFF) == 0x04
-                        && (buf[i + 3] & 0xFF) == 0x10 && (buf[i + 4] & 0xFF) == 0x8A && (buf[i + 5] & 0xFF) == 0x01) {
-                    return 2;
-                }
-            }
-        }
-        return 0;
+        byte[] qqMsg = MiniProto.getBytes(buf, 1);
+        return parseQQMsgRevokeType(qqMsg);
     }
 
-    private static boolean hasRecallSignature(byte[] data) {
-        if (data == null || data.length < 5) return false;
-        int len = data.length;
-        for (int i = 0; i <= len - 5; i++) {
-            if (data[i] == 0x08) {
-                if ((data[i + 1] & 0xFF) == 0xDC && (data[i + 2] & 0xFF) == 0x05
-                        && (data[i + 3] & 0xFF) == 0x10 && (data[i + 4] & 0xFF) == 0x11) {
-                    return true;
-                }
-                if (i + 5 < len && (data[i + 1] & 0xFF) == 0x90 && (data[i + 2] & 0xFF) == 0x04
-                        && (data[i + 3] & 0xFF) == 0x10 && (data[i + 4] & 0xFF) == 0x8A && (data[i + 5] & 0xFF) == 0x01) {
-                    return true;
-                }
-            }
-        }
-        return false;
-    }
-
-    private static boolean hasBytesSequence(byte[] data, byte[] seq) {
-        if (data == null || seq == null || data.length < seq.length) return false;
-        int limit = data.length - seq.length;
-        for (int i = 0; i <= limit; i++) {
-            boolean match = true;
-            for (int j = 0; j < seq.length; j++) {
-                if (data[i + j] != seq[j]) { match = false; break; }
-            }
-            if (match) return true;
-        }
-        return false;
-    }
-
-    private static int findSequence(byte[] data, byte[] seq) {
-        if (data == null || seq == null || data.length < seq.length) return -1;
-        int limit = data.length - seq.length;
-        for (int i = 0; i <= limit; i++) {
-            boolean match = true;
-            for (int j = 0; j < seq.length; j++) {
-                if (data[i + j] != seq[j]) { match = false; break; }
-            }
-            if (match) return i;
-        }
-        return -1;
-    }
-
-    // 查库预检核心：查本地消息是否存在（缓存接口类与反射方法，减少漫游同步期反射开销）
-    @SuppressWarnings({"unchecked", "rawtypes"})
-    private static boolean queryMsgExists(String peerUin, int istroop, long msgSeq) {
-        if (peerUin == null || peerUin.isEmpty() || msgSeq <= 0) return false;
+    private static int parseQQMsgRevokeType(byte[] qqMsg) {
+        if (qqMsg == null || qqMsg.length < 5) return 0;
+        byte[] contentHead = null;
+        byte[] msgBody = null;
         try {
-            Class<?> facadeClz = sMessageFacadeClz;
-            if (facadeClz == null) {
-                facadeClz = Class.forName("com.tencent.mobileqq.msg.api.IMessageFacade");
-                sMessageFacadeClz = facadeClz;
-            }
-            Object facade = QRoute.api((Class) facadeClz);
-            if (facade != null) {
-                Method queryM = sQueryMsgMethod;
-                if (queryM == null || !queryM.getDeclaringClass().isAssignableFrom(facade.getClass())) {
-                    queryM = facade.getClass().getMethod("queryMsgItemByShmsgseq", String.class, int.class, long.class, long.class);
-                    queryM.setAccessible(true);
-                    sQueryMsgMethod = queryM;
-                }
-                List<?> list = (List<?>) queryM.invoke(facade, peerUin, istroop, msgSeq, 0L);
-                return list != null && !list.isEmpty();
-            }
-        } catch (Throwable t) {
-            PLog.d(TAG, "queryMsgExists 忽略异常: " + t.getMessage());
-        }
-        return false;
-    }
-
-    private static class RecallMeta {
-        String peerUin;
-        int istroop; // 1 为群聊, 0 为私聊
-        long msgSeq;
-
-        RecallMeta(String peerUin, int istroop, long msgSeq) {
-            this.peerUin = peerUin;
-            this.istroop = istroop;
-            this.msgSeq = msgSeq;
-        }
-    }
-
-    private static RecallMeta extractGroupRecallMeta(byte[] data) {
-        if (data == null) return null;
-        try {
-            int idx = findSequence(data, new byte[]{0x08, 0x07});
-            if (idx < 0) return null;
-
-            byte[] notifyBody = MiniProto.subArray(data, idx);
-            long optEnumType = MiniProto.getVarint(notifyBody, 1);
-            if (optEnumType != ENUM_TYPE_GROUP_RECALL) return null;
-
-            long groupCode = MiniProto.getVarint(notifyBody, 4);
-            byte[] tag11 = MiniProto.getBytes(notifyBody, 11);
-            if (tag11 == null) return null;
-
-            byte[] tag3 = MiniProto.getBytes(tag11, 3);
-            if (tag3 == null) return null;
-
-            long seq = MiniProto.getVarint(tag3, 1);
-            if (groupCode > 10000L && seq > 0) {
-                return new RecallMeta(String.valueOf(groupCode), 1, seq);
-            }
-        } catch (Throwable ignored) {}
-        return null;
-    }
-
-    private static RecallMeta extractC2CRecallMeta(byte[] data) {
-        if (data == null) return null;
-        try {
-            int idx = findSequence(data, new byte[]{0x08, (byte) 0x90, 0x04, 0x10, (byte) 0x8A, 0x01});
-            if (idx < 0) return null;
-
-            byte[] afterSig = MiniProto.subArray(data, idx);
-            MiniProto.Reader reader = new MiniProto.Reader(afterSig);
+            MiniProto.Reader reader = new MiniProto.Reader(qqMsg);
             while (reader.hasMore()) {
                 long tag = reader.readVarint();
                 int wire = (int) (tag & 7);
                 int fn = (int) (tag >>> 3);
                 if (wire == 2) {
-                    byte[] sub = reader.readBytes();
-                    if (sub == null) break;
-                    if (fn == 1) { // msg_info
-                        long fromUin = MiniProto.getVarint(sub, 1);
-                        long toUin = MiniProto.getVarint(sub, 2);
-                        long seq = MiniProto.getVarint(sub, 3);
-                        if (seq > 0 && (fromUin > 10000L || toUin > 10000L)) {
-                            String myUin = AppContext.getCurrentUin();
-                            String peer = (myUin != null && myUin.equals(String.valueOf(fromUin)))
-                                    ? String.valueOf(toUin)
-                                    : String.valueOf(fromUin);
-                            return new RecallMeta(peer, 0, seq);
-                        }
-                    }
+                    byte[] val = reader.readBytes();
+                    if (val == null) break;
+                    if (fn == 2) contentHead = val;
+                    else if (fn == 3) msgBody = val;
                 } else if (wire == 0) {
                     reader.readVarint();
                 } else if (wire == 1) {
@@ -247,74 +180,777 @@ public class AntiRevokeModule implements IPatchModule {
                 } else if (wire == 5) {
                     reader.skip(4);
                 } else {
+                    return 0;
+                }
+            }
+        } catch (Throwable ignored) {
+            return 0;
+        }
+        if (contentHead == null || msgBody == null) {
+            return 0;
+        }
+        long cmd = MiniProto.getVarint(contentHead, 1);
+        long subCmd = MiniProto.getVarint(contentHead, 2);
+        if (cmd == CMD_GROUP_SYS && subCmd == SUB_GROUP_RECALL) return 1;
+        if (cmd == CMD_C2C_SYS && subCmd == SUB_C2C_RECALL) return 2;
+        return 0;
+    }
+
+    private static boolean hasRecallSignature(byte[] data) {
+        if (data == null || data.length < 5) return false;
+        boolean hasGroupCmd = false;
+        boolean hasGroupSub = false;
+        boolean hasC2cCmd = false;
+        boolean hasC2cSub = false;
+        int len = data.length;
+        for (int i = 0; i <= len - 2; i++) {
+            int b0 = data[i] & 0xFF;
+            if (b0 == 0x08 && i + 2 < len) {
+                int b1 = data[i + 1] & 0xFF;
+                int b2 = data[i + 2] & 0xFF;
+                if (b1 == 0xDC && b2 == 0x05) hasGroupCmd = true;
+                else if (b1 == 0x90 && b2 == 0x04) hasC2cCmd = true;
+            } else if (b0 == 0x10) {
+                int b1 = data[i + 1] & 0xFF;
+                if (b1 == 0x11) hasGroupSub = true;
+                else if (b1 == 0x8A && i + 2 < len && (data[i + 2] & 0xFF) == 0x01) hasC2cSub = true;
+            }
+            if ((hasGroupCmd && hasGroupSub) || (hasC2cCmd && hasC2cSub)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static class RecallItem {
+        final int chatType; // 1 = C2C, 2 = Group
+        final String peerUid;
+        final String operatorUid;
+        final String senderUid;
+        final long msgSeq;
+        final long msgTime;
+        final long msgRandom;
+        final byte[] rawSubItem;
+
+        RecallItem(int chatType, String peerUid, String operatorUid, String senderUid,
+                   long msgSeq, long msgTime, long msgRandom, byte[] rawSubItem) {
+            this.chatType = chatType;
+            this.peerUid = peerUid;
+            this.operatorUid = operatorUid;
+            this.senderUid = senderUid;
+            this.msgSeq = msgSeq;
+            this.msgTime = msgTime;
+            this.msgRandom = msgRandom;
+            this.rawSubItem = rawSubItem;
+        }
+    }
+
+    private static String buildKey(int chatType, String peerUid, long msgSeq) {
+        String myUin = AppContext.getCurrentUin();
+        return (myUin != null ? myUin : "") + "_" + chatType + "_" + peerUid + "_" + msgSeq;
+    }
+
+    private static String buildAltTimeKey(int chatType, String peerUid, long msgTime, long msgRandom) {
+        String myUin = AppContext.getCurrentUin();
+        return (myUin != null ? myUin : "") + "_" + chatType + "_" + peerUid + "_t" + msgTime + "_r" + msgRandom;
+    }
+
+    private static void ensureRevokedPrefsLoaded(Context context) {
+        if (sPrefsLoaded) return;
+        Context ctx = context != null ? context : AppContext.get();
+        if (ctx == null) return;
+        synchronized (AntiRevokeModule.class) {
+            if (sPrefsLoaded) return;
+            try {
+                SharedPreferences sp = ctx.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
+                String raw = sp.getString(PREF_KEY_HISTORY, "");
+                if (raw != null && !raw.isEmpty()) {
+                    String[] parts = raw.split("\\n");
+                    for (String p : parts) {
+                        if (!p.isEmpty()) {
+                            sRevokedCache.add(p);
+                        }
+                    }
+                }
+                sPrefsLoaded = true;
+            } catch (Throwable t) {
+                PLog.d(TAG, "加载防撤回缓存失败: " + t.getMessage());
+            }
+        }
+    }
+
+    private static boolean isAlreadyRevoked(String key) {
+        if (key == null || key.isEmpty()) return false;
+        ensureRevokedPrefsLoaded(null);
+        return sRevokedCache.contains(key);
+    }
+
+    private static boolean markRevoked(String key) {
+        if (key == null || key.isEmpty()) return false;
+        ensureRevokedPrefsLoaded(null);
+        boolean added = sRevokedCache.add(key);
+        if (added) {
+            Context ctx = AppContext.get();
+            if (ctx != null) {
+                try {
+                    String joined;
+                    synchronized (sRevokedCache) {
+                        StringBuilder sb = new StringBuilder();
+                        int skip = Math.max(0, sRevokedCache.size() - 300);
+                        int idx = 0;
+                        for (String item : sRevokedCache) {
+                            if (idx++ < skip) continue;
+                            if (sb.length() > 0) sb.append('\n');
+                            sb.append(item);
+                        }
+                        joined = sb.toString();
+                    }
+                    ctx.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+                            .edit().putString(PREF_KEY_HISTORY, joined).apply();
+                } catch (Throwable ignored) {}
+            }
+        }
+        return added;
+    }
+
+    private static String resolveSelfUid(byte[] fallbackHeaderBytes) {
+        String myUin = AppContext.getCurrentUin();
+        if (myUin != null && !myUin.isEmpty()) {
+            if (myUin.equals(sCachedSelfUin) && !sCachedSelfUid.isEmpty()) {
+                return sCachedSelfUid;
+            }
+            try {
+                String uid = MsgSender.getUidFromUin(myUin);
+                if (uid != null && !uid.isEmpty()) {
+                    sCachedSelfUin = myUin;
+                    sCachedSelfUid = uid;
+                    return uid;
+                }
+            } catch (Throwable ignored) {}
+        }
+        if (fallbackHeaderBytes != null) {
+            String hTo = MiniProto.getString(fallbackHeaderBytes, 6);
+            String hFrom = MiniProto.getString(fallbackHeaderBytes, 2);
+            if (myUin != null && !myUin.isEmpty()) {
+                long fromUin = MiniProto.getVarint(fallbackHeaderBytes, 1);
+                if (myUin.equals(String.valueOf(fromUin)) && !hFrom.isEmpty()) {
+                    return hFrom;
+                }
+            }
+            if (!hTo.isEmpty()) return hTo;
+        }
+        return "";
+    }
+
+    private static boolean isSelfOperator(String operatorUid, byte[] fallbackHeaderBytes) {
+        if (operatorUid == null || operatorUid.isEmpty()) return false;
+        String selfUid = resolveSelfUid(fallbackHeaderBytes);
+        return selfUid != null && !selfUid.isEmpty() && selfUid.equals(operatorUid);
+    }
+
+    private static byte[] unwrapGroup0x2dcBody(byte[] opBytes) {
+        if (opBytes == null || opBytes.length == 0) return opBytes;
+        if (opBytes.length > 7) {
+            int bodyLen = ((opBytes[5] & 0xFF) << 8) | (opBytes[6] & 0xFF);
+            if (bodyLen == opBytes.length - 7) {
+                return MiniProto.subArray(opBytes, 7);
+            }
+            byte[] skipped = MiniProto.subArray(opBytes, 7);
+            if (MiniProto.getBytes(skipped, 11) != null
+                    || MiniProto.getVarint(skipped, 1) == ENUM_TYPE_GROUP_RECALL) {
+                return skipped;
+            }
+        }
+        return opBytes;
+    }
+
+    private static long parseGroupCode(byte[] notifyBody, byte[] headerBytes, byte[] rawOpBytes) {
+        long g4 = MiniProto.getVarint(notifyBody, 4);
+        if (g4 > 10000L) return g4;
+        if (headerBytes != null) {
+            byte[] groupHead = MiniProto.getBytes(headerBytes, 8);
+            if (groupHead != null) {
+                long gh = MiniProto.getVarint(groupHead, 1);
+                if (gh > 10000L) return gh;
+            }
+            String gCodeStr = MiniProto.getString(headerBytes, 2);
+            if (gCodeStr != null && gCodeStr.matches("\\d+")) {
+                try {
+                    long parsed = Long.parseLong(gCodeStr);
+                    if (parsed > 10000L) return parsed;
+                } catch (Throwable ignored) {}
+            }
+            long gCodeVal = MiniProto.getVarint(headerBytes, 1);
+            if (gCodeVal > 10000L) return gCodeVal;
+        }
+        if (rawOpBytes != null && rawOpBytes.length > 7) {
+            long u32 = ((long) (rawOpBytes[0] & 0xFF) << 24)
+                    | ((long) (rawOpBytes[1] & 0xFF) << 16)
+                    | ((long) (rawOpBytes[2] & 0xFF) << 8)
+                    | (long) (rawOpBytes[3] & 0xFF);
+            if (u32 > 10000L) return u32;
+        }
+        return 0L;
+    }
+
+    private static List<RecallItem> extractGroupRecalls(byte[] qqMsg) {
+        List<RecallItem> items = new ArrayList<>();
+        if (qqMsg == null) return items;
+        try {
+            byte[] headerBytes = MiniProto.getBytes(qqMsg, 1);
+            byte[] bodyBytes = MiniProto.getBytes(qqMsg, 3);
+            byte[] opBytes = bodyBytes != null ? MiniProto.getBytes(bodyBytes, 2) : null;
+            if (opBytes == null || opBytes.length == 0) return items;
+
+            byte[] notifyBody = unwrapGroup0x2dcBody(opBytes);
+            long optEnumType = MiniProto.getVarint(notifyBody, 1);
+            byte[] tag11 = MiniProto.getBytes(notifyBody, 11);
+            if (tag11 == null || tag11.length == 0) return items;
+            if (optEnumType != 0 && optEnumType != ENUM_TYPE_GROUP_RECALL) return items;
+
+            long groupCode = parseGroupCode(notifyBody, headerBytes, opBytes);
+            if (groupCode <= 10000L) return items;
+
+            String peerUid = String.valueOf(groupCode);
+            String operatorUid = MiniProto.getString(tag11, 1);
+
+            MiniProto.Reader r = new MiniProto.Reader(tag11);
+            while (r.hasMore()) {
+                long tag = r.readVarint();
+                int wire = (int) (tag & 7);
+                int fn = (int) (tag >>> 3);
+                if (wire == 2) {
+                    byte[] meta = r.readBytes();
+                    if (meta == null) break;
+                    if (fn == 3) {
+                        long seq = MiniProto.getVarint(meta, 1);
+                        long rand = MiniProto.getVarint(meta, 2);
+                        long time = MiniProto.getVarint(meta, 3);
+                        String senderUid = MiniProto.getString(meta, 6);
+                        if (senderUid.isEmpty()) senderUid = operatorUid;
+                        if (seq > 0) {
+                            items.add(new RecallItem(2, peerUid, operatorUid, senderUid, seq, time, rand, meta));
+                        }
+                    }
+                } else if (wire == 0) {
+                    r.readVarint();
+                } else if (wire == 1) {
+                    r.skip(8);
+                } else if (wire == 5) {
+                    r.skip(4);
+                } else {
                     break;
                 }
             }
         } catch (Throwable ignored) {}
-        return null;
+        return items;
     }
 
-    private static boolean isDirectRecallNode(byte[] data) {
-        if (data == null || data.length < 5) return false;
-        int limit = Math.min(data.length - 4, 60);
-        for (int i = 0; i < limit; i++) {
-            if (data[i] == 0x08) {
-                if ((data[i + 1] & 0xFF) == 0xDC && (data[i + 2] & 0xFF) == 0x05
-                        && (data[i + 3] & 0xFF) == 0x10 && (data[i + 4] & 0xFF) == 0x11) {
-                    return hasBytesSequence(data, new byte[]{0x08, 0x07});
-                }
-                if (i + 5 < data.length && (data[i + 1] & 0xFF) == 0x90 && (data[i + 2] & 0xFF) == 0x04
-                        && (data[i + 3] & 0xFF) == 0x10 && (data[i + 4] & 0xFF) == 0x8A && (data[i + 5] & 0xFF) == 0x01) {
-                    return true;
+    private static List<RecallItem> extractC2CRecalls(byte[] qqMsg) {
+        List<RecallItem> items = new ArrayList<>();
+        if (qqMsg == null) return items;
+        try {
+            byte[] headerBytes = MiniProto.getBytes(qqMsg, 1);
+            byte[] bodyBytes = MiniProto.getBytes(qqMsg, 3);
+            byte[] opBytes = bodyBytes != null ? MiniProto.getBytes(bodyBytes, 2) : null;
+            if (opBytes == null || opBytes.length == 0) return items;
+
+            String selfUid = resolveSelfUid(headerBytes);
+            String myUin = AppContext.getCurrentUin();
+
+            MiniProto.Reader r = new MiniProto.Reader(opBytes);
+            while (r.hasMore()) {
+                long tag = r.readVarint();
+                int wire = (int) (tag & 7);
+                int fn = (int) (tag >>> 3);
+                if (wire == 2) {
+                    byte[] info = r.readBytes();
+                    if (info == null) break;
+                    if (fn == 1) {
+                        // 区分新版 UID 字符串与旧版 UIN varint 编码
+                        boolean legacyNumeric = isFirstFieldVarint(info, 1);
+                        String fromUid;
+                        String toUid;
+                        long seq;
+                        long rand;
+                        long time;
+                        if (!legacyNumeric) {
+                            fromUid = MiniProto.getString(info, 1);
+                            toUid = MiniProto.getString(info, 2);
+                            rand = MiniProto.getVarint(info, 4);
+                            time = MiniProto.getVarint(info, 5);
+                            seq = MiniProto.getVarint(info, 20);
+                            if (seq <= 0) seq = MiniProto.getVarint(info, 3);
+                        } else {
+                            long fromUin = MiniProto.getVarint(info, 1);
+                            long toUin = MiniProto.getVarint(info, 2);
+                            seq = MiniProto.getVarint(info, 20);
+                            if (seq <= 0) seq = MiniProto.getVarint(info, 3);
+                            rand = MiniProto.getVarint(info, 4);
+                            time = MiniProto.getVarint(info, 5);
+                            fromUid = uinToUidSafe(fromUin);
+                            toUid = uinToUidSafe(toUin);
+                            if (fromUid.isEmpty() && myUin != null && myUin.equals(String.valueOf(fromUin))) {
+                                fromUid = selfUid;
+                            }
+                            if (toUid.isEmpty() && myUin != null && myUin.equals(String.valueOf(toUin))) {
+                                toUid = selfUid;
+                            }
+                        }
+
+                        if (fromUid.isEmpty() && headerBytes != null) {
+                            fromUid = MiniProto.getString(headerBytes, 2);
+                            if (fromUid.isEmpty()) {
+                                fromUid = uinToUidSafe(MiniProto.getVarint(headerBytes, 1));
+                            }
+                        }
+                        if (toUid.isEmpty() && headerBytes != null) {
+                            toUid = MiniProto.getString(headerBytes, 6);
+                            if (toUid.isEmpty()) {
+                                toUid = uinToUidSafe(MiniProto.getVarint(headerBytes, 5));
+                            }
+                        }
+
+                        String operatorUid = fromUid;
+                        String peerUid;
+                        if (selfUid != null && !selfUid.isEmpty() && selfUid.equals(fromUid) && !toUid.isEmpty()) {
+                            peerUid = toUid;
+                        } else if (!fromUid.isEmpty()) {
+                            peerUid = fromUid;
+                        } else {
+                            peerUid = toUid;
+                        }
+
+                        if (!peerUid.isEmpty() && (seq > 0 || time > 0)) {
+                            items.add(new RecallItem(1, peerUid, operatorUid, operatorUid, seq, time, rand, info));
+                        }
+                    }
+                } else if (wire == 0) {
+                    r.readVarint();
+                } else if (wire == 1) {
+                    r.skip(8);
+                } else if (wire == 5) {
+                    r.skip(4);
+                } else {
+                    break;
                 }
             }
-        }
+        } catch (Throwable ignored) {}
+        return items;
+    }
+
+    private static boolean isFirstFieldVarint(byte[] data, int fieldNum) {
+        if (data == null || data.length == 0) return false;
+        try {
+            MiniProto.Reader reader = new MiniProto.Reader(data);
+            while (reader.hasMore()) {
+                long tag = reader.readVarint();
+                int wire = (int) (tag & 7);
+                int fn = (int) (tag >>> 3);
+                if (fn == fieldNum) {
+                    return wire == 0;
+                }
+                if (wire == 0) reader.readVarint();
+                else if (wire == 2) reader.readBytes();
+                else if (wire == 1) reader.skip(8);
+                else if (wire == 5) reader.skip(4);
+                else return false;
+            }
+        } catch (Throwable ignored) {}
         return false;
+    }
+
+    private static String uinToUidSafe(long uin) {
+        if (uin <= 10000L) return "";
+        try {
+            String uid = MsgSender.getUidFromUin(String.valueOf(uin));
+            return uid != null ? uid : "";
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    private static IKernelMsgService resolveMsgService(IQQNTWrapperSession session) {
+        if (session != null) {
+            try {
+                IKernelMsgService svc = session.getMsgService();
+                if (svc != null) return svc;
+            } catch (Throwable ignored) {}
+        }
+        return MsgSender.getMsgService();
+    }
+
+    private static void initRecordFieldsIfNeeded(Class<?> recClz) {
+        if (sRecordFieldsInit || recClz == null) return;
+        synchronized (AntiRevokeModule.class) {
+            if (sRecordFieldsInit) return;
+            sFieldMsgType = findFieldSafe(recClz, "msgType");
+            sFieldSubMsgType = findFieldSafe(recClz, "subMsgType");
+            sFieldMsgTime = findFieldSafe(recClz, "msgTime");
+            sFieldMsgRandom = findFieldSafe(recClz, "msgRandom");
+            sFieldRecallTime = findFieldSafe(recClz, "recallTime");
+            sRecordFieldsInit = true;
+        }
+    }
+
+    private static Field findFieldSafe(Class<?> clz, String name) {
+        try {
+            Field f = clz.getField(name);
+            f.setAccessible(true);
+            return f;
+        } catch (Throwable ignored) {
+            try {
+                Field f = clz.getDeclaredField(name);
+                f.setAccessible(true);
+                return f;
+            } catch (Throwable ignored2) {
+                return null;
+            }
+        }
+    }
+
+    private static int getIntFieldSafe(Field f, Object obj, int defVal) {
+        if (f == null || obj == null) return defVal;
+        try {
+            return f.getInt(obj);
+        } catch (Throwable ignored) {
+            return defVal;
+        }
+    }
+
+    private static long getLongFieldSafe(Field f, Object obj, long defVal) {
+        if (f == null || obj == null) return defVal;
+        try {
+            return f.getLong(obj);
+        } catch (Throwable ignored) {
+            return defVal;
+        }
+    }
+
+    private static boolean isRecallTipRecord(MsgRecord rec) {
+        if (rec == null) return false;
+        initRecordFieldsIfNeeded(rec.getClass());
+        int msgType = getIntFieldSafe(sFieldMsgType, rec, 0);
+        long recallTime = getLongFieldSafe(sFieldRecallTime, rec, 0L);
+        return msgType == 5 || recallTime > 0L;
+    }
+
+    private static void initDbQueryReflectionIfNeeded(IKernelMsgService service) {
+        ClassLoader cl = service.getClass().getClassLoader();
+        if (cl == sCachedKernelCl && (sQueryMsgsWithFilterExM != null || sGetLatestDbMsgsM != null)) {
+            return;
+        }
+        synchronized (AntiRevokeModule.class) {
+            if (cl == sCachedKernelCl && (sQueryMsgsWithFilterExM != null || sGetLatestDbMsgsM != null)) {
+                return;
+            }
+            try {
+                Class<?> chatInfoClz = Class.forName("com.tencent.qqnt.kernel.nativeinterface.ChatInfo", false, cl);
+                Class<?> paramsClz = Class.forName("com.tencent.qqnt.kernel.nativeinterface.QueryMsgsParams", false, cl);
+                Constructor<?> ciCtor = chatInfoClz.getConstructor(int.class, String.class);
+                Constructor<?> qpCtor = paramsClz.getConstructor(
+                        chatInfoClz, ArrayList.class, ArrayList.class,
+                        long.class, long.class, int.class, boolean.class, boolean.class
+                );
+                Method qMethod = service.getClass().getMethod(
+                        "queryMsgsWithFilterEx",
+                        long.class, long.class, long.class, paramsClz, IMsgOperateCallback.class
+                );
+                qMethod.setAccessible(true);
+                sChatInfoCtor = ciCtor;
+                sQueryMsgsParamsCtor = qpCtor;
+                sQueryMsgsWithFilterExM = qMethod;
+            } catch (Throwable t) {
+                PLog.d(TAG, "初始化 queryMsgsWithFilterEx 反射失败: " + t.getMessage());
+            }
+            try {
+                Method lMethod = service.getClass().getMethod(
+                        "getLatestDbMsgs", Contact.class, int.class, IMsgOperateCallback.class
+                );
+                lMethod.setAccessible(true);
+                sGetLatestDbMsgsM = lMethod;
+            } catch (Throwable t) {
+                PLog.d(TAG, "初始化 getLatestDbMsgs 反射失败: " + t.getMessage());
+            }
+            sCachedKernelCl = cl;
+        }
+    }
+
+    private static List<MsgRecord> runQueryFilterExSync(
+            IKernelMsgService service, int chatType, String peerUid,
+            long fromTime, long toTime, int pageLimit) {
+        Method qMethod = sQueryMsgsWithFilterExM;
+        Constructor<?> ciCtor = sChatInfoCtor;
+        Constructor<?> qpCtor = sQueryMsgsParamsCtor;
+        if (qMethod == null || ciCtor == null || qpCtor == null) return null;
+
+        final CountDownLatch latch = new CountDownLatch(1);
+        final AtomicReference<List<MsgRecord>> resultRef = new AtomicReference<>(null);
+        try {
+            Object chatInfo = ciCtor.newInstance(chatType, peerUid);
+            Object params = qpCtor.newInstance(
+                    chatInfo, new ArrayList<>(), new ArrayList<>(),
+                    fromTime, toTime, pageLimit, false, false
+            );
+            IMsgOperateCallback cb = (result, errMsg, msgList) -> {
+                if (result == 0 && msgList != null) {
+                    resultRef.set(msgList);
+                }
+                latch.countDown();
+            };
+            qMethod.invoke(service, 0L, 0L, 0L, params, cb);
+            latch.await(DB_QUERY_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+        } catch (Throwable t) {
+            PLog.d(TAG, "queryMsgsWithFilterEx 异常: " + t.getMessage());
+        }
+        return resultRef.get();
+    }
+
+    private static List<MsgRecord> runLatestDbMsgsSync(
+            IKernelMsgService service, int chatType, String peerUid, int count) {
+        Method lMethod = sGetLatestDbMsgsM;
+        if (lMethod == null) return null;
+
+        final CountDownLatch latch = new CountDownLatch(1);
+        final AtomicReference<List<MsgRecord>> resultRef = new AtomicReference<>(null);
+        try {
+            Contact contact = new Contact(chatType, peerUid, "");
+            IMsgOperateCallback cb = (result, errMsg, msgList) -> {
+                if (result == 0 && msgList != null) {
+                    resultRef.set(msgList);
+                }
+                latch.countDown();
+            };
+            lMethod.invoke(service, contact, count, cb);
+            latch.await(DB_QUERY_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+        } catch (Throwable t) {
+            PLog.d(TAG, "getLatestDbMsgs 异常: " + t.getMessage());
+        }
+        return resultRef.get();
+    }
+
+    private static int matchInList(List<MsgRecord> list, long msgSeq, long msgTime, long msgRandom) {
+        if (list == null || list.isEmpty()) return LOCAL_NOT_FOUND;
+        for (MsgRecord rec : list) {
+            if (rec == null) continue;
+            initRecordFieldsIfNeeded(rec.getClass());
+            boolean matched = false;
+            if (msgSeq > 0) {
+                matched = (rec.msgSeq == msgSeq);
+            } else if (msgTime > 0) {
+                long recTime = getLongFieldSafe(sFieldMsgTime, rec, 0L);
+                long recRand = getLongFieldSafe(sFieldMsgRandom, rec, 0L);
+                matched = (recTime == msgTime) && (msgRandom <= 0 || recRand == msgRandom);
+            }
+            if (matched) {
+                return isRecallTipRecord(rec) ? LOCAL_EXISTS_GRAYTIP : LOCAL_EXISTS_INTACT;
+            }
+        }
+        return LOCAL_NOT_FOUND;
     }
 
     /**
-     * 判定漫游同步中的撤回节点是否应该被过滤抹除：
-     * 只有当本地确实存在原消息时，才过滤抹除撤回事件以保全原消息；
-     * 若本地没有原消息（离线期间被撤回），放行让官方原生画灰条。
+     * 查询 QQNT 本地数据库 (nt_msg.db) 与内存接收/拦截缓存，判断原消息是否已存在。
+     * 严禁使用会触发网络漫游拉取的接口，也绝不走早已失效的旧版 IMessageFacade。
      */
-    private static boolean shouldDropRecallNodeInSync(byte[] sub) {
-        if (sub == null || sub.length < 5) return false;
+    private static int queryLocalMsgState(IQQNTWrapperSession session, RecallItem item) {
+        if (item == null || item.peerUid == null || item.peerUid.isEmpty()) return LOCAL_NOT_FOUND;
 
-        // 1. 群聊撤回节点预检
-        if (hasBytesSequence(sub, new byte[]{0x08, (byte) 0xDC, 0x05, 0x10, 0x11})
-                && hasBytesSequence(sub, new byte[]{0x08, 0x07})) {
-            RecallMeta meta = extractGroupRecallMeta(sub);
-            if (meta != null && meta.msgSeq > 0 && !meta.peerUin.isEmpty()) {
-                boolean exists = queryMsgExists(meta.peerUin, 1, meta.msgSeq);
-                if (exists) {
-                    PLog.i(TAG, "漫游同步命中本地原消息 (group=" + meta.peerUin + ", seq=" + meta.msgSeq + ")，拦截撤回指令保护原消息");
-                    return true;
-                } else {
-                    PLog.i(TAG, "漫游同步未命中本地原消息 (group=" + meta.peerUin + ", seq=" + meta.msgSeq + ")，放行撤回指令让官方画原生灰条");
-                    return false;
-                }
+        if (item.msgSeq > 0) {
+            String revKey = buildKey(item.chatType, item.peerUid, item.msgSeq);
+            if (isAlreadyRevoked(revKey)) {
+                return LOCAL_EXISTS_INTACT;
+            }
+            if (sSeenMsgCache.contains(revKey)) {
+                return LOCAL_EXISTS_INTACT;
+            }
+        } else if (item.msgTime > 0) {
+            String altKey = buildAltTimeKey(item.chatType, item.peerUid, item.msgTime, item.msgRandom);
+            if (isAlreadyRevoked(altKey)) {
+                return LOCAL_EXISTS_INTACT;
             }
         }
 
-        // 2. 私聊撤回节点预检
-        if (hasBytesSequence(sub, new byte[]{0x08, (byte) 0x90, 0x04, 0x10, (byte) 0x8A, 0x01})) {
-            RecallMeta meta = extractC2CRecallMeta(sub);
-            if (meta != null && meta.msgSeq > 0 && !meta.peerUin.isEmpty()) {
-                boolean exists = queryMsgExists(meta.peerUin, 0, meta.msgSeq);
-                if (exists) {
-                    PLog.i(TAG, "漫游同步命中本地私聊消息 (peer=" + meta.peerUin + ", seq=" + meta.msgSeq + ")，拦截撤回指令保护原消息");
-                    return true;
-                } else {
-                    PLog.i(TAG, "漫游同步未命中本地私聊消息 (peer=" + meta.peerUin + ", seq=" + meta.msgSeq + ")，放行撤回指令让官方画原生灰条");
-                    return false;
+        IKernelMsgService service = resolveMsgService(session);
+        if (service == null) return LOCAL_NOT_FOUND;
+
+        initDbQueryReflectionIfNeeded(service);
+
+        List<MsgRecord> latest = runQueryFilterExSync(service, item.chatType, item.peerUid, 0L, 0L, 200);
+        if (latest != null) {
+            int hit = matchInList(latest, item.msgSeq, item.msgTime, item.msgRandom);
+            if (hit != LOCAL_NOT_FOUND) {
+                return hit;
+            }
+            if (latest.size() >= 150 && item.msgTime > 0) {
+                long fromT = Math.max(0L, item.msgTime - 180L);
+                long toT = item.msgTime + 180L;
+                List<MsgRecord> window = runQueryFilterExSync(service, item.chatType, item.peerUid, fromT, toT, 100);
+                hit = matchInList(window, item.msgSeq, item.msgTime, item.msgRandom);
+                if (hit != LOCAL_NOT_FOUND) {
+                    return hit;
                 }
             }
+            return LOCAL_NOT_FOUND;
         }
 
-        return false;
+        List<MsgRecord> fallback = runLatestDbMsgsSync(service, item.chatType, item.peerUid, 150);
+        return matchInList(fallback, item.msgSeq, item.msgTime, item.msgRandom);
     }
 
-    private static byte[] filterProtoTree(byte[] data) {
+    private static byte[] stripMatchingItemsFromSyncLeaf(byte[] qqMsg, int revokeType, Set<Integer> dropIndices) {
+        try {
+            byte[] bodyBytes = MiniProto.getBytes(qqMsg, 3);
+            byte[] opBytes = bodyBytes != null ? MiniProto.getBytes(bodyBytes, 2) : null;
+            if (opBytes == null) return null;
+
+            byte[] newOpBytes;
+            if (revokeType == 1) {
+                byte[] notifyBody = unwrapGroup0x2dcBody(opBytes);
+                byte[] tag11 = MiniProto.getBytes(notifyBody, 11);
+                if (tag11 == null) return null;
+
+                byte[] newTag11 = filterRepeatedSubField(tag11, 3, dropIndices);
+                byte[] newNotifyBody = replaceFieldBytes(notifyBody, 11, newTag11);
+                if (opBytes.length > 7 && notifyBody.length != opBytes.length) {
+                    ByteArrayOutputStream opOut = new ByteArrayOutputStream();
+                    opOut.write(opBytes, 0, 5);
+                    opOut.write((newNotifyBody.length >>> 8) & 0xFF);
+                    opOut.write(newNotifyBody.length & 0xFF);
+                    opOut.write(newNotifyBody);
+                    newOpBytes = opOut.toByteArray();
+                } else {
+                    newOpBytes = newNotifyBody;
+                }
+            } else {
+                newOpBytes = filterRepeatedSubField(opBytes, 1, dropIndices);
+            }
+
+            byte[] newBody = replaceFieldBytes(bodyBytes, 2, newOpBytes);
+            return replaceFieldBytes(qqMsg, 3, newBody);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static byte[] filterRepeatedSubField(byte[] data, int targetFn, Set<Integer> dropIndices) throws Exception {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        MiniProto.Reader r = new MiniProto.Reader(data);
+        int matchIdx = 0;
+        while (r.hasMore()) {
+            int start = r.getPos();
+            long tag = r.readVarint();
+            int wire = (int) (tag & 7);
+            int fn = (int) (tag >>> 3);
+            if (wire == 2) {
+                byte[] sub = r.readBytes();
+                if (sub == null) break;
+                if (fn == targetFn) {
+                    if (!dropIndices.contains(matchIdx++)) {
+                        MiniProto.writeVarint(out, tag);
+                        MiniProto.writeVarint(out, sub.length);
+                        out.write(sub);
+                    }
+                    continue;
+                }
+                out.write(data, start, r.getPos() - start);
+            } else if (wire == 0) {
+                r.readVarint();
+                out.write(data, start, r.getPos() - start);
+            } else if (wire == 1) {
+                r.skip(8);
+                out.write(data, start, r.getPos() - start);
+            } else if (wire == 5) {
+                r.skip(4);
+                out.write(data, start, r.getPos() - start);
+            } else {
+                break;
+            }
+        }
+        return out.toByteArray();
+    }
+
+    private static byte[] replaceFieldBytes(byte[] data, int targetFn, byte[] replacement) throws Exception {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        MiniProto.Reader r = new MiniProto.Reader(data);
+        while (r.hasMore()) {
+            int start = r.getPos();
+            long tag = r.readVarint();
+            int wire = (int) (tag & 7);
+            int fn = (int) (tag >>> 3);
+            if (wire == 2) {
+                byte[] sub = r.readBytes();
+                if (sub == null) break;
+                if (fn == targetFn) {
+                    MiniProto.writeVarint(out, tag);
+                    MiniProto.writeVarint(out, replacement.length);
+                    out.write(replacement);
+                } else {
+                    out.write(data, start, r.getPos() - start);
+                }
+            } else if (wire == 0) {
+                r.readVarint();
+                out.write(data, start, r.getPos() - start);
+            } else if (wire == 1) {
+                r.skip(8);
+                out.write(data, start, r.getPos() - start);
+            } else if (wire == 5) {
+                r.skip(4);
+                out.write(data, start, r.getPos() - start);
+            } else {
+                break;
+            }
+        }
+        return out.toByteArray();
+    }
+
+    /**
+     * 过滤同步包内的 QQMsg 撤回叶子节点：
+     * - 若整条撤回涉及的原消息均在本地 NT 数据库存在（含在线已拦截的），返回 null 表示整体抹除；
+     * - 若同一条撤回包中混合了本地已存在与纯离线消息，仅剥离本地已存在项；
+     * - 若本地均不存在（真离线撤回），原样放行让官方画原生灰条。
+     */
+    private static byte[] processRecallLeafInSync(IQQNTWrapperSession session, byte[] qqMsg, int revokeType) {
+        List<RecallItem> items = (revokeType == 1)
+                ? extractGroupRecalls(qqMsg)
+                : extractC2CRecalls(qqMsg);
+        if (items.isEmpty()) return qqMsg;
+
+        byte[] headerBytes = MiniProto.getBytes(qqMsg, 1);
+        Set<Integer> dropIndices = new java.util.HashSet<>();
+        for (int i = 0; i < items.size(); i++) {
+            RecallItem item = items.get(i);
+            if (isSelfOperator(item.operatorUid, headerBytes)) {
+                PLog.d(TAG, "同步流命中本人撤回 (" + item.peerUid + ", seq=" + item.msgSeq + ")，放行");
+                continue;
+            }
+            int localState = queryLocalMsgState(session, item);
+            if (localState != LOCAL_NOT_FOUND) {
+                PLog.i(TAG, "同步流命中本地原消息 (type=" + item.chatType + ", peer=" + item.peerUid
+                        + ", seq=" + item.msgSeq + ", state=" + localState + ")，拦截撤回");
+                if (localState == LOCAL_EXISTS_INTACT) {
+                    emitInterceptGrayTipOnce(session, item);
+                } else if (item.msgSeq > 0) {
+                    markRevoked(buildKey(item.chatType, item.peerUid, item.msgSeq));
+                }
+                dropIndices.add(i);
+            } else {
+                PLog.i(TAG, "同步流未命中本地原消息 (type=" + item.chatType + ", peer=" + item.peerUid
+                        + ", seq=" + item.msgSeq + ")，放行离线撤回");
+            }
+        }
+
+        if (dropIndices.isEmpty()) {
+            return qqMsg;
+        }
+        if (dropIndices.size() >= items.size()) {
+            return null;
+        }
+        byte[] rebuilt = stripMatchingItemsFromSyncLeaf(qqMsg, revokeType, dropIndices);
+        return rebuilt != null ? rebuilt : null;
+    }
+
+    private static byte[] filterProtoTree(IQQNTWrapperSession session, byte[] data) {
         if (data == null || data.length == 0 || !hasRecallSignature(data)) return data;
         try {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -332,19 +968,19 @@ public class AntiRevokeModule implements IPatchModule {
                         byte[] sub = MiniProto.subArray(data, subStart, l);
                         reader.skip(l);
 
-                        if (shouldDropRecallNodeInSync(sub)) {
-                            continue;
-                        }
-
-                        if (isDirectRecallNode(sub)) {
-                            MiniProto.writeVarint(out, tag);
-                            MiniProto.writeVarint(out, sub.length);
-                            out.write(sub);
+                        int leafType = parseQQMsgRevokeType(sub);
+                        if (leafType != 0) {
+                            byte[] processed = processRecallLeafInSync(session, sub, leafType);
+                            if (processed != null) {
+                                MiniProto.writeVarint(out, tag);
+                                MiniProto.writeVarint(out, processed.length);
+                                out.write(processed);
+                            }
                             continue;
                         }
 
                         if (hasRecallSignature(sub)) {
-                            byte[] cleanedSub = filterProtoTree(sub);
+                            byte[] cleanedSub = filterProtoTree(session, sub);
                             MiniProto.writeVarint(out, tag);
                             MiniProto.writeVarint(out, cleanedSub.length);
                             out.write(cleanedSub);
@@ -352,7 +988,7 @@ public class AntiRevokeModule implements IPatchModule {
                             out.write(data, start, reader.getPos() - start);
                         }
                     } else {
-                        break;
+                        return data;
                     }
                 } else if (wire == 0) {
                     reader.readVarint();
@@ -364,12 +1000,62 @@ public class AntiRevokeModule implements IPatchModule {
                     reader.skip(4);
                     out.write(data, start, reader.getPos() - start);
                 } else {
-                    break;
+                    return data;
                 }
             }
             return out.toByteArray();
         } catch (Throwable t) {
             return data;
+        }
+    }
+
+    private static void emitInterceptGrayTipOnce(IQQNTWrapperSession session, RecallItem item) {
+        if (item == null || item.peerUid == null || item.peerUid.isEmpty()) return;
+        String revKey = (item.msgSeq > 0)
+                ? buildKey(item.chatType, item.peerUid, item.msgSeq)
+                : buildAltTimeKey(item.chatType, item.peerUid, item.msgTime, item.msgRandom);
+        if (!markRevoked(revKey)) {
+            return;
+        }
+
+        IKernelMsgService msgService = resolveMsgService(session);
+        if (msgService == null) return;
+
+        try {
+            if (item.chatType == 2) {
+                String myUin = AppContext.getCurrentUin();
+                String selfUid = resolveSelfUid(null);
+                String opUid = item.operatorUid != null ? item.operatorUid : "";
+                String senderUid = (item.senderUid != null && !item.senderUid.isEmpty()) ? item.senderUid : opUid;
+                String opUin = getUin(opUid);
+                String opNick = getUserNickName(opUid, opUin);
+
+                String json;
+                if (!senderUid.isEmpty() && !senderUid.equals(opUid)) {
+                    boolean isSenderSelf = (selfUid != null && !selfUid.isEmpty() && selfUid.equals(senderUid));
+                    String senderUin = getUin(senderUid);
+                    if (!isSenderSelf && myUin != null && !myUin.isEmpty() && myUin.equals(senderUin)) {
+                        isSenderSelf = true;
+                    }
+                    String senderNick = isSenderSelf ? "我" : getUserNickName(senderUid, senderUin);
+                    PLog.i(TAG, "拦截[管理代撤回]: 群=" + item.peerUid + ", 管理=" + opNick + ", 成员=" + senderNick + ", seq=" + item.msgSeq);
+                    json = buildGroupAdminRecallJson(opUid, opUin, opNick, senderUid, senderUin, senderNick, item.msgSeq, isSenderSelf);
+                } else {
+                    PLog.i(TAG, "拦截[群成员撤回]: 群=" + item.peerUid + ", 人员=" + opNick + ", seq=" + item.msgSeq);
+                    json = buildGroupClickableJson(opUid, opUin, opNick, item.msgSeq);
+                }
+                Contact contact = new Contact(2, item.peerUid, "");
+                JsonGrayElement grayElement = new JsonGrayElement(BUSI_ID_GROUP, json, "", false, null);
+                msgService.addLocalJsonGrayTipMsg(contact, grayElement, true, true, null);
+            } else if (item.chatType == 1) {
+                PLog.i(TAG, "拦截[私聊撤回]: 对方=" + item.peerUid + ", seq=" + item.msgSeq);
+                String json = buildC2CClickableJson(item.msgSeq);
+                Contact contact = new Contact(1, item.peerUid, "");
+                JsonGrayElement grayElement = new JsonGrayElement(BUSI_ID_C2C, json, "", false, null);
+                msgService.addLocalJsonGrayTipMsg(contact, grayElement, true, true, null);
+            }
+        } catch (Throwable t) {
+            PLog.d(TAG, "生成防撤回灰条异常: " + t.getMessage());
         }
     }
 
@@ -380,146 +1066,34 @@ public class AntiRevokeModule implements IPatchModule {
      */
     private static boolean processRecall(IQQNTWrapperSession session, byte[] buf, int revokeType) {
         if (session == null) return false;
-        IKernelMsgService msgService = session.getMsgService();
+        IKernelMsgService msgService = resolveMsgService(session);
         if (msgService == null) return false;
 
         byte[] qqMsgBytes = MiniProto.getBytes(buf, 1);
         if (qqMsgBytes == null) return false;
 
         byte[] headerBytes = MiniProto.getBytes(qqMsgBytes, 1);
-        if (headerBytes == null) return false;
+        List<RecallItem> items = (revokeType == 1)
+                ? extractGroupRecalls(qqMsgBytes)
+                : extractC2CRecalls(qqMsgBytes);
+        if (items.isEmpty()) return false;
 
-        byte[] bodyBytes = MiniProto.getBytes(qqMsgBytes, 3);
-        byte[] opBytes = bodyBytes != null ? MiniProto.getBytes(bodyBytes, 2) : null;
-        if (opBytes == null || opBytes.length == 0) return false;
-
-        String selfUid = MiniProto.getString(headerBytes, 6);
-        String myUin = AppContext.getCurrentUin();
-
-        if (revokeType == 1) {
-            byte[] opBytesSkip7 = (opBytes.length > 7) ? MiniProto.subArray(opBytes, 7) : opBytes;
-
-            // 校验 NotifyMsgBody 的 opt_enum_type (Tag 1) 必须等于 7 (群撤回)
-            long optEnumType = MiniProto.getVarint(opBytesSkip7, 1);
-            if (optEnumType != ENUM_TYPE_GROUP_RECALL) {
-                return false;
+        boolean interceptedAny = false;
+        for (RecallItem item : items) {
+            if (isSelfOperator(item.operatorUid, headerBytes)) {
+                PLog.d(TAG, "本人主动执行撤回操作，放行原包");
+                continue;
             }
-
-            // 必须包含真实的 opt_msg_recall 结构体 (Tag 11)
-            byte[] tag11 = MiniProto.getBytes(opBytesSkip7, 11);
-            if (tag11 == null || tag11.length == 0) {
-                return false;
+            if (item.chatType == 2 && (item.operatorUid == null || item.operatorUid.isEmpty())) {
+                continue;
             }
-
-            // Tag 1: operatorUid (操作撤回的人)
-            String operatorUid = MiniProto.getString(tag11, 1);
-
-            // Tag 3: recalled_msg_list (MessageMeta)
-            byte[] tag3 = MiniProto.getBytes(tag11, 3);
-            if (tag3 == null || tag3.length == 0) {
-                return false;
+            if (item.msgSeq <= 0 && item.msgTime <= 0) {
+                continue;
             }
-
-            // MessageMeta: Tag 1 为 seq (被撤回消息序号), Tag 6 为原发送人 UID
-            long msgSeq = MiniProto.getVarint(tag3, 1);
-            String senderUid = MiniProto.getString(tag3, 6);
-            if (senderUid == null || senderUid.isEmpty()) {
-                senderUid = operatorUid;
-            }
-
-            if (msgSeq <= 0 || operatorUid.isEmpty()) {
-                return false;
-            }
-
-            // 本人主动撤回放行
-            if (selfUid != null && !selfUid.isEmpty() && selfUid.equals(operatorUid)) {
-                PLog.d(TAG, "本人主动执行群撤回操作，放行原包");
-                return false;
-            }
-
-            // 提取群号
-            String groupCode = "";
-            long g4 = MiniProto.getVarint(opBytesSkip7, 4);
-            if (g4 > 10000L) {
-                groupCode = String.valueOf(g4);
-            } else {
-                String gCodeStr = MiniProto.getString(headerBytes, 2);
-                if (gCodeStr != null && gCodeStr.matches("\\d+")) {
-                    groupCode = gCodeStr;
-                } else {
-                    long gCodeVal = MiniProto.getVarint(headerBytes, 1);
-                    if (gCodeVal > 10000L) groupCode = String.valueOf(gCodeVal);
-                }
-            }
-
-            if (groupCode.isEmpty()) {
-                return false;
-            }
-
-            // 防重判定
-            String cacheKey = "grp_" + groupCode + "_seq_" + msgSeq;
-            if (!sRevokedCache.add(cacheKey)) {
-                return true;
-            }
-
-            String opUin = getUin(operatorUid);
-            String opNick = getUserNickName(operatorUid, opUin);
-
-            String json;
-            if (!senderUid.isEmpty() && !senderUid.equals(operatorUid)) {
-                boolean isSenderSelf = (selfUid != null && !selfUid.isEmpty() && selfUid.equals(senderUid));
-                String senderUin = getUin(senderUid);
-                if (!isSenderSelf && myUin != null && !myUin.isEmpty() && myUin.equals(senderUin)) {
-                    isSenderSelf = true;
-                }
-
-                String senderNick = isSenderSelf ? "我" : getUserNickName(senderUid, senderUin);
-                PLog.i(TAG, "拦截[管理代撤回]: 群=" + groupCode + ", 管理=" + opNick + ", 成员=" + senderNick + ", seq=" + msgSeq);
-                json = buildGroupAdminRecallJson(operatorUid, opUin, opNick, senderUid, senderUin, senderNick, msgSeq, isSenderSelf);
-            } else {
-                PLog.i(TAG, "拦截[群成员撤回]: 群=" + groupCode + ", 人员=" + opNick + ", seq=" + msgSeq);
-                json = buildGroupClickableJson(operatorUid, opUin, opNick, msgSeq);
-            }
-
-            Contact contact = new Contact(2, groupCode, "");
-            JsonGrayElement grayElement = new JsonGrayElement(BUSI_ID_GROUP, json, "", false, null);
-            msgService.addLocalJsonGrayTipMsg(contact, grayElement, true, true, null);
-            return true;
-
-        } else if (revokeType == 2) {
-            String operatorUid = "";
-            long msgSeq = 0L;
-
-            byte[] tag1 = MiniProto.getBytes(opBytes, 1);
-            if (tag1 != null) {
-                operatorUid = MiniProto.getString(tag1, 1);
-                msgSeq = MiniProto.getVarint(tag1, 20);
-            }
-            if (operatorUid.isEmpty()) operatorUid = MiniProto.getString(headerBytes, 2);
-
-            if (msgSeq <= 0 || operatorUid.isEmpty()) {
-                return false;
-            }
-
-            if (selfUid != null && !selfUid.isEmpty() && selfUid.equals(operatorUid)) {
-                PLog.d(TAG, "本人主动执行私聊撤回操作，放行原包");
-                return false;
-            }
-
-            String cacheKey = "c2c_" + operatorUid + "_seq_" + msgSeq;
-            if (!sRevokedCache.add(cacheKey)) {
-                return true;
-            }
-
-            PLog.i(TAG, "拦截[私聊撤回]: 对方=" + operatorUid + ", seq=" + msgSeq);
-            String json = buildC2CClickableJson(msgSeq);
-
-            Contact contact = new Contact(1, operatorUid, "");
-            JsonGrayElement grayElement = new JsonGrayElement(BUSI_ID_C2C, json, "", false, null);
-            msgService.addLocalJsonGrayTipMsg(contact, grayElement, true, true, null);
-            return true;
+            emitInterceptGrayTipOnce(session, item);
+            interceptedAny = true;
         }
-        return false;
+        return interceptedAny;
     }
 
     private static String getUin(String uid) {
