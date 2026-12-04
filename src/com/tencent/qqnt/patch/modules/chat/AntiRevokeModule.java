@@ -3,6 +3,7 @@ package com.tencent.qqnt.patch.modules.chat;
 import android.content.Context;
 import android.content.SharedPreferences;
 import com.tencent.mobileqq.qroute.QRoute;
+import com.tencent.qqnt.kernel.nativeinterface.IAddJsonGrayTipMsgCallback;
 import com.tencent.qqnt.kernel.nativeinterface.IKernelMsgService;
 import com.tencent.qqnt.kernel.nativeinterface.IMsgOperateCallback;
 import com.tencent.qqnt.kernel.nativeinterface.IQQNTWrapperSession;
@@ -77,6 +78,20 @@ public class AntiRevokeModule implements IPatchModule {
     private static volatile Field sFieldRecallTime = null;
     private static volatile boolean sRecordFieldsInit = false;
 
+    private static volatile Class<?> sGrayTipExtCachedCls = null;
+    private static volatile boolean sGrayTipExtAttempted = false;
+    private static volatile Constructor<?> sJsonGrayMsgInfoCtor = null;
+    private static volatile Method sAddLocalJsonGrayTipMsgExtM = null;
+
+    private static volatile ClassLoader sServerTimeCachedCl = null;
+    private static volatile boolean sServerTimeAttempted = false;
+    private static volatile Method sGetServerTimeMillisM = null;
+
+    private static final Object sClockLock = new Object();
+    private static long sHighestSrvSec = 0L;
+    private static long sRollbackUntilSec = 0L;
+    private static final ThreadLocal<String> sSyncDbScannedPeer = new ThreadLocal<String>();
+
     @Override public String getId() { return "anti_revoke"; }
     @Override public String getName() { return "消息防撤回"; }
     @Override public boolean defaultEnabled() { return false; }
@@ -99,6 +114,43 @@ public class AntiRevokeModule implements IPatchModule {
             })
     );
 
+    private static final class C2cOrderSnapshot {
+        final long msgTime;
+        final long msgId;
+        final long msgSeq;
+        final boolean fromLiveRecv;
+        final boolean fromOverride;
+        final boolean needsDbRefresh;
+
+        C2cOrderSnapshot(long msgTime, long msgId, long msgSeq,
+                         boolean fromLiveRecv, boolean fromOverride, boolean needsDbRefresh) {
+            this.msgTime = msgTime;
+            this.msgId = msgId;
+            this.msgSeq = msgSeq;
+            this.fromLiveRecv = fromLiveRecv;
+            this.fromOverride = fromOverride;
+            this.needsDbRefresh = needsDbRefresh;
+        }
+    }
+
+    private static final Map<String, C2cOrderSnapshot> sSeenC2cMetaCache = Collections.synchronizedMap(
+            new LinkedHashMap<String, C2cOrderSnapshot>(512, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, C2cOrderSnapshot> eldest) {
+                    return size() > MAX_SEEN_CACHE * 2;
+                }
+            }
+    );
+
+    private static final Map<String, C2cOrderSnapshot> sC2cTailOrderCache = Collections.synchronizedMap(
+            new LinkedHashMap<String, C2cOrderSnapshot>(256, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, C2cOrderSnapshot> eldest) {
+                    return size() > 256;
+                }
+            }
+    );
+
     @Override
     public void onInit(Context context) {
         ensureRevokedPrefsLoaded(context);
@@ -107,13 +159,24 @@ public class AntiRevokeModule implements IPatchModule {
     @Override
     public void onRecvMsg(List<MsgRecord> msgList) {
         if (msgList == null || msgList.isEmpty()) return;
+        boolean hasC2c = false;
         for (MsgRecord rec : msgList) {
-            if (rec == null || rec.peerUid == null || rec.peerUid.isEmpty() || rec.msgSeq <= 0) {
+            if (rec == null || rec.peerUid == null || rec.peerUid.isEmpty()) {
+                continue;
+            }
+            if (rec.chatType == 1) {
+                hasC2c = true;
+                recordC2cSnapshot(rec, true);
+            }
+            if (rec.msgSeq <= 0) {
                 continue;
             }
             if (!isRecallTipRecord(rec)) {
                 sSeenMsgCache.add(buildKey(rec.chatType, rec.peerUid, rec.msgSeq));
             }
+        }
+        if (hasC2c) {
+            updateAndCheckClockRollback(getServerTimeSeconds(null));
         }
     }
 
@@ -731,9 +794,16 @@ public class AntiRevokeModule implements IPatchModule {
 
     private static int matchInList(List<MsgRecord> list, long msgSeq, long msgTime, long msgRandom) {
         if (list == null || list.isEmpty()) return LOCAL_NOT_FOUND;
+        boolean hasIntact = false;
+        boolean hasTip = false;
+        String revKey = null;
         for (MsgRecord rec : list) {
             if (rec == null) continue;
             initRecordFieldsIfNeeded(rec.getClass());
+            if (rec.chatType == 1 && rec.peerUid != null && !rec.peerUid.isEmpty()) {
+                recordC2cSnapshot(rec, false);
+                sSyncDbScannedPeer.set(rec.peerUid);
+            }
             boolean matched = false;
             if (msgSeq > 0) {
                 matched = (rec.msgSeq == msgSeq);
@@ -743,10 +813,352 @@ public class AntiRevokeModule implements IPatchModule {
                 matched = (recTime == msgTime) && (msgRandom <= 0 || recRand == msgRandom);
             }
             if (matched) {
-                return isRecallTipRecord(rec) ? LOCAL_EXISTS_GRAYTIP : LOCAL_EXISTS_INTACT;
+                if (revKey == null && rec.peerUid != null && !rec.peerUid.isEmpty()) {
+                    revKey = (msgSeq > 0)
+                            ? buildKey(rec.chatType, rec.peerUid, msgSeq)
+                            : buildAltTimeKey(rec.chatType, rec.peerUid, msgTime, msgRandom);
+                }
+                if (isRecallTipRecord(rec)) {
+                    hasTip = true;
+                } else {
+                    hasIntact = true;
+                }
             }
         }
-        return LOCAL_NOT_FOUND;
+        if (hasIntact) {
+            if (hasTip && revKey != null && isAlreadyRevoked(revKey)) {
+                return LOCAL_EXISTS_GRAYTIP;
+            }
+            return LOCAL_EXISTS_INTACT;
+        }
+        return hasTip ? LOCAL_EXISTS_GRAYTIP : LOCAL_NOT_FOUND;
+    }
+
+    private static int compareOrderPair(long timeA, long idA, long timeB, long idB) {
+        if (timeA != timeB) {
+            return Long.compare(timeA, timeB);
+        }
+        return Long.compare(idA, idB);
+    }
+
+    private static String buildC2cSeqKey(String peerUid, long msgSeq) {
+        return "seq:" + peerUid + ":" + msgSeq;
+    }
+
+    private static String buildC2cTimeRandKey(String peerUid, long msgTime, long msgRandom) {
+        return "tr:" + peerUid + ":" + msgTime + ":" + msgRandom;
+    }
+
+    private static long getRecordMsgTime(MsgRecord rec) {
+        if (rec == null) return 0L;
+        if (rec.msgTime > 0L) return rec.msgTime;
+        return getLongFieldSafe(sFieldMsgTime, rec, 0L);
+    }
+
+    private static void recordC2cSnapshot(MsgRecord rec, boolean fromLiveRecv) {
+        if (rec == null || rec.peerUid == null || rec.peerUid.isEmpty()) return;
+        initRecordFieldsIfNeeded(rec.getClass());
+        long recTime = getRecordMsgTime(rec);
+        long recId = rec.msgId;
+        long recSeq = rec.msgSeq;
+        long recRand = getLongFieldSafe(sFieldMsgRandom, rec, 0L);
+        if (recTime <= 0L && recId <= 0L) return;
+
+        updateTailSnapshot(rec.peerUid, new C2cOrderSnapshot(
+                recTime, recId, recSeq, fromLiveRecv, false, false));
+
+        if (!isRecallTipRecord(rec)) {
+            C2cOrderSnapshot snap = new C2cOrderSnapshot(
+                    recTime, recId, recSeq, fromLiveRecv, false, false);
+            if (recSeq > 0L) {
+                putSeenC2cMeta(buildC2cSeqKey(rec.peerUid, recSeq), snap);
+            }
+            if (recTime > 0L && recRand > 0L) {
+                putSeenC2cMeta(buildC2cTimeRandKey(rec.peerUid, recTime, recRand), snap);
+            }
+        }
+    }
+
+    private static void putSeenC2cMeta(String key, C2cOrderSnapshot snap) {
+        synchronized (sSeenC2cMetaCache) {
+            C2cOrderSnapshot prev = sSeenC2cMetaCache.get(key);
+            if (prev != null && prev.fromLiveRecv
+                    && prev.msgTime == snap.msgTime && prev.msgId == snap.msgId) {
+                return;
+            }
+            sSeenC2cMetaCache.put(key, snap);
+        }
+    }
+
+    private static void updateTailSnapshot(String peerUid, C2cOrderSnapshot next) {
+        if (peerUid == null || peerUid.isEmpty() || next == null) return;
+        synchronized (sC2cTailOrderCache) {
+            C2cOrderSnapshot cur = sC2cTailOrderCache.get(peerUid);
+            if (cur == null) {
+                sC2cTailOrderCache.put(peerUid, next);
+                return;
+            }
+            int cmp = compareOrderPair(next.msgTime, next.msgId, cur.msgTime, cur.msgId);
+            if (cmp > 0) {
+                sC2cTailOrderCache.put(peerUid, next);
+            } else if (cmp == 0) {
+                boolean live = cur.fromLiveRecv || next.fromLiveRecv;
+                boolean override = cur.fromOverride || next.fromOverride;
+                boolean pending = cur.needsDbRefresh && next.needsDbRefresh;
+                if (!next.needsDbRefresh) {
+                    pending = false;
+                }
+                sC2cTailOrderCache.put(peerUid, new C2cOrderSnapshot(
+                        cur.msgTime, cur.msgId, Math.max(cur.msgSeq, next.msgSeq),
+                        live, override, pending));
+            } else if (cur.needsDbRefresh && !next.needsDbRefresh) {
+                sC2cTailOrderCache.put(peerUid, new C2cOrderSnapshot(
+                        cur.msgTime, cur.msgId, cur.msgSeq,
+                        cur.fromLiveRecv, cur.fromOverride, false));
+            }
+        }
+    }
+
+    private static C2cOrderSnapshot findCachedC2cTarget(String peerUid, long msgSeq, long msgTime, long msgRandom) {
+        if (peerUid == null || peerUid.isEmpty()) return null;
+        synchronized (sSeenC2cMetaCache) {
+            if (msgSeq > 0L) {
+                C2cOrderSnapshot bySeq = sSeenC2cMetaCache.get(buildC2cSeqKey(peerUid, msgSeq));
+                if (bySeq != null) return bySeq;
+            }
+            if (msgTime > 0L && msgRandom > 0L) {
+                return sSeenC2cMetaCache.get(buildC2cTimeRandKey(peerUid, msgTime, msgRandom));
+            }
+        }
+        return null;
+    }
+
+    private static C2cOrderSnapshot getC2cTailOrder(String peerUid) {
+        if (peerUid == null || peerUid.isEmpty()) return null;
+        synchronized (sC2cTailOrderCache) {
+            return sC2cTailOrderCache.get(peerUid);
+        }
+    }
+
+    private static boolean updateAndCheckClockRollback(long srvSec) {
+        if (srvSec <= 0L) return false;
+        synchronized (sClockLock) {
+            if (srvSec < sHighestSrvSec) {
+                sRollbackUntilSec = sHighestSrvSec;
+                return true;
+            }
+            if (srvSec > sHighestSrvSec) {
+                sHighestSrvSec = srvSec;
+            }
+            return srvSec <= sRollbackUntilSec;
+        }
+    }
+
+    private static Class<?> loadClassSafe(ClassLoader cl, String name, Class<?> fallback) {
+        if (cl != null) {
+            try {
+                return cl.loadClass(name);
+            } catch (Throwable ignored) {
+            }
+        }
+        return fallback;
+    }
+
+    private static long getServerTimeSeconds(IKernelMsgService service) {
+        ClassLoader cl = (service != null)
+                ? service.getClass().getClassLoader()
+                : AntiRevokeModule.class.getClassLoader();
+        if (!sServerTimeAttempted || cl != sServerTimeCachedCl) {
+            synchronized (AntiRevokeModule.class) {
+                if (!sServerTimeAttempted || cl != sServerTimeCachedCl) {
+                    sGetServerTimeMillisM = null;
+                    try {
+                        Class<?> cls = loadClassSafe(
+                                cl, "com.tencent.mobileqq.msf.core.NetConnInfoCenter", null);
+                        if (cls == null) {
+                            cls = Class.forName("com.tencent.mobileqq.msf.core.NetConnInfoCenter");
+                        }
+                        sGetServerTimeMillisM = cls.getMethod("getServerTimeMillis");
+                        sGetServerTimeMillisM.setAccessible(true);
+                    } catch (Throwable ignored) {
+                        sGetServerTimeMillisM = null;
+                    }
+                    sServerTimeCachedCl = cl;
+                    sServerTimeAttempted = true;
+                }
+            }
+        }
+        Method m = sGetServerTimeMillisM;
+        if (m == null) return 0L;
+        try {
+            Object res = m.invoke(null);
+            if (res instanceof Long) {
+                long ms = ((Long) res).longValue();
+                return ms > 0L ? (ms / 1000L) : 0L;
+            }
+        } catch (Throwable ignored) {
+        }
+        return 0L;
+    }
+
+    private static void initGrayTipExtReflectionIfNeeded(IKernelMsgService service) {
+        if (service == null) return;
+        Class<?> serviceCls = service.getClass();
+        if (sGrayTipExtAttempted && serviceCls == sGrayTipExtCachedCls) {
+            return;
+        }
+        synchronized (AntiRevokeModule.class) {
+            if (sGrayTipExtAttempted && serviceCls == sGrayTipExtCachedCls) {
+                return;
+            }
+            ClassLoader cl = serviceCls.getClassLoader();
+            sJsonGrayMsgInfoCtor = null;
+            sAddLocalJsonGrayTipMsgExtM = null;
+            try {
+                Class<?> infoCls = loadClassSafe(
+                        cl, "com.tencent.qqnt.kernel.nativeinterface.JsonGrayMsgInfo", null);
+                if (infoCls == null) {
+                    infoCls = Class.forName("com.tencent.qqnt.kernel.nativeinterface.JsonGrayMsgInfo");
+                }
+                Class<?> contactCls = loadClassSafe(
+                        cl, "com.tencent.qqnt.kernelpublic.nativeinterface.Contact", Contact.class);
+                Class<?> elementCls = loadClassSafe(
+                        cl, "com.tencent.qqnt.kernelpublic.nativeinterface.JsonGrayElement", JsonGrayElement.class);
+                Class<?> cbCls = loadClassSafe(
+                        cl, "com.tencent.qqnt.kernel.nativeinterface.IAddJsonGrayTipMsgCallback",
+                        IAddJsonGrayTipMsgCallback.class);
+                sJsonGrayMsgInfoCtor = infoCls.getConstructor(
+                        long.class, long.class, long.class, long.class, long.class);
+                sJsonGrayMsgInfoCtor.setAccessible(true);
+                sAddLocalJsonGrayTipMsgExtM = serviceCls.getMethod(
+                        "addLocalJsonGrayTipMsgExt",
+                        contactCls, infoCls, elementCls, boolean.class, boolean.class, cbCls);
+                sAddLocalJsonGrayTipMsgExtM.setAccessible(true);
+            } catch (Throwable t) {
+                PLog.i(TAG, "initGrayTipExtReflectionIfNeeded failed, will fallback: " + t);
+                sJsonGrayMsgInfoCtor = null;
+                sAddLocalJsonGrayTipMsgExtM = null;
+            }
+            sGrayTipExtCachedCls = serviceCls;
+            sGrayTipExtAttempted = true;
+        }
+    }
+
+    private static boolean emitViaExtIfAvailable(IKernelMsgService msgService, Contact contact,
+                                                 long tipMsgId, long tipMsgTime, JsonGrayElement grayElement) {
+        initGrayTipExtReflectionIfNeeded(msgService);
+        Constructor<?> infoCtor = sJsonGrayMsgInfoCtor;
+        Method extM = sAddLocalJsonGrayTipMsgExtM;
+        if (infoCtor == null || extM == null) {
+            return false;
+        }
+        try {
+            Object info = infoCtor.newInstance(tipMsgId, 0L, 0L, tipMsgTime, 0L);
+            extM.invoke(msgService, contact, info, grayElement, Boolean.TRUE, Boolean.TRUE, null);
+            return true;
+        } catch (Throwable t) {
+            PLog.i(TAG, "addLocalJsonGrayTipMsgExt invoke failed, will fallback: " + t);
+            return false;
+        }
+    }
+
+    /**
+     * C2C UI filtering and c2c_msg_table both sort strictly by (msgTime, msgId).
+     * Pin gray tip order >= tail message (and recalled target) to prevent live drops,
+     * reverse placement above the recalled message, and self-hit on sequence jump.
+     */
+    private static void emitC2cGrayTip(IKernelMsgService msgService, Contact contact,
+                                       JsonGrayElement grayElement, RecallItem item) {
+        String peerUid = item.peerUid;
+        C2cOrderSnapshot targetSnap = findCachedC2cTarget(peerUid, item.msgSeq, item.msgTime, item.msgRandom);
+        C2cOrderSnapshot tailSnap = getC2cTailOrder(peerUid);
+
+        String scannedPeer = sSyncDbScannedPeer.get();
+        sSyncDbScannedPeer.remove();
+        boolean syncedInThisCall = (peerUid != null && peerUid.equals(scannedPeer));
+        boolean needDbQuery = !syncedInThisCall
+                || targetSnap == null
+                || tailSnap == null
+                || tailSnap.needsDbRefresh;
+
+        if (needDbQuery && peerUid != null && !peerUid.isEmpty()) {
+            initDbQueryReflectionIfNeeded(msgService);
+            List<MsgRecord> latest = runQueryFilterExSync(msgService, 1, peerUid, 0L, 0L, 20);
+            if (latest == null || latest.isEmpty()) {
+                latest = runLatestDbMsgsSync(msgService, 1, peerUid, 20);
+            }
+            if (latest != null) {
+                for (MsgRecord rec : latest) {
+                    if (rec == null || rec.chatType != 1) continue;
+                    recordC2cSnapshot(rec, false);
+                }
+            }
+            targetSnap = findCachedC2cTarget(peerUid, item.msgSeq, item.msgTime, item.msgRandom);
+            tailSnap = getC2cTailOrder(peerUid);
+        }
+
+        long anchorTime = 0L;
+        long anchorMsgId = 0L;
+        boolean anchorLive = false;
+        boolean anchorOverride = false;
+
+        if (targetSnap != null) {
+            anchorTime = targetSnap.msgTime;
+            anchorMsgId = targetSnap.msgId;
+            anchorLive = targetSnap.fromLiveRecv;
+            anchorOverride = targetSnap.fromOverride;
+        }
+        if (tailSnap != null) {
+            int cmp = compareOrderPair(tailSnap.msgTime, tailSnap.msgId, anchorTime, anchorMsgId);
+            if (cmp > 0) {
+                anchorTime = tailSnap.msgTime;
+                anchorMsgId = tailSnap.msgId;
+                anchorLive = tailSnap.fromLiveRecv;
+                anchorOverride = tailSnap.fromOverride;
+            } else if (cmp == 0) {
+                anchorLive = anchorLive || tailSnap.fromLiveRecv;
+                anchorOverride = anchorOverride || tailSnap.fromOverride;
+            }
+        }
+        if (item.msgTime > anchorTime) {
+            anchorTime = item.msgTime;
+            anchorMsgId = 0L;
+            anchorLive = false;
+            anchorOverride = false;
+        }
+
+        long srvSec = getServerTimeSeconds(msgService);
+        boolean rollbackSuspected = updateAndCheckClockRollback(srvSec);
+        long nowSec = (srvSec > 0L) ? srvSec : (System.currentTimeMillis() / 1000L);
+        long tipMsgTime = (anchorTime > 0L) ? Math.max(anchorTime, nowSec) : nowSec;
+        long tipMsgId = 0L;
+
+        if (anchorTime > 0L && tipMsgTime == anchorTime && anchorMsgId > 0L) {
+            long anchorSec = anchorMsgId >>> 32;
+            boolean canUseCppCreateMsgId = (srvSec > 0L)
+                    && (srvSec >= anchorSec)
+                    && anchorLive
+                    && !anchorOverride
+                    && !rollbackSuspected;
+            if (!canUseCppCreateMsgId) {
+                tipMsgId = (anchorMsgId < Long.MAX_VALUE) ? (anchorMsgId + 1L) : Long.MAX_VALUE;
+            }
+        }
+
+        if (emitViaExtIfAvailable(msgService, contact, tipMsgId, tipMsgTime, grayElement)) {
+            if (tipMsgId > 0L) {
+                updateTailSnapshot(peerUid, new C2cOrderSnapshot(
+                        tipMsgTime, tipMsgId, 0L, false, true, false));
+            } else {
+                long estId = (anchorTime == tipMsgTime && anchorMsgId > 0L && anchorMsgId < Long.MAX_VALUE)
+                        ? (anchorMsgId + 1L) : 0L;
+                updateTailSnapshot(peerUid, new C2cOrderSnapshot(
+                        tipMsgTime, estId, 0L, anchorLive, false, true));
+            }
+            return;
+        }
+
+        msgService.addLocalJsonGrayTipMsg(contact, grayElement, true, true, null);
     }
 
     /**
@@ -924,14 +1336,22 @@ public class AntiRevokeModule implements IPatchModule {
                 PLog.d(TAG, "同步流命中本人撤回 (" + item.peerUid + ", seq=" + item.msgSeq + ")，放行");
                 continue;
             }
+            sSyncDbScannedPeer.remove();
             int localState = queryLocalMsgState(session, item);
             if (localState != LOCAL_NOT_FOUND) {
                 PLog.i(TAG, "同步流命中本地原消息 (type=" + item.chatType + ", peer=" + item.peerUid
                         + ", seq=" + item.msgSeq + ", state=" + localState + ")，拦截撤回");
                 if (localState == LOCAL_EXISTS_INTACT) {
-                    emitInterceptGrayTipOnce(session, item);
-                } else if (item.msgSeq > 0) {
-                    markRevoked(buildKey(item.chatType, item.peerUid, item.msgSeq));
+                    try {
+                        emitInterceptGrayTipOnce(session, item);
+                    } finally {
+                        sSyncDbScannedPeer.remove();
+                    }
+                } else {
+                    sSyncDbScannedPeer.remove();
+                    if (item.msgSeq > 0) {
+                        markRevoked(buildKey(item.chatType, item.peerUid, item.msgSeq));
+                    }
                 }
                 dropIndices.add(i);
             } else {
@@ -1052,7 +1472,7 @@ public class AntiRevokeModule implements IPatchModule {
                 String json = buildC2CClickableJson(item.msgSeq);
                 Contact contact = new Contact(1, item.peerUid, "");
                 JsonGrayElement grayElement = new JsonGrayElement(BUSI_ID_C2C, json, "", false, null);
-                msgService.addLocalJsonGrayTipMsg(contact, grayElement, true, true, null);
+                emitC2cGrayTip(msgService, contact, grayElement, item);
             }
         } catch (Throwable t) {
             PLog.d(TAG, "生成防撤回灰条异常: " + t.getMessage());
