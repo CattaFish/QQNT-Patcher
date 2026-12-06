@@ -39,6 +39,17 @@ public class AntiRevokeModule implements IPatchModule {
     private static final String CMD_SYNC_PUSH = "trpc.msg.register_proxy.RegisterProxy.InfoSyncPush";
     private static final String CMD_GROUP_SYNC_PUSH = "trpc.msg.register_proxy.RegisterProxy.GroupMsgPush";
     private static final String CMD_C2C_SYNC_PUSH = "trpc.msg.register_proxy.RegisterProxy.C2cMsgPush";
+    private static final String CMD_SSO_INFO_SYNC = "trpc.msg.register_proxy.RegisterProxy.SsoInfoSync";
+    private static final String CMD_SSO_BATCH_GET_C2C = "trpc.msg.register_proxy.RegisterProxy.SsoBatchGetC2cMsg";
+    private static final String CMD_SSO_SYNC_GROUP = "trpc.msg.register_proxy.RegisterProxy.SsoSyncGroupMsg";
+    private static final String CMD_SSO_SYNC_PUSH_NOTIFY = "trpc.msg.register_proxy.RegisterProxy.SsoSyncPushNotifyMsg";
+    private static final String CMD_SSO_SYNC_MSG_NOTIFY = "trpc.msg.register_proxy.RegisterProxy.SsoSyncMsgNotify";
+    private static final String CMD_SSO_GET_C2C_MSG = "trpc.msg.register_proxy.RegisterProxy.SsoGetC2cMsg";
+    private static final String CMD_SSO_GET_ROAM_MSG = "trpc.msg.register_proxy.RegisterProxy.SsoGetRoamMsg";
+    private static final String CMD_SSO_GET_GROUP_MSG = "trpc.msg.register_proxy.RegisterProxy.SsoGetGroupMsg";
+    private static final String CMD_SSO_GET_GROUP_SYS_MSG = "trpc.msg.register_proxy.RegisterProxy.SsoGetGroupSysMsg";
+    private static final String CMD_SSO_GET_GROUP_MSG_BY_SEQS = "trpc.msg.register_proxy.RegisterProxy.SsoGetGroupMsgBySeqs";
+    private static final String CMD_SSO_GET_GROUP_SHARE_MSG = "trpc.msg.register_proxy.RegisterProxy.SsoGetGroupShareMsg";
 
     private static final long BUSI_ID_C2C = 2021L;
     private static final long BUSI_ID_GROUP = 2022L;
@@ -57,6 +68,8 @@ public class AntiRevokeModule implements IPatchModule {
     private static final int MAX_SEEN_CACHE = 4096;
     private static final long DB_QUERY_TIMEOUT_MS = 1500L;
 
+    private static final int DB_NOT_FOUND_TRUNCATED = -2;
+    private static final int DB_QUERY_FAILED = -1;
     private static final int LOCAL_NOT_FOUND = 0;
     private static final int LOCAL_EXISTS_INTACT = 1;
     private static final int LOCAL_EXISTS_GRAYTIP = 2;
@@ -171,13 +184,38 @@ public class AntiRevokeModule implements IPatchModule {
             if (rec.msgSeq <= 0) {
                 continue;
             }
+            String key = buildKey(rec.chatType, rec.peerUid, rec.msgSeq);
             if (!isRecallTipRecord(rec)) {
-                sSeenMsgCache.add(buildKey(rec.chatType, rec.peerUid, rec.msgSeq));
+                sSeenMsgCache.add(key);
+            } else {
+                sSeenMsgCache.remove(key);
             }
         }
         if (hasC2c) {
             updateAndCheckClockRollback(getServerTimeSeconds(null));
         }
+    }
+
+    private static boolean isSyncOrPullReplyCmd(String cmd) {
+        return CMD_SSO_INFO_SYNC.equals(cmd)
+                || CMD_SSO_BATCH_GET_C2C.equals(cmd)
+                || CMD_SSO_SYNC_GROUP.equals(cmd)
+                || CMD_SSO_SYNC_PUSH_NOTIFY.equals(cmd)
+                || CMD_SSO_SYNC_MSG_NOTIFY.equals(cmd)
+                || CMD_SSO_GET_C2C_MSG.equals(cmd)
+                || CMD_SSO_GET_ROAM_MSG.equals(cmd)
+                || CMD_SSO_GET_GROUP_MSG.equals(cmd)
+                || CMD_SSO_GET_GROUP_SYS_MSG.equals(cmd)
+                || CMD_SSO_GET_GROUP_MSG_BY_SEQS.equals(cmd)
+                || CMD_SSO_GET_GROUP_SHARE_MSG.equals(cmd);
+    }
+
+    @Override
+    public byte[] onSendSSOReply(IQQNTWrapperSession session, String cmd, int ssoRetCode, byte[] pbBuffer) {
+        if (cmd == null || pbBuffer == null || pbBuffer.length < 5) return pbBuffer;
+        if (!isSyncOrPullReplyCmd(cmd)) return pbBuffer;
+        if (!hasRecallSignature(pbBuffer)) return pbBuffer;
+        return filterProtoTree(session, pbBuffer, CMD_SSO_SYNC_MSG_NOTIFY.equals(cmd));
     }
 
     @Override
@@ -186,20 +224,7 @@ public class AntiRevokeModule implements IPatchModule {
 
         // 1. 在线实时推送 (MsgPush)
         if (CMD_MSG_PUSH.equals(cmd)) {
-            int revokeType = checkRevokeType(buf);
-            if (revokeType != 0) {
-                try {
-                    // 仅当确凿拦截到他人的撤回并生成灰条时才拦截（返回 null）
-                    // 凡是非撤回（如文件通知、状态变更）、自身撤回、校验不通过，一律放行原包（返回 buf）
-                    boolean intercepted = processRecall(session, buf, revokeType);
-                    if (intercepted) {
-                        return null;
-                    }
-                } catch (Throwable t) {
-                    PLog.e(TAG, "处理实时撤回异常", t);
-                }
-            }
-            return buf;
+            return handleMsgPushPacket(session, buf);
         }
 
         // 2. 漫游离线同步与增量补拉推送 (InfoSyncPush / GroupMsgPush / C2cMsgPush)
@@ -207,12 +232,50 @@ public class AntiRevokeModule implements IPatchModule {
                 || CMD_GROUP_SYNC_PUSH.equals(cmd)
                 || CMD_C2C_SYNC_PUSH.equals(cmd)) {
             if (hasRecallSignature(buf)) {
-                return filterProtoTree(session, buf);
+                return filterProtoTree(session, buf, false);
             }
             return buf;
         }
 
         return buf;
+    }
+
+    private static byte[] handleMsgPushPacket(IQQNTWrapperSession session, byte[] buf) {
+        int revokeType = checkRevokeType(buf);
+        boolean dropField1 = false;
+        if (revokeType != 0) {
+            try {
+                dropField1 = processRecall(session, buf, revokeType);
+            } catch (Throwable t) {
+                PLog.e(TAG, "处理实时撤回异常", t);
+            }
+        }
+
+        byte[] field5 = MiniProto.getBytes(buf, 5);
+        byte[] field7 = MiniProto.getBytes(buf, 7);
+        boolean hasField7Recall = (field7 != null && hasRecallSignature(field7));
+
+        if (dropField1 && field5 == null && !hasField7Recall) {
+            return null;
+        }
+        if (!dropField1 && !hasField7Recall) {
+            return buf;
+        }
+
+        byte[] out = buf;
+        if (dropField1) {
+            byte[] stripped = removeField(out, 1);
+            if (stripped != null) out = stripped;
+        }
+        if (hasField7Recall) {
+            out = filterProtoTree(session, out, true);
+        }
+        if (MiniProto.getBytes(out, 1) == null
+                && MiniProto.getBytes(out, 5) == null
+                && MiniProto.getBytes(out, 7) == null) {
+            return null;
+        }
+        return out;
     }
 
     private static int checkRevokeType(byte[] buf) {
@@ -831,7 +894,13 @@ public class AntiRevokeModule implements IPatchModule {
             }
             return LOCAL_EXISTS_INTACT;
         }
-        return hasTip ? LOCAL_EXISTS_GRAYTIP : LOCAL_NOT_FOUND;
+        if (hasTip) {
+            if (revKey != null && msgSeq > 0) {
+                sSeenMsgCache.remove(revKey);
+            }
+            return LOCAL_EXISTS_GRAYTIP;
+        }
+        return LOCAL_NOT_FOUND;
     }
 
     private static int compareOrderPair(long timeA, long idA, long timeB, long idB) {
@@ -1165,26 +1234,12 @@ public class AntiRevokeModule implements IPatchModule {
      * 查询 QQNT 本地数据库 (nt_msg.db) 与内存接收/拦截缓存，判断原消息是否已存在。
      * 严禁使用会触发网络漫游拉取的接口，也绝不走早已失效的旧版 IMessageFacade。
      */
-    private static int queryLocalMsgState(IQQNTWrapperSession session, RecallItem item) {
-        if (item == null || item.peerUid == null || item.peerUid.isEmpty()) return LOCAL_NOT_FOUND;
-
-        if (item.msgSeq > 0) {
-            String revKey = buildKey(item.chatType, item.peerUid, item.msgSeq);
-            if (isAlreadyRevoked(revKey)) {
-                return LOCAL_EXISTS_INTACT;
-            }
-            if (sSeenMsgCache.contains(revKey)) {
-                return LOCAL_EXISTS_INTACT;
-            }
-        } else if (item.msgTime > 0) {
-            String altKey = buildAltTimeKey(item.chatType, item.peerUid, item.msgTime, item.msgRandom);
-            if (isAlreadyRevoked(altKey)) {
-                return LOCAL_EXISTS_INTACT;
-            }
+    private static int queryLocalDbOnly(IQQNTWrapperSession session, RecallItem item) {
+        if (session == null || item == null || item.peerUid == null || item.peerUid.isEmpty()) {
+            return DB_QUERY_FAILED;
         }
-
         IKernelMsgService service = resolveMsgService(session);
-        if (service == null) return LOCAL_NOT_FOUND;
+        if (service == null) return DB_QUERY_FAILED;
 
         initDbQueryReflectionIfNeeded(service);
 
@@ -1198,16 +1253,51 @@ public class AntiRevokeModule implements IPatchModule {
                 long fromT = Math.max(0L, item.msgTime - 180L);
                 long toT = item.msgTime + 180L;
                 List<MsgRecord> window = runQueryFilterExSync(service, item.chatType, item.peerUid, fromT, toT, 100);
+                if (window == null) {
+                    return DB_NOT_FOUND_TRUNCATED;
+                }
                 hit = matchInList(window, item.msgSeq, item.msgTime, item.msgRandom);
                 if (hit != LOCAL_NOT_FOUND) {
                     return hit;
                 }
+                return LOCAL_NOT_FOUND;
             }
-            return LOCAL_NOT_FOUND;
+            return (latest.size() >= 200 && item.msgTime <= 0) ? DB_NOT_FOUND_TRUNCATED : LOCAL_NOT_FOUND;
         }
 
         List<MsgRecord> fallback = runLatestDbMsgsSync(service, item.chatType, item.peerUid, 150);
-        return matchInList(fallback, item.msgSeq, item.msgTime, item.msgRandom);
+        if (fallback == null) return DB_QUERY_FAILED;
+        int hit = matchInList(fallback, item.msgSeq, item.msgTime, item.msgRandom);
+        if (hit != LOCAL_NOT_FOUND) {
+            return hit;
+        }
+        return (fallback.size() >= 150) ? DB_NOT_FOUND_TRUNCATED : LOCAL_NOT_FOUND;
+    }
+
+    private static int queryLocalMsgState(IQQNTWrapperSession session, RecallItem item) {
+        if (item == null || item.peerUid == null || item.peerUid.isEmpty()) return LOCAL_NOT_FOUND;
+
+        // 优先查询真实本地 NT 数据库，防止内存缓存掩盖已被原生撤回灰条覆盖的记录
+        int dbState = queryLocalDbOnly(session, item);
+        if (dbState == LOCAL_EXISTS_INTACT || dbState == LOCAL_EXISTS_GRAYTIP) {
+            return dbState;
+        }
+
+        if (item.msgSeq > 0) {
+            String revKey = buildKey(item.chatType, item.peerUid, item.msgSeq);
+            if (isAlreadyRevoked(revKey)) {
+                return LOCAL_EXISTS_GRAYTIP;
+            }
+            if (dbState != LOCAL_NOT_FOUND && sSeenMsgCache.contains(revKey)) {
+                return LOCAL_EXISTS_INTACT;
+            }
+        } else if (item.msgTime > 0) {
+            String altKey = buildAltTimeKey(item.chatType, item.peerUid, item.msgTime, item.msgRandom);
+            if (isAlreadyRevoked(altKey)) {
+                return LOCAL_EXISTS_GRAYTIP;
+            }
+        }
+        return LOCAL_NOT_FOUND;
     }
 
     private static byte[] stripMatchingItemsFromSyncLeaf(byte[] qqMsg, int revokeType, Set<Integer> dropIndices) {
@@ -1282,38 +1372,71 @@ public class AntiRevokeModule implements IPatchModule {
         return out.toByteArray();
     }
 
+    private static byte[] removeField(byte[] data, int targetFn) {
+        if (data == null || data.length == 0) return null;
+        try {
+            return rewriteFieldBytes(data, targetFn, null);
+        } catch (Throwable t) {
+            return data;
+        }
+    }
+
     private static byte[] replaceFieldBytes(byte[] data, int targetFn, byte[] replacement) throws Exception {
+        return rewriteFieldBytes(data, targetFn, replacement);
+    }
+
+    private static byte[] rewriteFieldBytes(byte[] data, int targetFn, byte[] replacement) throws Exception {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         MiniProto.Reader r = new MiniProto.Reader(data);
+        boolean modified = false;
         while (r.hasMore()) {
             int start = r.getPos();
             long tag = r.readVarint();
             int wire = (int) (tag & 7);
             int fn = (int) (tag >>> 3);
             if (wire == 2) {
-                byte[] sub = r.readBytes();
-                if (sub == null) break;
+                int len = (int) r.readVarint();
+                int valStart = r.getPos();
+                if (len < 0 || valStart + len > data.length) {
+                    return data;
+                }
+                r.skip(len);
                 if (fn == targetFn) {
-                    MiniProto.writeVarint(out, tag);
-                    MiniProto.writeVarint(out, replacement.length);
-                    out.write(replacement);
+                    modified = true;
+                    if (replacement != null) {
+                        MiniProto.writeVarint(out, tag);
+                        MiniProto.writeVarint(out, replacement.length);
+                        out.write(replacement);
+                    }
                 } else {
                     out.write(data, start, r.getPos() - start);
                 }
             } else if (wire == 0) {
                 r.readVarint();
-                out.write(data, start, r.getPos() - start);
+                if (fn == targetFn && replacement == null) {
+                    modified = true;
+                } else {
+                    out.write(data, start, r.getPos() - start);
+                }
             } else if (wire == 1) {
                 r.skip(8);
-                out.write(data, start, r.getPos() - start);
+                if (fn == targetFn && replacement == null) {
+                    modified = true;
+                } else {
+                    out.write(data, start, r.getPos() - start);
+                }
             } else if (wire == 5) {
                 r.skip(4);
-                out.write(data, start, r.getPos() - start);
+                if (fn == targetFn && replacement == null) {
+                    modified = true;
+                } else {
+                    out.write(data, start, r.getPos() - start);
+                }
             } else {
-                break;
+                return data;
             }
         }
-        return out.toByteArray();
+        return (replacement != null || modified) ? out.toByteArray() : data;
     }
 
     /**
@@ -1370,7 +1493,29 @@ public class AntiRevokeModule implements IPatchModule {
         return rebuilt != null ? rebuilt : null;
     }
 
-    private static byte[] filterProtoTree(IQQNTWrapperSession session, byte[] data) {
+    private static boolean tryFilterNotifyStorageLeaf(IQQNTWrapperSession session, byte[] sub,
+                                                        ByteArrayOutputStream out, long tag) throws Exception {
+        if (MiniProto.getBytes(sub, 1) == null || MiniProto.getBytes(sub, 3) != null) {
+            return false;
+        }
+        byte[] originMsg = MiniProto.getBytes(sub, 2);
+        int leafType = parseQQMsgRevokeType(originMsg);
+        if (leafType == 0) {
+            return false;
+        }
+        byte[] processed = processRecallLeafInSync(session, originMsg, leafType);
+        if (processed == null) {
+            // 整条 MsgNotifyStorage 的撤回均已拦截或已在本地灰条化，同时丢弃 MsgNotifyItem 与 origin_msg_pb
+            return true;
+        }
+        byte[] rebuilt = (processed == originMsg) ? sub : replaceFieldBytes(sub, 2, processed);
+        MiniProto.writeVarint(out, tag);
+        MiniProto.writeVarint(out, rebuilt.length);
+        out.write(rebuilt);
+        return true;
+    }
+
+    private static byte[] filterProtoTree(IQQNTWrapperSession session, byte[] data, boolean allowNotifyStorage) {
         if (data == null || data.length == 0 || !hasRecallSignature(data)) return data;
         try {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -1399,8 +1544,13 @@ public class AntiRevokeModule implements IPatchModule {
                             continue;
                         }
 
+                        if (allowNotifyStorage && hasRecallSignature(sub)
+                                && tryFilterNotifyStorageLeaf(session, sub, out, tag)) {
+                            continue;
+                        }
+
                         if (hasRecallSignature(sub)) {
-                            byte[] cleanedSub = filterProtoTree(session, sub);
+                            byte[] cleanedSub = filterProtoTree(session, sub, allowNotifyStorage);
                             MiniProto.writeVarint(out, tag);
                             MiniProto.writeVarint(out, cleanedSub.length);
                             out.write(cleanedSub);
@@ -1510,7 +1660,23 @@ public class AntiRevokeModule implements IPatchModule {
             if (item.msgSeq <= 0 && item.msgTime <= 0) {
                 continue;
             }
-            emitInterceptGrayTipOnce(session, item);
+            sSyncDbScannedPeer.remove();
+            int dbState = queryLocalDbOnly(session, item);
+            if (dbState == LOCAL_EXISTS_GRAYTIP) {
+                sSyncDbScannedPeer.remove();
+                PLog.i(TAG, "实时推流命中本地已撤回灰条 (type=" + item.chatType + ", peer=" + item.peerUid
+                        + ", seq=" + item.msgSeq + ")，跳过重复灰条");
+                if (item.msgSeq > 0) {
+                    markRevoked(buildKey(item.chatType, item.peerUid, item.msgSeq));
+                }
+                interceptedAny = true;
+                continue;
+            }
+            try {
+                emitInterceptGrayTipOnce(session, item);
+            } finally {
+                sSyncDbScannedPeer.remove();
+            }
             interceptedAny = true;
         }
         return interceptedAny;
