@@ -19,6 +19,7 @@ HARNESS_DIR = os.path.join(TESTS_DIR, "harness")
 TEST_SUITES = [
     "com.tencent.qqnt.patch.modules.chat.C2cAntiRevokeOrderTest",
     "com.tencent.qqnt.patch.modules.chat.BackgroundRecallSyncTest",
+    "com.tencent.qqnt.patch.modules.chat.ModifyPicSummaryTest",
 ]
 
 

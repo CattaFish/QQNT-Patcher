@@ -26,9 +26,13 @@ public class ConfigManager {
     private static final String FLAG_HAS_NEW_VERSION  = "zzz_has_new_version";
     private static final String PREFIX_PLUGIN_ON      = "zzz_plugin_on_";
 
-    public static final String KEY_PIC_SUMMARY_URL       = "zzz_pic_summary_url";
-    public static final String KEY_PIC_SUMMARY_KEY       = "zzz_pic_summary_key";
-    public static final String KEY_PIC_SUMMARY_USE_LOCAL = "zzz_pic_summary_use_local";
+    public static final String KEY_PIC_SUMMARY_URL        = "zzz_pic_summary_url";
+    public static final String KEY_PIC_SUMMARY_KEY        = "zzz_pic_summary_key";
+    public static final String KEY_PIC_SUMMARY_USE_LOCAL  = "zzz_pic_summary_use_local";
+    public static final String KEY_PIC_SUMMARY_MODE       = "zzz_pic_summary_mode";
+    public static final String KEY_PIC_SUMMARY_FIXED_TEXT = "zzz_pic_summary_fixed_text";
+    public static final String KEY_PIC_SUMMARY_LOCAL_PATH = "zzz_pic_summary_local_path";
+    public static final String KEY_PIC_SUMMARY_API_URL    = "zzz_pic_summary_api_url";
 
     private static final Map<String, Boolean> sFlagCache = new ConcurrentHashMap<>();
     private static volatile boolean sCacheLoaded = false;
@@ -175,6 +179,14 @@ public class ConfigManager {
     public static void setPicSummaryKey(String key) { setString(KEY_PIC_SUMMARY_KEY, key); }
     public static boolean isPicSummaryUseLocal() { return hasFlag(KEY_PIC_SUMMARY_USE_LOCAL); }
     public static void setPicSummaryUseLocal(boolean useLocal) { setFlag(KEY_PIC_SUMMARY_USE_LOCAL, useLocal); }
+    public static String getPicSummaryMode() { return getString(KEY_PIC_SUMMARY_MODE, ""); }
+    public static void setPicSummaryMode(String mode) { setString(KEY_PIC_SUMMARY_MODE, mode); }
+    public static String getPicSummaryFixedText() { return getString(KEY_PIC_SUMMARY_FIXED_TEXT, ""); }
+    public static void setPicSummaryFixedText(String text) { setString(KEY_PIC_SUMMARY_FIXED_TEXT, text); }
+    public static String getPicSummaryLocalPath() { return getString(KEY_PIC_SUMMARY_LOCAL_PATH, ""); }
+    public static void setPicSummaryLocalPath(String path) { setString(KEY_PIC_SUMMARY_LOCAL_PATH, path); }
+    public static String getPicSummaryApiUrl() { return getString(KEY_PIC_SUMMARY_API_URL, ""); }
+    public static void setPicSummaryApiUrl(String url) { setString(KEY_PIC_SUMMARY_API_URL, url); }
 
     public static String getAlias(String moduleId) {
         return moduleId != null ? ID_ALIASES.get(moduleId) : null;
