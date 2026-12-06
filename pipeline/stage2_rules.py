@@ -5,10 +5,21 @@ import json
 import struct
 import base64
 import random
-import shlex
 import hashlib
 import zipfile
 import subprocess
+
+
+def _run_quiet_text(cmd):
+    try:
+        res = subprocess.run(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+        )
+        return res.stdout.decode("utf-8", errors="ignore")
+    except Exception:
+        return ""
 
 from rules.engine import discover_rule_plugins
 from .features import BUS_DEPENDENCIES
@@ -26,26 +37,20 @@ def get_file_mtime_safe(file_path):
 
 def _extract_package_name(ctx, apk):
     aapt = ctx.find_tool("aapt")
-    try:
-        out = subprocess.getoutput(f"{aapt} dump badging {shlex.quote(apk)} 2>/dev/null")
-        m = re.search(r"package: name='([^']+)'", out)
-        if m:
-            return m.group(1)
-    except Exception:
-        pass
+    out = _run_quiet_text([aapt, "dump", "badging", apk])
+    m = re.search(r"package: name='([^']+)'", out)
+    if m:
+        return m.group(1)
     return ""
 
 
 def _extract_version_name(ctx, apk):
     """提取官方 APK 的 versionName (优先 aapt，失败时极速扫描 AXML 字符串池)"""
     aapt = ctx.find_tool("aapt")
-    try:
-        out = subprocess.getoutput(f"{aapt} dump badging {shlex.quote(apk)} 2>/dev/null")
-        m = re.search(r"versionName='([^']+)'", out)
-        if m:
-            return m.group(1)
-    except Exception:
-        pass
+    out = _run_quiet_text([aapt, "dump", "badging", apk])
+    m = re.search(r"versionName='([^']+)'", out)
+    if m:
+        return m.group(1)
 
     # 无 aapt 或执行异常时：直接从 AndroidManifest.xml 二进制字符串池探测版本号
     try:
@@ -61,13 +66,10 @@ def _extract_version_name(ctx, apk):
 
 
 def _extract_cert_der_b64(apk):
-    try:
-        out = subprocess.getoutput(f"keytool -printcert -jarfile {shlex.quote(apk)} -rfc 2>/dev/null")
-        m = re.search(r"-----BEGIN CERTIFICATE-----(.*?)-----END CERTIFICATE-----", out, re.DOTALL)
-        if m:
-            return re.sub(r"\s+", "", m.group(1))
-    except Exception:
-        pass
+    out = _run_quiet_text(["keytool", "-printcert", "-jarfile", apk, "-rfc"])
+    m = re.search(r"-----BEGIN CERTIFICATE-----(.*?)-----END CERTIFICATE-----", out, re.DOTALL)
+    if m:
+        return re.sub(r"\s+", "", m.group(1))
     return ""
 
 
@@ -140,13 +142,11 @@ def extract_apk_metadata(ctx):
     ctx.orig_apk_md5 = h.hexdigest().lower()
     ctx.log("OK", f"原包 APK MD5 : {Colors.CYAN}{ctx.orig_apk_md5}{Colors.RESET}")
 
-    try:
-        cert_out = subprocess.getoutput(f"apksigner verify --print-certs {shlex.quote(ctx.input_apk)}")
-        m = re.search(r"certificate MD5 digest:\s*([0-9a-fA-F]{32})", cert_out)
-        if m:
-            ctx.orig_sig_md5 = m.group(1).lower()
-    except Exception:
-        pass
+    apksigner = ctx.find_tool("apksigner")
+    cert_out = _run_quiet_text([apksigner, "verify", "--print-certs", ctx.input_apk])
+    m = re.search(r"certificate MD5 digest:\s*([0-9a-fA-F]{32})", cert_out)
+    if m:
+        ctx.orig_sig_md5 = m.group(1).lower()
 
     if ctx.orig_sig_md5:
         ctx.log("OK", f"官方证书 MD5 : {Colors.CYAN}{ctx.orig_sig_md5}{Colors.RESET}")

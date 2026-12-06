@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 import os
 import sys
+import shlex
 import shutil
 import subprocess
 import time
@@ -86,6 +87,7 @@ class PipelineContext:
         self.tools_dir = os.path.join(self.root_dir, "tools")
         self.work_dir = os.path.join(self.root_dir, "build_cache")
         self.assets_src_dir = os.path.join(self.root_dir, "assets")
+        self.compile_stubs_dir = os.path.join(self.root_dir, "compile_stubs")
         self.preset_plugins_dir = os.path.join(self.root_dir, "preset_plugins")
         self.icons_src_dir = os.path.join(self.root_dir, "icons")
 
@@ -139,6 +141,7 @@ class PipelineContext:
         self.bsh_standalone_dex = None
         self.preset_plugins_zip = None
         self.engine_bin = None
+        self.compile_stubs_bin = None
 
         from .providers import get_provider
         p_name = "none" if self.no_sign else ("debug" if self.no_killer else "killer")
@@ -167,16 +170,26 @@ class PipelineContext:
     def create_progress(self, total, title="Progress"):
         return ConsoleProgress(total=total, title=title)
 
+    def join_classpath(self, *entries):
+        return os.pathsep.join(str(x) for x in entries if x)
+
+    def _format_cmd(self, cmd):
+        if isinstance(cmd, (list, tuple)):
+            return subprocess.list2cmdline([str(c) for c in cmd]) if os.name == "nt" else shlex.join([str(c) for c in cmd])
+        return str(cmd)
+
     def run_cmd(self, cmd, cwd=None, check=True):
-        ret = subprocess.run(cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=cwd)
-        out_msg = ret.stdout.decode('utf-8', errors='ignore').strip()
-        err_msg = ret.stderr.decode('utf-8', errors='ignore').strip()
+        use_shell = isinstance(cmd, str)
+        exec_cmd = cmd if use_shell else [str(c) for c in cmd]
+        ret = subprocess.run(exec_cmd, shell=use_shell, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=cwd)
+        out_msg = ret.stdout.decode('utf-8', errors='replace').strip()
+        err_msg = ret.stderr.decode('utf-8', errors='replace').strip()
         if err_msg:
-            for line in err_msg.split("\n"):
+            for line in err_msg.splitlines():
                 if "[WARN]" in line: self.log("WARN", line)
                 elif "[ERROR]" in line or "Exception" in line: self.log("ERR", line)
         if ret.returncode != 0:
-            self.log("ERR", f"命令执行异常 (Code {ret.returncode}): {cmd}")
+            self.log("ERR", f"命令执行异常 (Code {ret.returncode}): {self._format_cmd(exec_cmd)}")
             if err_msg:
                 self.log("ERR", err_msg)
             elif out_msg:
@@ -187,7 +200,18 @@ class PipelineContext:
         return out_msg
 
     def run_cmd_stream(self, cmd, on_line=None, cwd=None):
-        p = subprocess.Popen(cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, cwd=cwd, universal_newlines=True, bufsize=1)
+        use_shell = isinstance(cmd, str)
+        exec_cmd = cmd if use_shell else [str(c) for c in cmd]
+        p = subprocess.Popen(
+            exec_cmd,
+            shell=use_shell,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            cwd=cwd,
+            encoding="utf-8",
+            errors="replace",
+            bufsize=1,
+        )
         for line in p.stdout:
             l = line.strip()
             if not l: continue
@@ -202,13 +226,31 @@ class PipelineContext:
         return p.returncode
 
     def find_tool(self, name):
-        p = shutil.which(name)
-        if p: return p
-        h = os.environ.get("ANDROID_HOME", "")
-        if h:
-            bt = os.path.join(h, "build-tools")
+        candidates = [name]
+        if os.name == "nt" and not os.path.splitext(name)[1]:
+            candidates = [name + ".bat", name + ".cmd", name + ".exe", name]
+
+        for cand in candidates:
+            p = shutil.which(cand)
+            if p:
+                return p
+
+        sdk_roots = []
+        for env_key in ("ANDROID_HOME", "ANDROID_SDK_ROOT"):
+            val = os.environ.get(env_key, "")
+            if val:
+                sdk_roots.append(val)
+        if os.name == "nt":
+            local_sdk = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Android", "Sdk")
+            if local_sdk:
+                sdk_roots.append(local_sdk)
+
+        for root in sdk_roots:
+            bt = os.path.join(root, "build-tools")
             if os.path.isdir(bt):
                 for v in sorted(os.listdir(bt), reverse=True):
-                    tp = os.path.join(bt, v, name)
-                    if os.path.isfile(tp): return tp
+                    for cand in candidates:
+                        tp = os.path.join(bt, v, cand)
+                        if os.path.isfile(tp):
+                            return tp
         return name

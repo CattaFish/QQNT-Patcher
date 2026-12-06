@@ -85,6 +85,7 @@ SKELETON_INFRA_FILES = [
 
 # 编译期 QQNT 桩类路径前缀（体积小且决定字段名正确性，完整保留）
 STUB_PATH_PREFIXES = (
+    "compile_stubs/",
     "src/com/tencent/qqnt/kernel/",
     "src/com/tencent/qqnt/kernelpublic/",
     "src/com/tencent/qqnt/aio/",
@@ -601,9 +602,14 @@ def build_java_class_index(text_files):
     fqcn_map = {}
     short_map = {}
     for rel_p in text_files:
-        if not rel_p.startswith("src/") or not rel_p.endswith(".java"):
+        if not rel_p.endswith(".java"):
             continue
-        fqcn = rel_p[len("src/"):-len(".java")].replace("/", ".")
+        if rel_p.startswith("src/"):
+            fqcn = rel_p[len("src/"):-len(".java")].replace("/", ".")
+        elif rel_p.startswith("compile_stubs/"):
+            fqcn = rel_p[len("compile_stubs/"):-len(".java")].replace("/", ".")
+        else:
+            continue
         short = fqcn.split(".")[-1]
         fqcn_map[fqcn] = rel_p
         short_map.setdefault(short, []).append(rel_p)
@@ -683,9 +689,21 @@ def find_emoji_issues(text_files):
     return issues
 
 
-def run_release_checks(text_files, rules_meta, modules_meta, builtin_ids):
-    """全量发版前的静态体检报告"""
-    lines = []
+def check_python_syntax(text_files):
+    errors = []
+    for rel_p, abs_p in sorted(text_files.items()):
+        if not rel_p.endswith(".py"):
+            continue
+        code = read_text_safe(abs_p)
+        try:
+            ast.parse(code, filename=rel_p)
+        except SyntaxError as e:
+            errors.append(f"  - {rel_p}:{e.lineno} -> {e.msg}")
+    return errors
+
+
+def collect_release_issues(text_files, rules_meta, modules_meta, builtin_ids):
+    """汇总静态体检问题，供 --full 报告与 --check CI 检查共用"""
     rule_ids = {r["id"]: r for r in rules_meta}
     all_known_ids = set(rule_ids.keys()) | set(builtin_ids.keys())
 
@@ -707,24 +725,43 @@ def run_release_checks(text_files, rules_meta, modules_meta, builtin_ids):
         if rm["id"] not in ("base", "tinker") and not rm["aliases"]:
             rule_warnings.append(f"  - 规则缺少 RULE_ALIASES: {rm['file']}")
 
+    py_errors = check_python_syntax(text_files)
     emoji_issues = find_emoji_issues(text_files)
+    has_issues = bool(id_warnings or default_on_warnings or rule_warnings or py_errors or emoji_issues)
+    return {
+        "has_issues": has_issues,
+        "id_warnings": id_warnings,
+        "default_on_warnings": default_on_warnings,
+        "rule_warnings": rule_warnings,
+        "py_errors": py_errors,
+        "emoji_issues": emoji_issues,
+    }
 
-    lines.append("【Release 发版静态体检】")
-    lines.append(f"- 扫描有效源码文件: {len(text_files)} 个 | 规则插件: {len(rules_meta)} 个 | Java模块: {len(modules_meta)} 个")
-    if not id_warnings and not default_on_warnings and not rule_warnings and not emoji_issues:
-        lines.append("- 检查结果: 全部通过 (ID对齐 / 默认关闭原则 / Emoji检查 均无异常)")
+
+def run_release_checks(text_files, rules_meta, modules_meta, builtin_ids, issues=None):
+    """全量发版前的静态体检报告"""
+    if issues is None:
+        issues = collect_release_issues(text_files, rules_meta, modules_meta, builtin_ids)
+
+    lines = [
+        "【Release 发版静态体检】",
+        f"- 扫描有效源码文件: {len(text_files)} 个 | 规则插件: {len(rules_meta)} 个 | Java模块: {len(modules_meta)} 个",
+    ]
+    if not issues["has_issues"]:
+        lines.append("- 检查结果: 全部通过 (ID对齐 / 默认关闭原则 / Python语法 / Emoji检查 均无异常)")
     else:
         for title, items in [
-            ("ID 对齐异常", id_warnings),
-            ("默认关闭原则异常", default_on_warnings),
-            ("规则结构提醒", rule_warnings),
+            ("ID 对齐异常", issues["id_warnings"]),
+            ("默认关闭原则异常", issues["default_on_warnings"]),
+            ("规则结构提醒", issues["rule_warnings"]),
+            ("Python 语法错误", issues["py_errors"]),
         ]:
             if items:
                 lines.append(f"- {title} ({len(items)}):")
                 lines.extend(items)
-        if emoji_issues:
-            lines.append(f"- 发现非白名单 Emoji ({len(emoji_issues)} 处):")
-            for fp, ln, snippet in emoji_issues[:20]:
+        if issues["emoji_issues"]:
+            lines.append(f"- 发现非白名单 Emoji ({len(issues['emoji_issues'])} 处):")
+            for fp, ln, snippet in issues["emoji_issues"][:20]:
                 lines.append(f"  - {fp}:{ln} -> {snippet}")
     return "\n".join(lines)
 
@@ -897,17 +934,17 @@ def select_for_scope(scope_name, text_files, rules_meta, modules_meta, builtin_i
         for rel_p in text_files:
             if rel_p in ("patcher.py", "DexPatcher.java", "scan_files.py", "DEVELOPER_GUIDE.md", "README.md"):
                 full_set.add(rel_p)
-            elif rel_p.startswith(("pipeline/", "tools/", ".github/")):
+            elif rel_p.startswith(("pipeline/", "tools/", ".github/", "tests/", "compile_stubs/")):
                 full_set.add(rel_p)
     elif scope == "rules":
         for rel_p in text_files:
-            if rel_p == "DexPatcher.java" or rel_p.startswith("rules/") or rel_p == "pipeline/features.py":
+            if rel_p == "DexPatcher.java" or rel_p.startswith(("rules/", "compile_stubs/")) or rel_p == "pipeline/features.py":
                 full_set.add(rel_p)
             elif rel_p in ("src/com/tencent/qqnt/patch/PatchBridge.java", "src/com/tencent/qqnt/patch/IPatchModule.java"):
                 full_set.add(rel_p)
     elif scope == "core":
         for rel_p in text_files:
-            if rel_p in ("rules/setting_rules.py", "rules/base_rules.py", "pipeline/features.py"):
+            if rel_p in ("rules/setting_rules.py", "rules/base_rules.py", "pipeline/features.py") or rel_p.startswith("compile_stubs/"):
                 full_set.add(rel_p)
             elif rel_p.startswith("src/com/tencent/qqnt/patch/") and not rel_p.startswith("src/com/tencent/qqnt/patch/modules/") and not rel_p.startswith("src/com/tencent/qqnt/patch/plugin/"):
                 full_set.add(rel_p)
@@ -1133,6 +1170,7 @@ def main():
     group.add_argument("-s", "--scope", choices=["build", "rules", "core", "plugin", "killer"], help="按子系统领域切片导出")
     group.add_argument("--git", action="store_true", help="仅导出 Git 工作区变动文件及相关依赖")
     group.add_argument("--full", action="store_true", help="发版全量审查模式")
+    group.add_argument("--check", action="store_true", help="仅执行静态体检并输出摘要（不生成 merged_qqntpatch.txt）")
     group.add_argument("--files", nargs="+", help="手动指定需要导出全文的相对路径")
     parser.add_argument("--include-vendor", action="store_true", help="包含 killer_native 中的三方 xHook 头文件")
 
@@ -1142,7 +1180,9 @@ def main():
     else:
         args = parser.parse_args()
         include_vendor = args.include_vendor
-        if args.full:
+        if args.check:
+            mode, mode_args = "check", []
+        elif args.full:
             mode, mode_args = "full", []
         elif args.target:
             mode, mode_args = "target", args.target
@@ -1159,6 +1199,11 @@ def main():
     rules_meta = parse_rule_metadata(text_files)
     modules_meta = parse_java_modules_metadata(text_files)
     builtin_ids, bus_deps = parse_features_py(text_files)
+
+    if mode == "check":
+        issues = collect_release_issues(text_files, rules_meta, modules_meta, builtin_ids)
+        print(run_release_checks(text_files, rules_meta, modules_meta, builtin_ids, issues=issues))
+        sys.exit(1 if issues["has_issues"] else 0)
 
     if mode == "full":
         full_list, skel_list, header = select_for_full(text_files, image_files, rules_meta, modules_meta, builtin_ids)

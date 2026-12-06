@@ -10,10 +10,6 @@ import shutil
 from . import killer_config as KC
 
 
-def _sh_quote(s):
-    return "'" + str(s).replace("'", "'\\''") + "'"
-
-
 def fqcn_to_dex_desc(fqcn: str) -> str:
     return "L" + fqcn.replace(".", "/") + ";"
 
@@ -92,14 +88,14 @@ def build_killer_app_dex(ctx, target_pkg: str, signature_b64: str, asset_path: s
     with open(java_path, "w", encoding="utf-8") as f:
         f.write(code)
 
-    javac_cmd = (
-        f"javac -source 1.8 -target 1.8 -nowarn "
-        f"-bootclasspath {_sh_quote(android_jar)} "
-        f"-classpath {_sh_quote(stub_dir)} "
-        f"-sourcepath {_sh_quote(src_root)}:{_sh_quote(stub_dir)} "
-        f"-implicit:none -d {_sh_quote(cls_dir)} "
-        f"{_sh_quote(java_path)}"
-    )
+    javac_cmd = [
+        "javac", "-encoding", "UTF-8", "-source", "1.8", "-target", "1.8", "-nowarn",
+        "-bootclasspath", android_jar,
+        "-classpath", stub_dir,
+        "-sourcepath", ctx.join_classpath(src_root, stub_dir),
+        "-implicit:none", "-d", cls_dir,
+        java_path,
+    ]
     ctx.run_cmd(javac_cmd)
 
     for p in ("sun", "dalvik"):
@@ -122,11 +118,7 @@ def build_killer_app_dex(ctx, target_pkg: str, signature_b64: str, asset_path: s
     if d8_bin == "d8" and shutil.which("d8") is None:
         ctx.log("ERR", "未找到 d8，请安装 Android build-tools 并加入 PATH")
         raise SystemExit(1)
-    d8_cmd = (
-        f"{_sh_quote(d8_bin)} --min-api 21 --lib {_sh_quote(android_jar)} "
-        f"--output {_sh_quote(dex_out)} "
-        + " ".join(_sh_quote(c) for c in class_files)
-    )
+    d8_cmd = [d8_bin, "--min-api", "21", "--lib", android_jar, "--output", dex_out] + class_files
     ctx.run_cmd(d8_cmd)
 
     dex_path = os.path.join(dex_out, "classes.dex")

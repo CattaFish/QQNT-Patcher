@@ -2,7 +2,6 @@
 import os
 import re
 import json
-import shlex
 import shutil
 import hashlib
 import zipfile
@@ -86,12 +85,12 @@ def _prepare_custom_icons(ctx, inject_dir, injected_summary):
                 shutil.rmtree(old_p, ignore_errors=True)
         os.makedirs(cached_dir, exist_ok=True)
 
-        cp = f"{shlex.quote(ctx.engine_bin)}:{shlex.quote(ctx.arsclib_jar)}"
-        cmd = (
-            f"java -Xms128m -Xmx512m -cp {cp} "
-            f"com.tencent.qqnt.patcher.IconManifestPatcher "
-            f"{shlex.quote(ctx.input_apk)} {shlex.quote(cached_dir)} {shlex.quote(ctx.icons_src_dir)}"
-        )
+        cp = ctx.join_classpath(ctx.engine_bin, ctx.arsclib_jar)
+        cmd = [
+            "java", "-Xms128m", "-Xmx512m", "-cp", cp,
+            "com.tencent.qqnt.patcher.IconManifestPatcher",
+            ctx.input_apk, cached_dir, ctx.icons_src_dir,
+        ]
         ret = ctx.run_cmd_stream(cmd)
         if ret != 0 or not os.path.isfile(os.path.join(cached_dir, "AndroidManifest.xml")):
             ctx.log("ERR", "IconManifestPatcher 执行失败，跳过本次图标/名称注入")

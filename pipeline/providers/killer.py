@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
 import os
 import sys
-import shlex
 import subprocess
 from .base import BaseProvider
 from .. import killer_config as KC
@@ -33,12 +32,14 @@ class KillerProvider(BaseProvider):
     def _ensure_keystore(self, ctx):
         if not os.path.exists(ctx.fixed_keystore):
             ctx.log("INFO", "初始化本地签名证书 (keytool)...")
-            ctx.run_cmd(
-                f"keytool -genkeypair -v -keystore {shlex.quote(ctx.fixed_keystore)} "
-                f"-alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 "
-                f"-storepass android -keypass android "
-                f"-dname 'CN=Android Debug,O=Android,C=US'"
-            )
+            ctx.run_cmd([
+                "keytool", "-genkeypair", "-v",
+                "-keystore", ctx.fixed_keystore,
+                "-alias", "androiddebugkey",
+                "-keyalg", "RSA", "-keysize", "2048", "-validity", "10000",
+                "-storepass", "android", "-keypass", "android",
+                "-dname", "CN=Android Debug,O=Android,C=US",
+            ])
         return ctx.fixed_keystore
 
     def sign(self, ctx, in_apk, out_apk):
@@ -52,13 +53,12 @@ class KillerProvider(BaseProvider):
         neoapk_jar = os.path.join(ctx.tools_dir, "neoapk.jar")
         inject_dir = os.path.join(ctx.work_dir, "inject")
 
-        cp = f"{shlex.quote(neoapk_jar)}:{shlex.quote(ctx.engine_bin)}"
-        cmd = (
-            f"java -cp {cp} com.tencent.qqnt.patcher.NeoPacker "
-            f"{shlex.quote(ctx.input_apk)} {shlex.quote(out_apk)} {shlex.quote(inject_dir)} "
-            f"{shlex.quote(keystore_path)} "
-            f"--host-path={shlex.quote(ctx.host_entry_path)}"
-        )
+        cp = ctx.join_classpath(neoapk_jar, ctx.engine_bin)
+        cmd = [
+            "java", "-cp", cp, "com.tencent.qqnt.patcher.NeoPacker",
+            ctx.input_apk, out_apk, inject_dir, keystore_path,
+            f"--host-path={ctx.host_entry_path}",
+        ]
 
         def handle_packer_output(line):
             if "数据复用完成:" in line:

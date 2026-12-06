@@ -1,6 +1,5 @@
 # -*- coding: utf-8 -*-
 import os
-import shlex
 import shutil
 import hashlib
 import json
@@ -104,8 +103,13 @@ def run_stage3(ctx):
 
         progress = ctx.create_progress(total=len(dex_tasks), title="DexPatcher")
 
-        cp = f"{shlex.quote(ctx.engine_bin)}:{shlex.quote(ctx.guava_jar)}:{shlex.quote(ctx.dexlib2_jar)}:{shlex.quote(ctx.smali_jar)}:{shlex.quote(ctx.baksmali_jar)}"
-        cmd = f"java -Xms256m -Xmx768m -XX:+UseParallelGC -cp {cp} com.tencent.qqnt.patcher.DexPatcher {shlex.quote(batch_cfg_path)}"
+        cp = ctx.join_classpath(
+            ctx.engine_bin, ctx.guava_jar, ctx.dexlib2_jar, ctx.smali_jar, ctx.baksmali_jar
+        )
+        cmd = [
+            "java", "-Xms256m", "-Xmx768m", "-XX:+UseParallelGC",
+            "-cp", cp, "com.tencent.qqnt.patcher.DexPatcher", batch_cfg_path,
+        ]
 
         def handle_patcher_output(line):
             if line.startswith("[DexPatcher:TASK_DONE]"):

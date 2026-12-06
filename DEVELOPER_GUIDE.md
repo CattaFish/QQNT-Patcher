@@ -74,7 +74,11 @@ public class XxxModule implements IPatchModule {
 ```
 
 **大功告成！** 
-流水线在编译打包时会自动扫描到该 Module 并将其写入自动装配清单；运行期 `ModuleManager` 会自动加载、自动在“Zzz 设置”中挂载开关、自动接入全局搜索索引。若模块需要配置弹窗，直接调用 `SettingDialogBuilder` 即可快速以链式 DSL 完成高质感原生表单。
+流水线在编译打包时会自动扫描所有以 `Module.java` 结尾的类并写入自动装配清单 (`zzz_modules.list`)；若需拆分辅佐工具类，**切勿以 `Module.java` 结尾**（建议命名为 `XxxHelper.java`）。运行期 `ModuleManager` 会自动加载、自动在“Zzz 设置”中挂载开关、自动接入全局搜索索引。若模块需要配置弹窗，直接调用 `SettingDialogBuilder` 即可快速以链式 DSL 完成高质感原生表单。
+
+> **扩展说明**：
+> - 仅在普通开关判定之外需要拦截总线事件（如 `onSendSSOReply`、`onMsfPush`、`onRecvMsg`）时，才需在 `rules/base_rules.py` 与 `PatchBridge` 挂载或复用现有总线钩子。
+> - 仅用于编译期签名的宿主桩类可放在 `compile_stubs/`（仅参与 `javac`，绝不打入 `patch_classes.dex`，避免运行期类冲突）。
 
 ---
 
@@ -84,4 +88,5 @@ public class XxxModule implements IPatchModule {
 - [ ] **ID 一致性检查**：`rules/xxx_rules.py` 的 `RULE_ID` 与 `XxxModule` 的 `getId()` 是否完全一致？
 - [ ] **自描述别名检查**：是否在 `rules/xxx_rules.py` 的 `RULE_ALIASES` 中添加了相应的中文/拼音别名？
 - [ ] **开关安全检查**：Smali 插入的代码是否通过 `PatchBridge.isEnabled("your_feature_id")` 判定放行？
-- [ ] **文本规范检查**：功能描述是否客观简单，无多余夸张词汇？
+- [ ] **文本规范检查**：功能描述是否客观简单，无多余夸张词汇、无非白名单 Emoji？
+- [ ] **静态检查与离线单测**：执行 `python scan_files.py --check` 与 `python tests/run_tests.py` 全部通过。

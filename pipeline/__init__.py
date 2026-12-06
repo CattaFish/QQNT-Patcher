@@ -25,7 +25,7 @@ def run_pipeline(ctx: PipelineContext):
 
     # 清理非持久缓存
     keep_list = {
-        "patcher_bin", "dex_out", "bin", "bsh.dex", "bsh_dex",
+        "patcher_bin", "compile_stubs_bin", "dex_out", "bin", "bsh.dex", "bsh_dex",
         "libs_cached.dex", "preset_plugins.zip", "apk_meta_cache.json",
         "dex_cache", "rule_discovery_cache.json", "dex_classes_map.json",
         "killer_cache", "icon_cache"

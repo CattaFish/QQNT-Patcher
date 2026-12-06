@@ -338,6 +338,13 @@ jobs:
           PYEOF
           ls -la qqPatch/tools/
 
+      - name: 静态体检与离线单元测试
+        run: |
+          cd qqPatch
+          python3 scan_files.py --check
+          python3 tests/run_tests.py --clean
+          rm -rf build_cache/tests_run
+
       - name: 14. 缓存官方原版 QQ.apk
         id: cache-qq-apk
         uses: actions/cache@v4
@@ -369,7 +376,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: qqPatch/build_cache
-          key: ${{ runner.os }}-build-cache-v1-${{ steps.resolve.outputs.apk_cache_key }}-${{ steps.resolve.outputs.tools_hash }}-${{ steps.resolve.outputs.neoapk_commit }}-${{ hashFiles('qqPatch/patcher.py', 'qqPatch/DexPatcher.java', 'qqPatch/src/**', 'qqPatch/rules/**', 'qqPatch/pipeline/**', 'qqPatch/killer/**', 'qqPatch/icons/**', 'qqPatch/preset_plugins/**', 'qqPatch/tools/*.java') }}
+          key: ${{ runner.os }}-build-cache-v1-${{ steps.resolve.outputs.apk_cache_key }}-${{ steps.resolve.outputs.tools_hash }}-${{ steps.resolve.outputs.neoapk_commit }}-${{ hashFiles('qqPatch/patcher.py', 'qqPatch/DexPatcher.java', 'qqPatch/compile_stubs/**', 'qqPatch/src/**', 'qqPatch/rules/**', 'qqPatch/pipeline/**', 'qqPatch/killer/**', 'qqPatch/icons/**', 'qqPatch/preset_plugins/**', 'qqPatch/tools/*.java') }}
           restore-keys: |
             ${{ runner.os }}-build-cache-v1-${{ steps.resolve.outputs.apk_cache_key }}-${{ steps.resolve.outputs.tools_hash }}-
 
