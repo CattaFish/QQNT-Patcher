@@ -806,6 +806,7 @@ def build_architecture_guardrails():
         "4. QQVersionModule 历史捕获记录：刻意不设单用户条数上限以保留完整设备变动轨迹，请勿添加截断上限。",
         "5. PatchBridge 老模块静态中转方法、SettingMenuRegistry 静态注册与 MeowModule 自定义弹窗：属于历史稳定代码；新功能不再往 PatchBridge 追加专属方法即可，老代码无需推倒重写。",
         "6. pipeline/stage2_rules.py 与 stage4_pack.py 的 Killer 编排：当前仅有 3 个 Provider，保持直观流程，无需过度抽象生命周期钩子。",
+        "7. 上述内容如有过时记得及时提醒。"
     ])
 
 
