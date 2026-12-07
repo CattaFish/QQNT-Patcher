@@ -72,7 +72,7 @@ public class EmotionSaveModule implements IPatchModule {
 
     @Override
     public String getSubName() {
-        return "表情详情菜单、收藏及聊天记录中显示保存按钮，支持商城表情";
+        return "所有表情菜单、收藏的表情等显示保存按钮";
     }
 
     @Override
@@ -475,6 +475,655 @@ public class EmotionSaveModule implements IPatchModule {
             });
         });
         return true;
+    }
+
+    /**
+     * 聊天记录表情页底栏初始化回调：在频道 (chatType=4) STICKER 模式下确保下载按钮不被硬编码隐藏。
+     */
+    public static void onHistoryBottomBarInit(
+            android.view.ViewGroup container, int chatType, Object bottomBarType) {
+        if (!isModuleActive() || container == null || chatType != 4 || bottomBarType == null) {
+            return;
+        }
+        String typeName = (bottomBarType instanceof Enum)
+                ? ((Enum<?>) bottomBarType).name()
+                : String.valueOf(bottomBarType);
+        if (!"STICKER".equalsIgnoreCase(typeName)) {
+            return;
+        }
+        container.post(() -> ensureHistoryStickerDownloadVisible(container));
+    }
+
+    private static boolean ensureHistoryStickerDownloadVisible(android.view.ViewGroup root) {
+        if (root == null) return false;
+        int count = root.getChildCount();
+        for (int i = 0; i < count; i++) {
+            android.view.View child = root.getChildAt(i);
+            if (child == null) continue;
+            if (child instanceof android.view.ViewGroup) {
+                if (ensureHistoryStickerDownloadVisible((android.view.ViewGroup) child)) {
+                    return true;
+                }
+                continue;
+            }
+            CharSequence desc = child.getContentDescription();
+            if (desc == null) continue;
+            String normalized = desc.toString().trim().toLowerCase(java.util.Locale.ROOT);
+            if (normalized.contains("下载") || normalized.contains("下載")
+                    || normalized.contains("download")) {
+                if (child.getVisibility() != android.view.View.VISIBLE) {
+                    child.setVisibility(android.view.View.VISIBLE);
+                    PLog.i(TAG, "已恢复频道聊天记录表情底栏下载按钮可见性");
+                }
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 接管聊天记录表情多选批量保存 (ChatHistoryStickerAdapter)，支持散图、频道图及商城大表情。
+     */
+    public static boolean handleHistoryStickerBatchSave(
+            android.app.Activity activity, Context context, List<?> itemModelList) {
+        if (!isModuleActive()) {
+            return false;
+        }
+        final Context ctx = activity != null ? activity : (context != null ? context : AppContext.get());
+        if (ctx == null || itemModelList == null || itemModelList.isEmpty()) {
+            return false;
+        }
+
+        final List<Object> itemsCopy = new ArrayList<>(itemModelList);
+        PLog.i(TAG, "接管聊天记录表情多选批量保存，共 " + itemsCopy.size() + " 项");
+        ToastHelper.show(ctx, "正在保存 " + itemsCopy.size() + " 个表情...");
+
+        new Thread(() -> {
+            cleanupExpiredCache(ctx);
+            int successCount = 0;
+            int failCount = 0;
+
+            for (Object item : itemsCopy) {
+                if (item == null) {
+                    failCount++;
+                    continue;
+                }
+                try {
+                    if (saveSingleHistoryStickerItem(ctx, item)) {
+                        successCount++;
+                    } else {
+                        failCount++;
+                        PLog.w(TAG, "聊天记录表情提取或保存失败: " + item.getClass().getSimpleName());
+                    }
+                } catch (Throwable t) {
+                    failCount++;
+                    PLog.w(TAG, "聊天记录表情单项保存异常: " + t.getMessage());
+                }
+            }
+
+            final int ok = successCount;
+            final int fail = failCount;
+            PLog.i(TAG, "聊天记录表情批量保存完成: 成功=" + ok + ", 失败=" + fail);
+            final String msg;
+            if (ok > 0 && fail == 0) {
+                msg = "已保存 " + ok + " 个表情到手机相册";
+            } else if (ok > 0) {
+                msg = "已保存 " + ok + " 个表情，失败 " + fail + " 个";
+            } else {
+                msg = "保存失败，请确认表情已加载完成";
+            }
+            AppContext.runOnUIThread(() -> ToastHelper.show(ctx, msg));
+        }, "EmotionSave-HistSticker").start();
+
+        return true;
+    }
+
+    private static boolean saveSingleHistoryStickerItem(Context ctx, Object item) {
+        Object msgRecord = resolveModelComponent(item, "com.tencent.qqnt.kernel.nativeinterface.MsgRecord");
+        Object msgElement = resolveModelComponent(item, "com.tencent.qqnt.kernel.nativeinterface.MsgElement");
+        if (msgElement == null) {
+            return false;
+        }
+
+        int chatType = msgRecord != null ? readIntField(msgRecord, "chatType", 0) : 0;
+        String peerUid = msgRecord != null ? readStringField(msgRecord, "peerUid") : null;
+        long msgId = msgRecord != null ? readLongField(msgRecord, "msgId", 0L) : 0L;
+        long elementId = readLongField(msgElement, "elementId", 0L);
+
+        Object marketFaceElement = readObjectField(msgElement, "marketFaceElement");
+        if (marketFaceElement != null) {
+            File mfFile = resolveMarketFaceFile(ctx, marketFaceElement);
+            if (isNonEmptyFile(mfFile) && convertAndSaveToGallery(ctx, mfFile)) {
+                return true;
+            }
+        }
+
+        Object picElement = readObjectField(msgElement, "picElement");
+        if (picElement != null) {
+            File picFile = resolvePicElementFile(ctx, picElement, msgId, peerUid, chatType, elementId);
+            if (isNonEmptyFile(picFile) && convertAndSaveToGallery(ctx, picFile)) {
+                return true;
+            }
+        }
+
+        Object fileElement = readObjectField(msgElement, "fileElement");
+        if (fileElement != null) {
+            File fileEleFile = resolveFileElementFile(fileElement, msgId, peerUid, chatType, elementId);
+            if (isNonEmptyFile(fileEleFile) && convertAndSaveToGallery(ctx, fileEleFile)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean convertAndSaveToGallery(Context ctx, File srcFile) {
+        if (!isNonEmptyFile(srcFile)) return false;
+        File processed = maybeConvertSingleFrameGifFile(ctx, srcFile);
+        File target = isNonEmptyFile(processed) ? processed : srcFile;
+        return saveViaMediaStore(ctx, target);
+    }
+
+    private static File resolveMarketFaceFile(Context ctx, Object marketFaceElement) {
+        try {
+            Object markFaceMsg = convertMarketFaceElementToMessage(marketFaceElement);
+            if (markFaceMsg != null) {
+                Object picEmoInfo = queryEmoticonInfoSync(markFaceMsg);
+                if (picEmoInfo != null) {
+                    File f = extractFromPicEmoticonInfo(ctx, picEmoInfo);
+                    if (isNonEmptyFile(f)) return f;
+
+                    Object emoticon = readObjectField(picEmoInfo, "emoticon");
+                    if (emoticon != null) {
+                        boolean isApng = readBooleanField(emoticon, "isAPNG")
+                                || readBooleanField(picEmoInfo, "isAPNG");
+                        tryDownloadAioEmoticon(emoticon, isApng ? 32 : 4);
+                        f = extractFromPicEmoticonInfo(ctx, picEmoInfo);
+                        if (isNonEmptyFile(f)) return f;
+
+                        tryDownloadAioEmoticon(emoticon, isApng ? 4 : 32);
+                        f = extractFromPicEmoticonInfo(ctx, picEmoInfo);
+                        if (isNonEmptyFile(f)) return f;
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            PLog.w(TAG, "解析商城大表情异常: " + t.getMessage());
+        }
+
+        for (String pathField : new String[]{"dynamicFacePath", "staticFacePath"}) {
+            String path = readStringField(marketFaceElement, pathField);
+            if (path != null && !path.isEmpty()) {
+                File f = new File(path);
+                if (isNonEmptyFile(f) && hasValidImageMagic(f)) {
+                    return f;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static Object convertMarketFaceElementToMessage(Object mfElement) {
+        if (mfElement == null) return null;
+        try {
+            Class<?> adapterCls = Class.forName("com.tencent.qqnt.emotion.adapter.a");
+            Field instField = findFieldRecursive(adapterCls, "a");
+            Object adapter = instField != null ? instField.get(null) : null;
+            if (adapter != null) {
+                for (java.lang.reflect.Method m : adapterCls.getDeclaredMethods()) {
+                    Class<?>[] params = m.getParameterTypes();
+                    if (params.length == 1 && params[0].isInstance(mfElement)
+                            && "com.tencent.mobileqq.data.MarkFaceMessage".equals(m.getReturnType().getName())) {
+                        m.setAccessible(true);
+                        Object res = m.invoke(adapter, mfElement);
+                        if (res != null) return res;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+
+        // 兜底：手动构造 MarkFaceMessage
+        try {
+            Class<?> mfMsgCls = Class.forName("com.tencent.mobileqq.data.MarkFaceMessage");
+            Object msg = mfMsgCls.getDeclaredConstructor().newInstance();
+            setFieldValue(msg, "dwMSGItemType", readIntField(mfElement, "itemType", 0));
+            setFieldValue(msg, "cFaceInfo", readIntField(mfElement, "faceInfo", 0));
+            setFieldValue(msg, "dwTabID", readIntField(mfElement, "emojiPackageId", 0));
+            setFieldValue(msg, "cSubType", readIntField(mfElement, "subType", 0));
+            setFieldValue(msg, "mediaType", readIntField(mfElement, "mediaType", 0));
+            setFieldValue(msg, "imageWidth", readIntField(mfElement, "imageWidth", 0));
+            setFieldValue(msg, "imageHeight", readIntField(mfElement, "imageHeight", 0));
+            setFieldValue(msg, "faceName", readStringField(mfElement, "faceName"));
+            String emojiId = readStringField(mfElement, "emojiId");
+            if (emojiId != null && !emojiId.isEmpty()) {
+                setFieldValue(msg, "sbufID", hexStringToBytes(emojiId));
+            }
+            String key = readStringField(mfElement, "key");
+            if (key != null) {
+                setFieldValue(msg, "sbfKey", key.getBytes("UTF-8"));
+            }
+            setFieldValue(msg, "mobileparam", readObjectField(mfElement, "mobileParam"));
+            Object emojiTypeObj = readObjectField(mfElement, "emojiType");
+            if (emojiTypeObj instanceof Integer && ((Integer) emojiTypeObj) == 2) {
+                setFieldValue(msg, "isAPNG", true);
+            }
+            return msg;
+        } catch (Throwable t) {
+            PLog.w(TAG, "构造 MarkFaceMessage 失败: " + t.getMessage());
+            return null;
+        }
+    }
+
+    private static Object queryEmoticonInfoSync(Object markFaceMsg) {
+        Object runtime = resolveAppRuntime();
+        if (runtime == null || markFaceMsg == null) return null;
+        String[] serviceNames = {
+                "com.tencent.qqnt.emotion.api.IEmoticonManagerService",
+                "com.tencent.mobileqq.emosm.api.IEmoticonManagerService"
+        };
+        for (String svcName : serviceNames) {
+            try {
+                Class<?> svcCls = Class.forName(svcName);
+                Object svc = invokeGetRuntimeService(runtime, svcCls);
+                if (svc == null) continue;
+                java.lang.reflect.Method syncMethod = svcCls.getMethod("syncGetEmoticonInfo", markFaceMsg.getClass());
+                Object info = syncMethod.invoke(svc, markFaceMsg);
+                if (info != null) return info;
+            } catch (Throwable ignored) {}
+        }
+        return null;
+    }
+
+    private static boolean tryDownloadAioEmoticon(Object emoticon, int taskType) {
+        Object runtime = resolveAppRuntime();
+        if (runtime == null || emoticon == null) return false;
+        String[] serviceNames = {
+                "com.tencent.qqnt.emotion.api.IEmojiManagerService",
+                "com.tencent.mobileqq.emoticon.api.IEmojiManagerService"
+        };
+        for (String svcName : serviceNames) {
+            try {
+                Class<?> svcCls = Class.forName(svcName);
+                Object svc = invokeGetRuntimeService(runtime, svcCls);
+                if (svc == null) continue;
+                java.lang.reflect.Method dl = svcCls.getMethod("downloadAIOEmoticon", emoticon.getClass(), int.class);
+                Object res = dl.invoke(svc, emoticon, taskType);
+                if (res instanceof Boolean && (Boolean) res) {
+                    return true;
+                }
+            } catch (Throwable ignored) {}
+        }
+        return false;
+    }
+
+    private static Object resolveAppRuntime() {
+        Object runtime = AppContext.getAppRuntime();
+        if (runtime != null) return runtime;
+        try {
+            Class<?> mobileQQClz = Class.forName("mqq.app.MobileQQ");
+            Object mobileQQ = mobileQQClz.getMethod("getMobileQQ").invoke(null);
+            if (mobileQQ != null) {
+                return mobileQQ.getClass().getMethod("waitAppRuntime").invoke(mobileQQ);
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    private static Object invokeGetRuntimeService(Object runtime, Class<?> svcCls) {
+        try {
+            java.lang.reflect.Method m = runtime.getClass().getMethod("getRuntimeService", Class.class, String.class);
+            return m.invoke(runtime, svcCls, "");
+        } catch (Throwable ignored) {}
+        try {
+            java.lang.reflect.Method m = runtime.getClass().getMethod("getRuntimeService", Class.class);
+            return m.invoke(runtime, svcCls);
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    private static File resolvePicElementFile(
+            Context ctx, Object picElement, long msgId, String peerUid, int chatType, long elementId) {
+        String expectedPath = resolveKernelMediaPath(picElement, chatType);
+        if (expectedPath != null && !expectedPath.isEmpty()) {
+            File f = new File(expectedPath);
+            if (isNonEmptyFile(f)) return f;
+        }
+
+        String sourcePath = readStringField(picElement, "sourcePath");
+        if (sourcePath != null && !sourcePath.isEmpty()) {
+            File f = new File(sourcePath);
+            if (isNonEmptyFile(f)) return f;
+        }
+
+        if (msgId != 0L && peerUid != null && !peerUid.isEmpty() && elementId != 0L) {
+            String downloaded = downloadRichMediaSync(msgId, peerUid, chatType, elementId, 1, 0);
+            if (downloaded != null && !downloaded.isEmpty()) {
+                File f = new File(downloaded);
+                if (isNonEmptyFile(f)) return f;
+            }
+            String rechecked = resolveKernelMediaPath(picElement, chatType);
+            if (rechecked != null && !rechecked.isEmpty()) {
+                File f = new File(rechecked);
+                if (isNonEmptyFile(f)) return f;
+            }
+            // 原图过期或频道特殊场景时尝试拉取高分辨率会话图
+            String fallbackDl = downloadRichMediaSync(msgId, peerUid, chatType, elementId, 2, 0);
+            if (fallbackDl != null && !fallbackDl.isEmpty()) {
+                File f = new File(fallbackDl);
+                if (isNonEmptyFile(f)) return f;
+            }
+        }
+
+        Object thumbObj = readObjectField(picElement, "thumbPath");
+        if (thumbObj instanceof java.util.Map) {
+            File bestThumb = null;
+            int bestKey = Integer.MIN_VALUE;
+            for (java.util.Map.Entry<?, ?> entry : ((java.util.Map<?, ?>) thumbObj).entrySet()) {
+                if (!(entry.getValue() instanceof String)) continue;
+                File candidate = new File((String) entry.getValue());
+                if (!isNonEmptyFile(candidate)) continue;
+                int keyVal = entry.getKey() instanceof Number ? ((Number) entry.getKey()).intValue() : 0;
+                if (bestThumb == null || keyVal >= bestKey) {
+                    bestKey = keyVal;
+                    bestThumb = candidate;
+                }
+            }
+            if (bestThumb != null) return bestThumb;
+        }
+        return null;
+    }
+
+    private static File resolveFileElementFile(
+            Object fileElement, long msgId, String peerUid, int chatType, long elementId) {
+        String filePath = readStringField(fileElement, "filePath");
+        if (filePath != null && !filePath.isEmpty()) {
+            File f = new File(filePath);
+            if (isNonEmptyFile(f) && hasValidImageMagic(f)) {
+                return f;
+            }
+        }
+        if (msgId != 0L && peerUid != null && !peerUid.isEmpty() && elementId != 0L) {
+            String downloaded = downloadRichMediaSync(msgId, peerUid, chatType, elementId, 1, 0);
+            if (downloaded != null && !downloaded.isEmpty()) {
+                File f = new File(downloaded);
+                if (isNonEmptyFile(f) && hasValidImageMagic(f)) {
+                    return f;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static String resolveKernelMediaPath(Object picElement, int chatType) {
+        Object msgService = getRichMediaMsgService();
+        if (msgService == null || picElement == null) return null;
+        try {
+            Class<?> infoCls = Class.forName("com.tencent.qqnt.kernel.nativeinterface.RichMediaFilePathInfo");
+            java.lang.reflect.Constructor<?> ctor = infoCls.getConstructor(
+                    int.class, int.class, String.class, String.class,
+                    int.class, int.class, byte[].class, String.class, boolean.class);
+            int picSubType = readIntField(picElement, "picSubType", 0);
+            String md5 = readStringField(picElement, "md5HexStr");
+            String fileName = readStringField(picElement, "fileName");
+            String fileUuid = readStringField(picElement, "fileUuid");
+            Object pathInfo = ctor.newInstance(
+                    2, picSubType, md5 != null ? md5 : "", fileName != null ? fileName : "",
+                    1, 0, null, fileUuid != null ? fileUuid : "", false);
+            Object isAppDataPath = readObjectField(picElement, "isInApplicationDataPath");
+            if (isAppDataPath instanceof Boolean) {
+                setFieldValue(pathInfo, "isInApplicationDataPath", isAppDataPath);
+            }
+
+            if (chatType == 4) {
+                try {
+                    String guildPath = (String) msgService.getClass()
+                            .getMethod("getRichMediaFilePathForGuild", infoCls)
+                            .invoke(msgService, pathInfo);
+                    if (guildPath != null && !guildPath.isEmpty()) {
+                        return guildPath;
+                    }
+                } catch (Throwable ignored) {}
+            }
+            Object mobPath = msgService.getClass()
+                    .getMethod("assembleMobileQQRichMediaFilePath", infoCls)
+                    .invoke(msgService, pathInfo);
+            return mobPath instanceof String ? (String) mobPath : null;
+        } catch (Throwable t) {
+            PLog.w(TAG, "构造媒体本地路径失败: " + t.getMessage());
+            return null;
+        }
+    }
+
+    private static Object getRichMediaMsgService() {
+        try {
+            Object svc = com.tencent.qqnt.patch.plugin.MsgSender.getMsgService();
+            if (svc != null) return svc;
+        } catch (Throwable ignored) {}
+        try {
+            Object runtime = resolveAppRuntime();
+            if (runtime != null) {
+                Class<?> kernelSvcCls = Class.forName("com.tencent.qqnt.kernel.api.IKernelService");
+                Object kernelSvc = invokeGetRuntimeService(runtime, kernelSvcCls);
+                if (kernelSvc != null) {
+                    return kernelSvc.getClass().getMethod("getMsgService").invoke(kernelSvc);
+                }
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    private static String downloadRichMediaSync(
+            long msgId, String peerUid, int chatType, long elementId, int downloadType, int thumbSize) {
+        Object msgService = getRichMediaMsgService();
+        if (msgService == null) return null;
+
+        Long kernelListenerId = null;
+        Object listenerProxy = null;
+        boolean usedVoidListener = false;
+        try {
+            ClassLoader cl = msgService.getClass().getClassLoader();
+            Class<?> listenerCls = Class.forName("com.tencent.qqnt.kernel.nativeinterface.IKernelMsgListener", false, cl);
+            Class<?> reqCls = Class.forName("com.tencent.qqnt.kernel.nativeinterface.RichMediaElementGetReq", false, cl);
+
+            final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+            final java.util.concurrent.atomic.AtomicReference<String> resultPath =
+                    new java.util.concurrent.atomic.AtomicReference<>(null);
+
+            listenerProxy = java.lang.reflect.Proxy.newProxyInstance(
+                    cl,
+                    new Class<?>[]{listenerCls},
+                    (proxy, method, args) -> {
+                        String mName = method.getName();
+                        if ("onRichMediaDownloadComplete".equals(mName)
+                                && args != null && args.length == 1 && args[0] != null) {
+                            Object info = args[0];
+                            long cbMsgId = readLongField(info, "msgId", 0L);
+                            long cbElemId = readLongField(info, "msgElementId", 0L);
+                            if (cbMsgId == msgId && (elementId == 0L || cbElemId == elementId)) {
+                                long errCode = readLongField(info, "fileErrCode", 0L);
+                                String cbPath = readStringField(info, "filePath");
+                                if (errCode == 0L && cbPath != null && !cbPath.isEmpty()) {
+                                    resultPath.set(cbPath);
+                                }
+                                latch.countDown();
+                            }
+                            return null;
+                        }
+                        if ("hashCode".equals(mName) && (args == null || args.length == 0)) {
+                            return System.identityHashCode(proxy);
+                        }
+                        if ("equals".equals(mName) && args != null && args.length == 1) {
+                            return proxy == args[0];
+                        }
+                        if ("toString".equals(mName) && (args == null || args.length == 0)) {
+                            return "EmotionSaveRichMediaListener";
+                        }
+                        return defaultValueForType(method.getReturnType());
+                    });
+
+            try {
+                java.lang.reflect.Method addLong = msgService.getClass().getMethod("addKernelMsgListener", listenerCls);
+                Object idObj = addLong.invoke(msgService, listenerProxy);
+                if (idObj instanceof Number) {
+                    kernelListenerId = ((Number) idObj).longValue();
+                }
+            } catch (NoSuchMethodException e) {
+                java.lang.reflect.Method addVoid = msgService.getClass().getMethod("addMsgListener", listenerCls);
+                addVoid.invoke(msgService, listenerProxy);
+                usedVoidListener = true;
+            }
+
+            Object req = reqCls.getDeclaredConstructor().newInstance();
+            setFieldValue(req, "msgId", msgId);
+            setFieldValue(req, "peerUid", peerUid);
+            setFieldValue(req, "chatType", chatType);
+            setFieldValue(req, "elementId", elementId);
+            setFieldValue(req, "downloadType", downloadType);
+            setFieldValue(req, "thumbSize", thumbSize);
+            setFieldValue(req, "downSourceType", 1);
+            setFieldValue(req, "triggerType", 1);
+
+            msgService.getClass().getMethod("getRichMediaElement", reqCls).invoke(msgService, req);
+            latch.await(15, java.util.concurrent.TimeUnit.SECONDS);
+            return resultPath.get();
+        } catch (Throwable t) {
+            PLog.w(TAG, "下载聊天记录表情媒体失败: " + t.getMessage());
+            return null;
+        } finally {
+            try {
+                if (kernelListenerId != null) {
+                    msgService.getClass().getMethod("removeKernelMsgListener", long.class)
+                            .invoke(msgService, kernelListenerId);
+                } else if (usedVoidListener && listenerProxy != null) {
+                    ClassLoader cl = msgService.getClass().getClassLoader();
+                    Class<?> listenerCls = Class.forName("com.tencent.qqnt.kernel.nativeinterface.IKernelMsgListener", false, cl);
+                    msgService.getClass().getMethod("removeMsgListener", listenerCls)
+                            .invoke(msgService, listenerProxy);
+                }
+            } catch (Throwable ignored) {}
+        }
+    }
+
+    private static Object resolveModelComponent(Object model, String targetClassName) {
+        if (model == null || targetClassName == null) return null;
+        for (Class<?> cur = model.getClass(); cur != null && cur != Object.class; cur = cur.getSuperclass()) {
+            for (Field f : cur.getDeclaredFields()) {
+                if (targetClassName.equals(f.getType().getName())) {
+                    try {
+                        f.setAccessible(true);
+                        Object v = f.get(model);
+                        if (v != null) return v;
+                    } catch (Throwable ignored) {}
+                }
+            }
+        }
+        for (Class<?> cur = model.getClass(); cur != null && cur != Object.class; cur = cur.getSuperclass()) {
+            for (java.lang.reflect.Method m : cur.getDeclaredMethods()) {
+                if (m.getParameterTypes().length == 0
+                        && targetClassName.equals(m.getReturnType().getName())) {
+                    try {
+                        m.setAccessible(true);
+                        Object v = m.invoke(model);
+                        if (v != null) return v;
+                    } catch (Throwable ignored) {}
+                }
+            }
+        }
+        return null;
+    }
+
+    private static Object readObjectField(Object target, String name) {
+        if (target == null) return null;
+        try {
+            Field f = findFieldRecursive(target.getClass(), name);
+            if (f != null) {
+                f.setAccessible(true);
+                return f.get(target);
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    private static String readStringField(Object target, String name) {
+        Object v = readObjectField(target, name);
+        return v instanceof String ? (String) v : null;
+    }
+
+    private static int readIntField(Object target, String name, int defVal) {
+        Object v = readObjectField(target, name);
+        return v instanceof Number ? ((Number) v).intValue() : defVal;
+    }
+
+    private static long readLongField(Object target, String name, long defVal) {
+        Object v = readObjectField(target, name);
+        return v instanceof Number ? ((Number) v).longValue() : defVal;
+    }
+
+    private static boolean readBooleanField(Object target, String name) {
+        Object v = readObjectField(target, name);
+        return v instanceof Boolean && (Boolean) v;
+    }
+
+    private static void setFieldValue(Object target, String name, Object val) {
+        if (target == null) return;
+        try {
+            Field f = findFieldRecursive(target.getClass(), name);
+            if (f != null) {
+                f.setAccessible(true);
+                f.set(target, val);
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private static boolean isNonEmptyFile(File f) {
+        return f != null && f.exists() && f.isFile() && f.length() > 0;
+    }
+
+    private static boolean hasValidImageMagic(File f) {
+        if (!isNonEmptyFile(f)) return false;
+        byte[] head = new byte[12];
+        try (java.io.FileInputStream fis = new java.io.FileInputStream(f)) {
+            int n = fis.read(head);
+            if (n < 4) return false;
+            // PNG: 89 50 4E 47
+            if ((head[0] & 0xFF) == 0x89 && head[1] == 'P' && head[2] == 'N' && head[3] == 'G') return true;
+            // GIF: GIF8
+            if (head[0] == 'G' && head[1] == 'I' && head[2] == 'F' && head[3] == '8') return true;
+            // JPEG: FF D8 FF
+            if ((head[0] & 0xFF) == 0xFF && (head[1] & 0xFF) == 0xD8 && (head[2] & 0xFF) == 0xFF) return true;
+            // WEBP: RIFF....WEBP
+            if (n >= 12 && head[0] == 'R' && head[1] == 'I' && head[2] == 'F' && head[3] == 'F'
+                    && head[8] == 'W' && head[9] == 'E' && head[10] == 'B' && head[11] == 'P') return true;
+            // BMP: BM
+            if (head[0] == 'B' && head[1] == 'M') return true;
+            return false;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static byte[] hexStringToBytes(String hex) {
+        if (hex == null) return new byte[0];
+        String s = hex.trim();
+        int len = s.length();
+        byte[] out = new byte[len / 2];
+        for (int i = 0; i + 1 < len; i += 2) {
+            out[i / 2] = (byte) ((Character.digit(s.charAt(i), 16) << 4)
+                    + Character.digit(s.charAt(i + 1), 16));
+        }
+        return out;
+    }
+
+    private static Object defaultValueForType(Class<?> type) {
+        if (type == null || !type.isPrimitive() || type == void.class) return null;
+        if (type == boolean.class) return false;
+        if (type == byte.class) return (byte) 0;
+        if (type == short.class) return (short) 0;
+        if (type == char.class) return (char) 0;
+        if (type == int.class) return 0;
+        if (type == long.class) return 0L;
+        if (type == float.class) return 0f;
+        if (type == double.class) return 0d;
+        return null;
     }
 
     private static void resetFavSelectionUI(Object saveManager, List<Object> selectedItems) {

@@ -216,20 +216,21 @@ class FastDexParser:
                                 return self.get_string(d_idx)[1:-1].replace('/', '.')
         return None
 
-    def find_classes_referencing_string_strictly(self, target_str: str):
+    DEFAULT_EXCLUDE = ("/nearby/", "/fragment/", "/viewmodel/", "/ui/", "/widget/", "/adapter/", "/facetoface/", "/qcall/", "/relation/", "/share/")
+
+    def find_classes_referencing_string_strictly(self, target_str: str, exclude=DEFAULT_EXCLUDE):
         if not self.valid: return []
         s_id = self.find_string_id(target_str)
         if s_id == -1: return []
 
         matched_classes = []
-        EXCLUDE = ("/nearby/", "/fragment/", "/viewmodel/", "/ui/", "/widget/", "/adapter/", "/facetoface/", "/qcall/", "/relation/", "/share/")
         str_bytes_16 = struct.pack('<H', s_id) if s_id <= 65535 else None
         str_bytes_32 = struct.pack('<I', s_id)
 
         for i in range(self.class_defs_size):
             class_idx = struct.unpack_from('<I', self.data, self.class_defs_off + i * 32)[0]
             cls_name = self.get_type_str(class_idx)
-            if any(tag in cls_name for tag in EXCLUDE): continue
+            if exclude and any(tag in cls_name for tag in exclude): continue
 
             class_data_off = struct.unpack_from('<I', self.data, self.class_defs_off + i * 32 + 24)[0]
             if class_data_off == 0: continue

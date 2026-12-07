@@ -21,7 +21,15 @@ _DISABLE_SWITCH_KEY = "emotion_download_disable_8980_887036489"
 _MODULE_CLASS = "Lcom/tencent/qqnt/patch/modules/chat/EmotionSaveModule;"
 
 
-def _find_first_method_by_str(dex_data_dict, marker_str, pkg_filter=None, required_proto=None, exclude_inner=True):
+def _find_first_method_by_str(
+    dex_data_dict,
+    marker_str,
+    pkg_filter=None,
+    required_proto=None,
+    exclude_inner=True,
+    use_exclude=True,
+    cls_filter=None,
+):
     """按特征字符串动态定位 (cls_name, method_sig)"""
     marker_bytes = marker_str.encode("utf-8")
     for _, dex_bytes in dex_data_dict.items():
@@ -30,9 +38,15 @@ def _find_first_method_by_str(dex_data_dict, marker_str, pkg_filter=None, requir
         p = FastDexParser(dex_bytes)
         if not p.valid:
             continue
-        candidates = p.find_classes_referencing_string_strictly(marker_str)
+        candidates = (
+            p.find_classes_referencing_string_strictly(marker_str)
+            if use_exclude
+            else p.find_classes_referencing_string_strictly(marker_str, exclude=())
+        )
         for cls_name, cls_idx in candidates:
             if pkg_filter and pkg_filter not in cls_name:
+                continue
+            if cls_filter and not cls_filter(cls_name):
                 continue
             if exclude_inner and "$" in cls_name:
                 continue
@@ -228,6 +242,7 @@ def build_emotion_save_rules(dex_data_dict):
         dex_data_dict,
         _DISABLE_SWITCH_KEY,
         pkg_filter="com/tencent/qqnt/chathistory/",
+        use_exclude=False,
     )
     if hist_cls and hist_method:
         rules.append({
@@ -244,6 +259,19 @@ def build_emotion_save_rules(dex_data_dict):
                 f"{_MODULE_CLASS}->filterFreesiaSwitch(Ljava/lang/Object;Ljava/lang/String;Z)Z"
             )
         })
+        if "(Landroid/content/Context;Landroid/view/ViewGroup;ILjava/lang/String;Lcom/tencent/qqnt/chathistory/ui/widget/bottomBar/BottomBarType;" in hist_method:
+            rules.append({
+                "name": f"解锁聊天记录频道表情底栏下载按钮 ({hist_cls}->{hist_method.split('(')[0]})",
+                "target_class": hist_cls,
+                "target_method": hist_method,
+                "type": "INSERT_BEFORE",
+                "smali": f"""
+    move-object/16 v0, p2
+    move/16 v1, p3
+    move-object/16 v2, p5
+    invoke-static {{v0, v1, v2}}, {_MODULE_CLASS}->onHistoryBottomBarInit(Landroid/view/ViewGroup;ILjava/lang/Object;)V
+"""
+            })
 
     # =========================================================================
     # 6. 接管收藏表情批量保存 (MultiEmotionSaveManager)，适配分区存储与商城/漫游收藏
@@ -268,6 +296,35 @@ def build_emotion_save_rules(dex_data_dict):
     if-eqz v0, :cond_pass_orig_fav_batch_save
     return-void
     :cond_pass_orig_fav_batch_save
+"""
+        })
+
+    # =========================================================================
+    # 7. 接管聊天记录表情多选批量保存 (ChatHistoryStickerAdapter)，适配商城大表情/频道/单帧静态GIF转PNG
+    # =========================================================================
+    hist_sticker_cls, hist_sticker_method = _find_first_method_by_str(
+        dex_data_dict,
+        "itemModelList",
+        pkg_filter="com/tencent/qqnt/chathistory/",
+        required_proto="(Landroid/app/Activity;Landroid/content/Context;Ljava/util/List;)V",
+        use_exclude=False,
+        cls_filter=lambda c: "sticker" in c.lower(),
+    )
+    if hist_sticker_cls and hist_sticker_method:
+        rules.append({
+            "name": f"接管聊天记录表情多选批量保存到相册 ({hist_sticker_cls}->{hist_sticker_method.split('(')[0]})",
+            "target_class": hist_sticker_cls,
+            "target_method": hist_sticker_method,
+            "type": "INSERT_BEFORE",
+            "smali": f"""
+    move-object/16 v0, p1
+    move-object/16 v1, p2
+    move-object/16 v2, p3
+    invoke-static {{v0, v1, v2}}, {_MODULE_CLASS}->handleHistoryStickerBatchSave(Landroid/app/Activity;Landroid/content/Context;Ljava/util/List;)Z
+    move-result v0
+    if-eqz v0, :cond_pass_orig_hist_sticker_save
+    return-void
+    :cond_pass_orig_hist_sticker_save
 """
         })
 
