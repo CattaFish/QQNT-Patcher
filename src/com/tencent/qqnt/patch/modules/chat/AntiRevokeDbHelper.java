@@ -16,6 +16,8 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -91,6 +93,15 @@ final class AntiRevokeDbHelper {
     private static long sRollbackUntilSec = 0L;
     private static final ThreadLocal<String> sSyncDbScannedPeer = new ThreadLocal<String>();
 
+    private static final class PacketDbScope {
+        int depth = 0;
+        final Map<String, List<MsgRecord>> queryCache = new HashMap<>();
+        final Map<String, List<MsgRecord>> latestFallbackCache = new HashMap<>();
+        final Set<String> emittedKeys = new HashSet<>();
+    }
+
+    private static final ThreadLocal<PacketDbScope> sPacketDbScope = new ThreadLocal<PacketDbScope>();
+
     private static final Set<String> sRevokedCache = Collections.synchronizedSet(
             Collections.newSetFromMap(new LinkedHashMap<String, Boolean>(128, 0.75f, true) {
                 @Override
@@ -149,6 +160,32 @@ final class AntiRevokeDbHelper {
 
     static void clearSyncDbScannedPeer() {
         sSyncDbScannedPeer.remove();
+    }
+
+    static void beginPacketDbCache() {
+        PacketDbScope scope = sPacketDbScope.get();
+        if (scope == null) {
+            scope = new PacketDbScope();
+            sPacketDbScope.set(scope);
+        }
+        scope.depth++;
+    }
+
+    static void endPacketDbCache() {
+        PacketDbScope scope = sPacketDbScope.get();
+        if (scope == null) return;
+        scope.depth--;
+        if (scope.depth <= 0) {
+            sPacketDbScope.remove();
+        }
+    }
+
+    static void markPacketEmitted(String key) {
+        if (key == null || key.isEmpty()) return;
+        PacketDbScope scope = sPacketDbScope.get();
+        if (scope != null) {
+            scope.emittedKeys.add(key);
+        }
     }
 
     static String buildKey(int chatType, String peerUid, long msgSeq) {
@@ -328,6 +365,14 @@ final class AntiRevokeDbHelper {
     static List<MsgRecord> runQueryFilterExSync(
             IKernelMsgService service, int chatType, String peerUid,
             long fromTime, long toTime, int pageLimit) {
+        PacketDbScope scope = sPacketDbScope.get();
+        String cacheKey = (scope != null)
+                ? (chatType + "_" + peerUid + "_" + fromTime + "_" + toTime + "_" + pageLimit)
+                : null;
+        if (scope != null && scope.queryCache.containsKey(cacheKey)) {
+            return scope.queryCache.get(cacheKey);
+        }
+
         Method qMethod = sQueryMsgsWithFilterExM;
         Constructor<?> ciCtor = sChatInfoCtor;
         Constructor<?> qpCtor = sQueryMsgsParamsCtor;
@@ -352,11 +397,21 @@ final class AntiRevokeDbHelper {
         } catch (Throwable t) {
             PLog.d(TAG, "queryMsgsWithFilterEx 异常: " + t.getMessage());
         }
-        return resultRef.get();
+        List<MsgRecord> res = resultRef.get();
+        if (scope != null) {
+            scope.queryCache.put(cacheKey, res);
+        }
+        return res;
     }
 
     static List<MsgRecord> runLatestDbMsgsSync(
             IKernelMsgService service, int chatType, String peerUid, int count) {
+        PacketDbScope scope = sPacketDbScope.get();
+        String cacheKey = (scope != null) ? (chatType + "_" + peerUid + "_" + count) : null;
+        if (scope != null && scope.latestFallbackCache.containsKey(cacheKey)) {
+            return scope.latestFallbackCache.get(cacheKey);
+        }
+
         Method lMethod = sGetLatestDbMsgsM;
         if (lMethod == null) return null;
 
@@ -375,7 +430,11 @@ final class AntiRevokeDbHelper {
         } catch (Throwable t) {
             PLog.d(TAG, "getLatestDbMsgs 异常: " + t.getMessage());
         }
-        return resultRef.get();
+        List<MsgRecord> res = resultRef.get();
+        if (scope != null) {
+            scope.latestFallbackCache.put(cacheKey, res);
+        }
+        return res;
     }
 
     static int matchInList(List<MsgRecord> list, long msgSeq, long msgTime, long msgRandom) {
@@ -593,6 +652,94 @@ final class AntiRevokeDbHelper {
         return 0L;
     }
 
+    private static long extractMinPositiveMsgTime(List<MsgRecord> list) {
+        long minTime = 0L;
+        for (MsgRecord rec : list) {
+            if (rec == null) continue;
+            initRecordFieldsIfNeeded(rec.getClass());
+            long t = getLongFieldSafe(sFieldMsgTime, rec, 0L);
+            if (t > 0L && (minTime == 0L || t < minTime)) {
+                minTime = t;
+            }
+        }
+        return minTime;
+    }
+
+    private static int scanWindowAndVerifyBack(
+            IKernelMsgService service, AntiRevokeProtoHelper.RecallItem item,
+            List<MsgRecord> latest, boolean hasSeenKey, int pageSize) {
+        boolean windowMatchedNull = false;
+        boolean windowSaturated = false;
+        if (item.msgTime > 0) {
+            long fromT = Math.max(0L, item.msgTime - 180L);
+            long toT = item.msgTime + 180L;
+            List<MsgRecord> window = runQueryFilterExSync(service, item.chatType, item.peerUid, fromT, toT, pageSize);
+            if (window == null) {
+                windowMatchedNull = true;
+            } else {
+                int hit = matchInList(window, item.msgSeq, item.msgTime, item.msgRandom);
+                if (hit != LOCAL_NOT_FOUND) {
+                    return hit;
+                }
+                if (window.size() >= pageSize) {
+                    windowSaturated = true;
+                    // 仅当 6 分钟窄窗本身超过 200 条刷屏时，在窄窗内再查 1 页，避免全局扫库
+                    long winMin = extractMinPositiveMsgTime(window);
+                    if (winMin > fromT && winMin < toT) {
+                        List<MsgRecord> winExtra = runQueryFilterExSync(
+                                service, item.chatType, item.peerUid, fromT, winMin, pageSize);
+                        if (winExtra != null) {
+                            hit = matchInList(winExtra, item.msgSeq, item.msgTime, item.msgRandom);
+                            if (hit != LOCAL_NOT_FOUND) {
+                                return hit;
+                            }
+                            if (winExtra.size() < pageSize) {
+                                windowSaturated = false;
+                            }
+                        }
+                    }
+                }
+                // 未见过该消息且 6 分钟时间窗未饱和并确认无记录，直接返回不存在，跳过全库翻页
+                if (!hasSeenKey && !windowSaturated) {
+                    return LOCAL_NOT_FOUND;
+                }
+            }
+        }
+
+        if (!hasSeenKey && item.msgTime > 0) {
+            return (windowMatchedNull || windowSaturated) ? DB_NOT_FOUND_TRUNCATED : LOCAL_NOT_FOUND;
+        }
+
+        // 仅对内存曾见过的消息或极少数无时间戳的同步记录，向前追加最多 2 页（共 ~600 条）核实 DB 真相
+        final int MAX_BACK_PAGES = 2;
+        long curToTime = extractMinPositiveMsgTime(latest);
+        boolean exhaustReached = false;
+        boolean pageTruncated = false;
+        for (int p = 0; p < MAX_BACK_PAGES && curToTime > 0L; p++) {
+            List<MsgRecord> page = runQueryFilterExSync(
+                    service, item.chatType, item.peerUid, 0L, curToTime, pageSize);
+            if (page == null) {
+                pageTruncated = true;
+                break;
+            }
+            int hit = matchInList(page, item.msgSeq, item.msgTime, item.msgRandom);
+            if (hit != LOCAL_NOT_FOUND) {
+                return hit;
+            }
+            if (page.size() < pageSize) {
+                exhaustReached = true;
+                break;
+            }
+            long nextMin = extractMinPositiveMsgTime(page);
+            if (nextMin <= 0L || nextMin >= curToTime) {
+                pageTruncated = true;
+                break;
+            }
+            curToTime = nextMin;
+        }
+        return (exhaustReached && !pageTruncated) ? LOCAL_NOT_FOUND : DB_NOT_FOUND_TRUNCATED;
+    }
+
     /**
      * 查询 QQNT 本地数据库 (nt_msg.db) 与内存接收/拦截缓存，判断原消息是否已存在。
      * 严禁使用会触发网络漫游拉取的接口，也绝不走早已失效的旧版 IMessageFacade。
@@ -606,26 +753,19 @@ final class AntiRevokeDbHelper {
 
         initDbQueryReflectionIfNeeded(service);
 
-        List<MsgRecord> latest = runQueryFilterExSync(service, item.chatType, item.peerUid, 0L, 0L, 200);
+        final int PAGE_SIZE = 200;
+        List<MsgRecord> latest = runQueryFilterExSync(service, item.chatType, item.peerUid, 0L, 0L, PAGE_SIZE);
         if (latest != null) {
             int hit = matchInList(latest, item.msgSeq, item.msgTime, item.msgRandom);
             if (hit != LOCAL_NOT_FOUND) {
                 return hit;
             }
-            if (latest.size() >= 150 && item.msgTime > 0) {
-                long fromT = Math.max(0L, item.msgTime - 180L);
-                long toT = item.msgTime + 180L;
-                List<MsgRecord> window = runQueryFilterExSync(service, item.chatType, item.peerUid, fromT, toT, 100);
-                if (window == null) {
-                    return DB_NOT_FOUND_TRUNCATED;
-                }
-                hit = matchInList(window, item.msgSeq, item.msgTime, item.msgRandom);
-                if (hit != LOCAL_NOT_FOUND) {
-                    return hit;
-                }
+            if (latest.size() < PAGE_SIZE) {
                 return LOCAL_NOT_FOUND;
             }
-            return (latest.size() >= 200 && item.msgTime <= 0) ? DB_NOT_FOUND_TRUNCATED : LOCAL_NOT_FOUND;
+            boolean hasSeenKey = (item.msgSeq > 0)
+                    && sSeenMsgCache.contains(buildKey(item.chatType, item.peerUid, item.msgSeq));
+            return scanWindowAndVerifyBack(service, item, latest, hasSeenKey, PAGE_SIZE);
         }
 
         List<MsgRecord> fallback = runLatestDbMsgsSync(service, item.chatType, item.peerUid, 150);
@@ -640,6 +780,14 @@ final class AntiRevokeDbHelper {
     static int queryLocalMsgState(IQQNTWrapperSession session, AntiRevokeProtoHelper.RecallItem item) {
         if (item == null || item.peerUid == null || item.peerUid.isEmpty()) return LOCAL_NOT_FOUND;
 
+        if (item.msgSeq > 0) {
+            String revKey = buildKey(item.chatType, item.peerUid, item.msgSeq);
+            PacketDbScope scope = sPacketDbScope.get();
+            if (scope != null && scope.emittedKeys.contains(revKey)) {
+                return LOCAL_EXISTS_GRAYTIP;
+            }
+        }
+
         // 优先查询真实本地 NT 数据库，防止内存缓存掩盖已被原生撤回灰条覆盖的记录
         int dbState = queryLocalDbOnly(session, item);
         if (dbState == LOCAL_EXISTS_INTACT || dbState == LOCAL_EXISTS_GRAYTIP) {
@@ -651,7 +799,7 @@ final class AntiRevokeDbHelper {
             if (isAlreadyRevoked(revKey)) {
                 return LOCAL_EXISTS_GRAYTIP;
             }
-            if (dbState != LOCAL_NOT_FOUND && sSeenMsgCache.contains(revKey)) {
+            if (dbState == DB_NOT_FOUND_TRUNCATED && sSeenMsgCache.contains(revKey)) {
                 return LOCAL_EXISTS_INTACT;
             }
         } else if (item.msgTime > 0) {

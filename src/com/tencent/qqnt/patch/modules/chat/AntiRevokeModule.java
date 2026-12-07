@@ -9,6 +9,7 @@ import com.tencent.qqnt.patch.util.MiniProto;
 import com.tencent.qqnt.patch.util.PLog;
 
 import java.io.ByteArrayOutputStream;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -117,50 +118,105 @@ public class AntiRevokeModule implements IPatchModule {
     }
 
     private static byte[] handleMsgPushPacket(IQQNTWrapperSession session, byte[] buf) {
-        int revokeType = AntiRevokeProtoHelper.checkRevokeType(buf);
-        boolean dropField1 = false;
-        if (revokeType != 0) {
-            try {
-                dropField1 = processRecall(session, buf, revokeType);
-            } catch (Throwable t) {
-                PLog.e(TAG, "处理实时撤回异常", t);
+        AntiRevokeDbHelper.beginPacketDbCache();
+        try {
+            byte[] field1Bytes = MiniProto.getBytes(buf, 1);
+            int f1Type = (field1Bytes != null) ? AntiRevokeProtoHelper.parseQQMsgRevokeType(field1Bytes) : 0;
+            byte[] processedF1 = field1Bytes;
+            if (f1Type != 0) {
+                try {
+                    processedF1 = processRecallLeafInSync(session, field1Bytes, f1Type);
+                } catch (Throwable t) {
+                    PLog.e(TAG, "处理实时撤回异常", t);
+                    processedF1 = field1Bytes;
+                }
             }
+
+            byte[] field5 = MiniProto.getBytes(buf, 5);
+            byte[] field7 = MiniProto.getBytes(buf, 7);
+            boolean hasField7Recall = (field7 != null && AntiRevokeProtoHelper.hasRecallSignature(field7));
+            boolean f1Changed = (f1Type != 0 && processedF1 != field1Bytes);
+
+            if (f1Type != 0 && processedF1 == null && field5 == null && !hasField7Recall) {
+                return null;
+            }
+            if (!f1Changed && !hasField7Recall) {
+                return buf;
+            }
+
+            byte[] out = buf;
+            if (f1Changed) {
+                if (processedF1 == null) {
+                    byte[] stripped = AntiRevokeProtoHelper.removeField(out, 1);
+                    if (stripped != null) out = stripped;
+                } else {
+                    byte[] replaced = replaceFieldBytesSafe(out, 1, processedF1);
+                    if (replaced != null) out = replaced;
+                }
+            }
+            if (hasField7Recall) {
+                out = filterMsgPushField7(session, out, field7);
+            }
+            if (MiniProto.getBytes(out, 1) == null
+                    && MiniProto.getBytes(out, 5) == null
+                    && MiniProto.getBytes(out, 7) == null) {
+                return null;
+            }
+            return out;
+        } finally {
+            AntiRevokeDbHelper.endPacketDbCache();
         }
+    }
 
-        byte[] field5 = MiniProto.getBytes(buf, 5);
-        byte[] field7 = MiniProto.getBytes(buf, 7);
-        boolean hasField7Recall = (field7 != null && AntiRevokeProtoHelper.hasRecallSignature(field7));
-
-        if (dropField1 && field5 == null && !hasField7Recall) {
+    private static byte[] replaceFieldBytesSafe(byte[] raw, int targetField, byte[] newBytes) {
+        try {
+            return AntiRevokeProtoHelper.replaceFieldBytes(raw, targetField, newBytes);
+        } catch (Throwable t) {
+            PLog.d(TAG, "重建 Proto 字段异常: " + t.getMessage());
             return null;
         }
-        if (!dropField1 && !hasField7Recall) {
-            return buf;
-        }
+    }
 
-        byte[] out = buf;
-        if (dropField1) {
-            byte[] stripped = AntiRevokeProtoHelper.removeField(out, 1);
-            if (stripped != null) out = stripped;
+    private static byte[] filterMsgPushField7(IQQNTWrapperSession session, byte[] packet, byte[] field7) {
+        byte[] originMsg = (MiniProto.getBytes(field7, 1) != null && MiniProto.getBytes(field7, 3) == null)
+                ? MiniProto.getBytes(field7, 2)
+                : null;
+        int leafType = (originMsg != null) ? AntiRevokeProtoHelper.parseQQMsgRevokeType(originMsg) : 0;
+        if (leafType != 0) {
+            byte[] processed = processRecallLeafInSync(session, originMsg, leafType);
+            if (processed == null) {
+                byte[] stripped = AntiRevokeProtoHelper.removeField(packet, 7);
+                return stripped != null ? stripped : packet;
+            }
+            if (processed != originMsg) {
+                byte[] rebuilt7 = replaceFieldBytesSafe(field7, 2, processed);
+                if (rebuilt7 != null) {
+                    byte[] replaced = replaceFieldBytesSafe(packet, 7, rebuilt7);
+                    return replaced != null ? replaced : packet;
+                }
+            }
+            return packet;
         }
-        if (hasField7Recall) {
-            out = filterProtoTree(session, out, true);
+        byte[] cleanedF7 = filterProtoTree(session, field7, true);
+        if (cleanedF7 == null || cleanedF7.length == 0) {
+            byte[] stripped = AntiRevokeProtoHelper.removeField(packet, 7);
+            return stripped != null ? stripped : packet;
         }
-        if (MiniProto.getBytes(out, 1) == null
-                && MiniProto.getBytes(out, 5) == null
-                && MiniProto.getBytes(out, 7) == null) {
-            return null;
+        if (!Arrays.equals(cleanedF7, field7)) {
+            byte[] replaced = replaceFieldBytesSafe(packet, 7, cleanedF7);
+            return replaced != null ? replaced : packet;
         }
-        return out;
+        return packet;
     }
 
     /**
-     * 过滤同步包内的 QQMsg 撤回叶子节点：
-     * - 若整条撤回涉及的原消息均在本地 NT 数据库存在（含在线已拦截的），返回 null 表示整体抹除；
-     * - 若同一条撤回包中混合了本地已存在与纯离线消息，仅剥离本地已存在项；
-     * - 若本地均不存在（真离线撤回），原样放行让官方画原生灰条。
+     * 过滤撤回叶子节点（统一覆盖 MsgPush field 1 与各同步/补拉包）：
+     * - 若原消息在本地 NT 数据库存在（或已在本地生成过防撤回/官方灰条），剥离对应撤回项并按需补写灰条；
+     * - 若同一条撤回包中混合了本地已存在与未收到/离线消息，仅剥离本地已存在项；
+     * - 若本地不存在该原消息（真离线或锁屏期间漏收原消息），原样放行让官方展示“撤回了一条消息”。
      */
     static byte[] processRecallLeafInSync(IQQNTWrapperSession session, byte[] qqMsg, int revokeType) {
+        if (session == null || qqMsg == null) return qqMsg;
         List<AntiRevokeProtoHelper.RecallItem> items = (revokeType == 1)
                 ? AntiRevokeProtoHelper.extractGroupRecalls(qqMsg)
                 : AntiRevokeProtoHelper.extractC2CRecalls(qqMsg);
@@ -168,35 +224,51 @@ public class AntiRevokeModule implements IPatchModule {
 
         byte[] headerBytes = MiniProto.getBytes(qqMsg, 1);
         Set<Integer> dropIndices = new HashSet<>();
-        for (int i = 0; i < items.size(); i++) {
-            AntiRevokeProtoHelper.RecallItem item = items.get(i);
-            if (AntiRevokeProtoHelper.isSelfOperator(item.operatorUid, headerBytes)) {
-                PLog.d(TAG, "同步流命中本人撤回 (" + item.peerUid + ", seq=" + item.msgSeq + ")，放行");
-                continue;
-            }
-            AntiRevokeDbHelper.clearSyncDbScannedPeer();
-            int localState = AntiRevokeDbHelper.queryLocalMsgState(session, item);
-            if (localState != AntiRevokeDbHelper.LOCAL_NOT_FOUND) {
-                PLog.i(TAG, "同步流命中本地原消息 (type=" + item.chatType + ", peer=" + item.peerUid
-                        + ", seq=" + item.msgSeq + ", state=" + localState + ")，拦截撤回");
-                if (localState == AntiRevokeDbHelper.LOCAL_EXISTS_INTACT) {
-                    try {
-                        AntiRevokeGrayTipHelper.emitInterceptGrayTipOnce(session, item);
-                    } finally {
-                        AntiRevokeDbHelper.clearSyncDbScannedPeer();
-                    }
-                } else {
-                    AntiRevokeDbHelper.clearSyncDbScannedPeer();
-                    if (item.msgSeq > 0) {
-                        AntiRevokeDbHelper.markRevoked(
-                                AntiRevokeDbHelper.buildKey(item.chatType, item.peerUid, item.msgSeq));
-                    }
+        AntiRevokeDbHelper.beginPacketDbCache();
+        try {
+            for (int i = 0; i < items.size(); i++) {
+                AntiRevokeProtoHelper.RecallItem item = items.get(i);
+                if (AntiRevokeProtoHelper.isSelfOperator(item.operatorUid, headerBytes)) {
+                    PLog.d(TAG, "同步流命中本人撤回 (" + item.peerUid + ", seq=" + item.msgSeq + ")，放行");
+                    continue;
                 }
-                dropIndices.add(i);
-            } else {
-                PLog.i(TAG, "同步流未命中本地原消息 (type=" + item.chatType + ", peer=" + item.peerUid
-                        + ", seq=" + item.msgSeq + ")，放行离线撤回");
+                if (item.chatType == 2 && (item.operatorUid == null || item.operatorUid.isEmpty())) {
+                    continue;
+                }
+                if (item.msgSeq <= 0 && (item.chatType == 2 || item.msgTime <= 0)) {
+                    continue;
+                }
+                AntiRevokeDbHelper.clearSyncDbScannedPeer();
+                int localState = AntiRevokeDbHelper.queryLocalMsgState(session, item);
+                if (localState != AntiRevokeDbHelper.LOCAL_NOT_FOUND) {
+                    PLog.i(TAG, "同步流命中本地原消息 (type=" + item.chatType + ", peer=" + item.peerUid
+                            + ", seq=" + item.msgSeq + ", state=" + localState + ")，拦截撤回");
+                    if (localState == AntiRevokeDbHelper.LOCAL_EXISTS_INTACT) {
+                        try {
+                            AntiRevokeGrayTipHelper.emitInterceptGrayTipOnce(session, item);
+                            if (item.msgSeq > 0) {
+                                AntiRevokeDbHelper.markPacketEmitted(
+                                        AntiRevokeDbHelper.buildKey(item.chatType, item.peerUid, item.msgSeq));
+                            }
+                        } finally {
+                            AntiRevokeDbHelper.clearSyncDbScannedPeer();
+                        }
+                    } else {
+                        AntiRevokeDbHelper.clearSyncDbScannedPeer();
+                        if (item.msgSeq > 0) {
+                            String revKey = AntiRevokeDbHelper.buildKey(item.chatType, item.peerUid, item.msgSeq);
+                            AntiRevokeDbHelper.markRevoked(revKey);
+                            AntiRevokeDbHelper.markPacketEmitted(revKey);
+                        }
+                    }
+                    dropIndices.add(i);
+                } else {
+                    PLog.i(TAG, "同步流未命中本地原消息 (type=" + item.chatType + ", peer=" + item.peerUid
+                            + ", seq=" + item.msgSeq + ")，放行离线撤回");
+                }
             }
+        } finally {
+            AntiRevokeDbHelper.endPacketDbCache();
         }
 
         if (dropIndices.isEmpty()) {
@@ -233,6 +305,7 @@ public class AntiRevokeModule implements IPatchModule {
 
     private static byte[] filterProtoTree(IQQNTWrapperSession session, byte[] data, boolean allowNotifyStorage) {
         if (data == null || data.length == 0 || !AntiRevokeProtoHelper.hasRecallSignature(data)) return data;
+        AntiRevokeDbHelper.beginPacketDbCache();
         try {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             MiniProto.Reader reader = new MiniProto.Reader(data);
@@ -292,60 +365,8 @@ public class AntiRevokeModule implements IPatchModule {
             return out.toByteArray();
         } catch (Throwable t) {
             return data;
+        } finally {
+            AntiRevokeDbHelper.endPacketDbCache();
         }
-    }
-
-    /**
-     * 解析撤回通知并实施拦截与灰条构建。
-     * @return true 代表确为他人发起的合法撤回，已成功拦截并生成灰条；
-     *         false 代表非撤回通知、本人主动撤回或解析不合法，放行原包。
-     */
-    private static boolean processRecall(IQQNTWrapperSession session, byte[] buf, int revokeType) {
-        if (session == null) return false;
-        IKernelMsgService msgService = AntiRevokeDbHelper.resolveMsgService(session);
-        if (msgService == null) return false;
-
-        byte[] qqMsgBytes = MiniProto.getBytes(buf, 1);
-        if (qqMsgBytes == null) return false;
-
-        byte[] headerBytes = MiniProto.getBytes(qqMsgBytes, 1);
-        List<AntiRevokeProtoHelper.RecallItem> items = (revokeType == 1)
-                ? AntiRevokeProtoHelper.extractGroupRecalls(qqMsgBytes)
-                : AntiRevokeProtoHelper.extractC2CRecalls(qqMsgBytes);
-        if (items.isEmpty()) return false;
-
-        boolean interceptedAny = false;
-        for (AntiRevokeProtoHelper.RecallItem item : items) {
-            if (AntiRevokeProtoHelper.isSelfOperator(item.operatorUid, headerBytes)) {
-                PLog.d(TAG, "本人主动执行撤回操作，放行原包");
-                continue;
-            }
-            if (item.chatType == 2 && (item.operatorUid == null || item.operatorUid.isEmpty())) {
-                continue;
-            }
-            if (item.msgSeq <= 0 && item.msgTime <= 0) {
-                continue;
-            }
-            AntiRevokeDbHelper.clearSyncDbScannedPeer();
-            int dbState = AntiRevokeDbHelper.queryLocalDbOnly(session, item);
-            if (dbState == AntiRevokeDbHelper.LOCAL_EXISTS_GRAYTIP) {
-                AntiRevokeDbHelper.clearSyncDbScannedPeer();
-                PLog.i(TAG, "实时推流命中本地已撤回灰条 (type=" + item.chatType + ", peer=" + item.peerUid
-                        + ", seq=" + item.msgSeq + ")，跳过重复灰条");
-                if (item.msgSeq > 0) {
-                    AntiRevokeDbHelper.markRevoked(
-                            AntiRevokeDbHelper.buildKey(item.chatType, item.peerUid, item.msgSeq));
-                }
-                interceptedAny = true;
-                continue;
-            }
-            try {
-                AntiRevokeGrayTipHelper.emitInterceptGrayTipOnce(session, item);
-            } finally {
-                AntiRevokeDbHelper.clearSyncDbScannedPeer();
-            }
-            interceptedAny = true;
-        }
-        return interceptedAny;
     }
 }

@@ -258,6 +258,146 @@ public class BackgroundRecallSyncTest {
                 "After native recall destroys row, queryLocalMsgState MUST return 2 despite sSeenMsgCache");
     }
 
+    private static void testMsgPushMissedOriginalAndLockscreenGroup(AntiRevokeModule mod) {
+        MockKernelMsgService svc = new MockKernelMsgService();
+        MockSession sess = new MockSession(svc);
+        long grpCode = 33445566L;
+        String grpUid = String.valueOf(grpCode);
+        String c2cPeer = "u_lock_c2c";
+        NetConnInfoCenter.sServerTimeMillis = 5600_500L;
+
+        // 1. Group MsgPush field 1 when original msg is missing in DB -> pass through untouched, 0 fake grayTips
+        byte[] missingGrpPush = fieldBytes(1,
+                buildGroupRecallQQMsg(grpCode, "u_op_miss", new long[][]{{301L, 5600L, 12345L}}));
+        byte[] resMissingGrp = PatchBridge.handleMsfPush(
+                sess, "trpc.msg.olpush.OlPushService.MsgPush", missingGrpPush);
+        assertTrue(resMissingGrp == missingGrpPush,
+                "Missing group MsgPush recall MUST pass through untouched for official tip");
+        assertEquals(0, svc.nonExtCalls.get(),
+                "Missing group MsgPush recall MUST emit 0 patch grayTips");
+
+        // 2. C2C MsgPush field 1 when original msg is missing in DB -> pass through untouched, 0 fake grayTips
+        byte[] missingC2cPush = fieldBytes(1,
+                buildC2cRecallQQMsg(c2cPeer, "u_self", 401L, 5600L, 54321L));
+        byte[] resMissingC2c = PatchBridge.handleMsfPush(
+                sess, "trpc.msg.olpush.OlPushService.MsgPush", missingC2cPush);
+        assertTrue(resMissingC2c == missingC2cPush,
+                "Missing C2C MsgPush recall MUST pass through untouched");
+        assertEquals(0, svc.extCalls.get(),
+                "Missing C2C MsgPush recall MUST emit 0 patch grayTips");
+
+        // 3. Mixed batch in MsgPush field 1: seq=302 exists locally, seq=303 missing -> strip 302, keep 303
+        TestMsgRecord gLocal302 = svc.addPeerMsg(mod, 2, grpUid, 302L, 5601L, "Local302", true);
+        byte[] mixedGrpPush = fieldBytes(1, buildGroupRecallQQMsg(grpCode, "u_op_mix2", new long[][]{
+                {302L, 5601L, gLocal302.msgRandom},
+                {303L, 5602L, 99887L}
+        }));
+        byte[] resMixed = PatchBridge.handleMsfPush(
+                sess, "trpc.msg.olpush.OlPushService.MsgPush", mixedGrpPush);
+        assertTrue(resMixed != null && resMixed != mixedGrpPush,
+                "Mixed MsgPush field 1 should rebuild without missing item");
+        assertEquals(1, svc.nonExtCalls.get(),
+                "Mixed MsgPush emits patch tip ONLY for local seq=302");
+        List<AntiRevokeProtoHelper.RecallItem> remMixed =
+                AntiRevokeProtoHelper.extractGroupRecalls(MiniProto.getBytes(resMixed, 1));
+        assertEquals(1, remMixed.size(), "Mixed MsgPush keeps missed seq=303");
+        assertEquals(303L, remMixed.get(0).msgSeq, "Remaining MsgPush seq == 303");
+
+        // 4. Combined MsgPush: missing f1 recall + local f7 MsgNotifyStorage + f5 -> keep f1 & f5, strip f7
+        TestMsgRecord c2cF7 = svc.addPeerMsg(mod, 1, c2cPeer, 402L, 5603L, "Local402", true);
+        byte[] pushNotify = fieldVarint(1, 789L);
+        byte[] combinedPush = concat(
+                fieldBytes(1, buildGroupRecallQQMsg(grpCode, "u_op_miss", new long[][]{{304L, 5604L, 11111L}})),
+                fieldBytes(5, pushNotify),
+                fieldBytes(7, buildMsgNotifyStorage("notify402",
+                        buildC2cRecallQQMsg(c2cPeer, "u_self", 402L, 5603L, c2cF7.msgRandom)))
+        );
+        byte[] resCombined = PatchBridge.handleMsfPush(
+                sess, "trpc.msg.olpush.OlPushService.MsgPush", combinedPush);
+        assertTrue(resCombined != null, "Combined push preserves missing f1 and f5");
+        assertTrue(MiniProto.getBytes(resCombined, 1) != null, "Missing f1 kept");
+        assertTrue(Arrays.equals(MiniProto.getBytes(resCombined, 5), pushNotify), "f5 kept");
+        assertTrue(MiniProto.getBytes(resCombined, 7) == null, "Local f7 stripped");
+        assertEquals(1, svc.extCalls.get(), "Combined push emitted tip ONLY for local f7");
+
+        // 5. Busy morning group (>250 msgs) where native already recalled deep msg at shifted recallTime
+        // outside latest-200 and outside origMsgTime +/- 180s window -> backward pagination catches DB grayTip
+        MockKernelMsgService busySvc = new MockKernelMsgService();
+        MockSession busySess = new MockSession(busySvc);
+        long busyGrpCode = 88990011L;
+        String busyGrpUid = String.valueOf(busyGrpCode);
+        NetConnInfoCenter.sServerTimeMillis = 5950_000L;
+        TestMsgRecord seenOld = busySvc.addPeerMsg(mod, 2, busyGrpUid, 1L, 5400L, "OldSeen", true);
+        for (int i = 2; i <= 260; i++) {
+            busySvc.addPeerMsg(mod, 2, busyGrpUid, i, 5650L + i, "Msg" + i, false);
+        }
+        // Admin recalled msg 1 later (5690L is >180s beyond origMsgTime=5400L and behind latest 200 msgs 5711..5910)
+        busySvc.simulateNativeRecallDestroy(2, busyGrpUid, 1L, 5690L);
+        byte[] lateDupPush = fieldBytes(1,
+                buildGroupRecallQQMsg(busyGrpCode, "u_admin", new long[][]{{1L, 5400L, seenOld.msgRandom}}));
+        byte[] resLateDup = PatchBridge.handleMsfPush(
+                busySess, "trpc.msg.olpush.OlPushService.MsgPush", lateDupPush);
+        assertTrue(resLateDup == null, "Already native-recalled deep msg suppressed cleanly");
+        assertEquals(0, busySvc.nonExtCalls.get(),
+                "DB pagination finds native grayTip in >250-msg group despite sSeenMsgCache");
+
+        // 6. DB failure must NOT fall back to sSeenMsgCache to fabricate intact state
+        TestMsgRecord seenNotRevoked = busySvc.addPeerMsg(mod, 2, busyGrpUid, 999L, 5920L, "SeenLive", true);
+        busySvc.simulateDbFailure = true;
+        AntiRevokeProtoHelper.RecallItem seenFailItem = new AntiRevokeProtoHelper.RecallItem(
+                2, busyGrpUid, "u_admin", "s", 999L, 5920L, seenNotRevoked.msgRandom, new byte[0]);
+        assertEquals(0, AntiRevokeDbHelper.queryLocalMsgState(busySess, seenFailItem),
+                "DB_QUERY_FAILED must not let sSeenMsgCache rescue unknown DB state");
+        AntiRevokeProtoHelper.RecallItem alreadyRevItem = new AntiRevokeProtoHelper.RecallItem(
+                2, busyGrpUid, "u_admin", "s", 1L, 5400L, seenOld.msgRandom, new byte[0]);
+        assertEquals(2, AntiRevokeDbHelper.queryLocalMsgState(busySess, alreadyRevItem),
+                "Already revoked item still suppressed as 2 even during DB_QUERY_FAILED");
+
+        // 7. Extreme busy group (>600 msgs exceeding 2 back-pages cap) with intact seen msg -> truncated fallback
+        MockKernelMsgService megaSvc = new MockKernelMsgService();
+        MockSession megaSess = new MockSession(megaSvc);
+        long megaGrpCode = 99001122L;
+        String megaGrpUid = String.valueOf(megaGrpCode);
+        NetConnInfoCenter.sServerTimeMillis = 7000_000L;
+        TestMsgRecord megaSeen = megaSvc.addPeerMsg(mod, 2, megaGrpUid, 1L, 5000L, "MegaSeen", true);
+        for (int i = 2; i <= 700; i++) {
+            megaSvc.addPeerMsg(mod, 2, megaGrpUid, i, 5600L + i, "Mega" + i, false);
+        }
+        AntiRevokeProtoHelper.RecallItem megaItem = new AntiRevokeProtoHelper.RecallItem(
+                2, megaGrpUid, "u_admin", "s", 1L, 0L, megaSeen.msgRandom, new byte[0]);
+        assertEquals(1, AntiRevokeDbHelper.queryLocalMsgState(megaSess, megaItem),
+                "DB_NOT_FOUND_TRUNCATED beyond back-page cap still rescues seen intact msg");
+
+        // 8. Performance guard:
+        //    8a. Single uncached offline miss with msgTime > 0 in 700-msg group runs ONLY 2 queries (latest + window)
+        int callsBeforeMiss = megaSvc.queryFilterCalls.get();
+        AntiRevokeProtoHelper.RecallItem missedFastItem = new AntiRevokeProtoHelper.RecallItem(
+                2, megaGrpUid, "u_admin", "s", 88888L, 4500L, 123L, new byte[0]);
+        assertEquals(0, AntiRevokeDbHelper.queryLocalMsgState(megaSess, missedFastItem),
+                "Uncached offline miss returns 0");
+        assertEquals(2, megaSvc.queryFilterCalls.get() - callsBeforeMiss,
+                "Uncached offline miss bails after latest + window (2 queries, no back-page sweep)");
+
+        //    8b. Multi-item batch in one packet shares DB query results (5 items -> only 2 queries total)
+        megaSvc.queryFilterCalls.set(0);
+        TestMsgRecord recent1 = megaSvc.addPeerMsg(mod, 2, megaGrpUid, 701L, 6305L, "Rec701", false);
+        TestMsgRecord recent2 = megaSvc.addPeerMsg(mod, 2, megaGrpUid, 702L, 6306L, "Rec702", false);
+        byte[] batchPush = fieldBytes(1, buildGroupRecallQQMsg(megaGrpCode, "u_admin", new long[][]{
+                {701L, 6305L, recent1.msgRandom},
+                {702L, 6306L, recent2.msgRandom},
+                {9001L, 4500L, 11L},
+                {9002L, 4500L, 12L},
+                {9003L, 4500L, 13L}
+        }));
+        byte[] batchOut = PatchBridge.handleMsfPush(
+                megaSess, "trpc.msg.olpush.OlPushService.MsgPush", batchPush);
+        assertEquals(2, megaSvc.nonExtCalls.get(), "Batch emitted 2 tips for recent local msgs");
+        assertEquals(3, AntiRevokeProtoHelper.extractGroupRecalls(MiniProto.getBytes(batchOut, 1)).size(),
+                "Batch preserved 3 offline misses");
+        assertEquals(2, megaSvc.queryFilterCalls.get(),
+                "5-item same-group batch executed ONLY 2 DB queries (1 latest + 1 shared window)");
+    }
+
     public static void main(String[] args) {
         AntiRevokeTestSupport.ensurePatchEnvironment();
         AntiRevokeModule mod = new AntiRevokeModule();
@@ -266,6 +406,7 @@ public class BackgroundRecallSyncTest {
         testStaleSeenCacheVsNativeRecall(mod);
         testOfflinePassThroughAndMixedGroupBatch(mod);
         testTruncatedGroupFallbackAndDbAuthority(mod);
+        testMsgPushMissedOriginalAndLockscreenGroup(mod);
         System.out.println("PASS: BackgroundRecallSyncTest (all scenarios passed)");
     }
 }
