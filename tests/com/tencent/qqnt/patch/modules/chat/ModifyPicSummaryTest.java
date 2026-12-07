@@ -72,7 +72,7 @@ public class ModifyPicSummaryTest {
         assertEquals(ModifyPicSummaryModule.MODE_LOCAL, ModifyPicSummaryModule.resolveMode(), "legacy local flag should resolve to MODE_LOCAL");
         assertEquals("固定外显文案", ModifyPicSummaryModule.getEffectiveFixedText(), "legacy fixed text should be rescued");
         assertEquals("", ModifyPicSummaryModule.getEffectiveLocalPath(), "non-.txt legacy text must not be treated as local path");
-        assertTrue(module.getSubName().contains("[未生效]"), "subName must clearly indicate unconfigured/missing local dict");
+        assertEquals("本地词库 (未找到词库文件)", module.getSubName(), "subName must clearly indicate missing local dict");
 
         // 模拟旧版 HTTP API 用户迁移
         resetConfig();
@@ -93,7 +93,7 @@ public class ModifyPicSummaryTest {
         ConfigManager.setPicSummaryApiUrl("https://api.example.com/text");
         module.onConfigReload();
 
-        assertEquals("[固定文本] 猫猫照片", module.getSubName(), "fixed mode subName");
+        assertEquals("固定文本: 猫猫照片", module.getSubName(), "fixed mode subName");
         assertEquals("https://api.example.com/text", ModifyPicSummaryModule.getEffectiveApiUrl(), "api url remains preserved");
 
         ArrayList<MsgElement> elements = createPicAndFaceElements();
@@ -118,7 +118,7 @@ public class ModifyPicSummaryTest {
         ConfigManager.setPicSummaryLocalPath(dictFile.getAbsolutePath());
         module.onConfigReload();
 
-        assertTrue(module.getSubName().startsWith("[本地词库·words.txt] "), "local mode subName should include file name: " + module.getSubName());
+        assertTrue(module.getSubName().startsWith("本地词库(words.txt): "), "local mode subName should include file name: " + module.getSubName());
         ArrayList<MsgElement> elements = createPicAndFaceElements();
         module.onSendMsg(elements);
         String injected = elements.get(0).picElement.summary;
@@ -127,7 +127,7 @@ public class ModifyPicSummaryTest {
         // 不存在的路径应明确提示未生效，且不沿用旧缓存
         ConfigManager.setPicSummaryLocalPath(new File(tmpDir, "missing.txt").getAbsolutePath());
         module.onConfigReload();
-        assertTrue(module.getSubName().contains("[未生效]"), "missing local file should report inactive: " + module.getSubName());
+        assertEquals("本地词库 (指定文件不存在)", module.getSubName(), "missing local file should report clearly: " + module.getSubName());
         ArrayList<MsgElement> elements2 = createPicAndFaceElements();
         module.onSendMsg(elements2);
         assertEquals(null, elements2.get(0).picElement.summary, "missing dict must not inject stale summary");
@@ -143,7 +143,7 @@ public class ModifyPicSummaryTest {
         ConfigManager.setPicSummaryMode("fixed");
         ConfigManager.setPicSummaryFixedText("");
         module.onConfigReload();
-        assertTrue(module.getSubName().contains("[未生效]"), "empty fixed text must show inactive hint: " + module.getSubName());
+        assertEquals("固定文本 (未设置)", module.getSubName(), "empty fixed text must show unconfigured: " + module.getSubName());
     }
 
     private static ArrayList<MsgElement> createPicAndFaceElements() {

@@ -65,7 +65,7 @@ public class ModifyPicSummaryModule implements IPatchModule {
     private static final String MODE_STR_LOCAL = "local";
     private static final String MODE_STR_API   = "api";
 
-    private static final String DEFAULT_SAMPLE_CONTENT = "[动画表情]\n[图片]\n[来自神秘星球的图片]\n";
+    private static final String DEFAULT_SAMPLE_CONTENT = "[动画表情]\n[图片]\n[收到一张图片]\n";
 
     private static volatile String sCachedSummary = "";
     private static volatile String sCurrentSourceDesc = "";
@@ -84,16 +84,14 @@ public class ModifyPicSummaryModule implements IPatchModule {
     private static final class LocalDictStatus {
         final File defaultSummaryFile;
         final File resolvedFile;
-        final boolean customPathProvided;
         final boolean customPathInvalid;
         final List<String> lines;
         final String errorMessage;
 
-        LocalDictStatus(File defaultSummaryFile, File resolvedFile, boolean customPathProvided,
+        LocalDictStatus(File defaultSummaryFile, File resolvedFile,
                         boolean customPathInvalid, List<String> lines, String errorMessage) {
             this.defaultSummaryFile = defaultSummaryFile;
             this.resolvedFile = resolvedFile;
-            this.customPathProvided = customPathProvided;
             this.customPathInvalid = customPathInvalid;
             this.lines = lines;
             this.errorMessage = errorMessage;
@@ -130,38 +128,38 @@ public class ModifyPicSummaryModule implements IPatchModule {
 
         if (mode == MODE_FIXED) {
             if (cached != null && !cached.isEmpty()) {
-                return "[固定文本] " + cached;
+                return "固定文本: " + cached;
             }
             String fixed = truncateSummary(getEffectiveFixedText());
             if (!fixed.isEmpty()) {
-                return "[固定文本] " + fixed;
+                return "固定文本: " + fixed;
             }
-            return "[未生效] 未填写固定文本，请点击下方配置";
+            return "固定文本 (未设置)";
         }
 
         if (mode == MODE_LOCAL) {
             if (cached != null && !cached.isEmpty()) {
                 String prefix = (sCurrentSourceDesc != null && !sCurrentSourceDesc.isEmpty())
                         ? sCurrentSourceDesc : "本地词库";
-                return "[" + prefix + "] " + cached;
+                return prefix + ": " + cached;
             }
             String err = (sLastError != null && !sLastError.isEmpty()) ? sLastError : "未找到本地词库";
-            return "[未生效] " + err + "，请点击下方配置";
+            return "本地词库 (" + err + ")";
         }
 
         if (cached != null && !cached.isEmpty()) {
-            return "[网络 API] " + cached;
+            return "网络 API: " + cached;
         }
         if (getEffectiveApiUrl().isEmpty()) {
-            return "[未生效] 未填写接口地址，请点击下方配置";
+            return "网络 API (未填写接口)";
         }
         if (sIsFetching) {
-            return "[网络 API] 正在获取外显文本...";
+            return "网络 API (获取中...)";
         }
         if (sLastError != null && !sLastError.isEmpty()) {
-            return "[未生效] API 获取失败: " + sLastError;
+            return "网络 API (获取失败)";
         }
-        return "[网络 API] 等待获取，点击下方可配置或测试";
+        return "网络 API (待获取)";
     }
 
     @Override public boolean defaultEnabled() { return false; }
@@ -191,38 +189,18 @@ public class ModifyPicSummaryModule implements IPatchModule {
     public List<Object> getSubSettingItems(ClassLoader cl, Activity activity, Runnable onRefresh) {
         int mode = resolveMode();
         String rightText;
-        boolean needsAttention = false;
 
         if (mode == MODE_LOCAL) {
-            if (sCachedSummary == null || sCachedSummary.isEmpty()) {
-                rightText = "词库异常";
-                needsAttention = true;
-            } else {
-                rightText = "本地词库";
-            }
+            rightText = (sCachedSummary == null || sCachedSummary.isEmpty()) ? "词库缺失" : "本地词库";
         } else if (mode == MODE_API) {
-            if (getEffectiveApiUrl().isEmpty()) {
-                rightText = "未设置";
-                needsAttention = true;
-            } else if ((sCachedSummary == null || sCachedSummary.isEmpty())
-                    && !sIsFetching && sLastError != null && !sLastError.isEmpty()) {
-                rightText = "获取失败";
-                needsAttention = true;
-            } else {
-                rightText = "网络 API";
-            }
+            rightText = getEffectiveApiUrl().isEmpty() ? "未设置" : "网络 API";
         } else {
-            if (getEffectiveFixedText().isEmpty()) {
-                rightText = "未设置";
-                needsAttention = true;
-            } else {
-                rightText = "固定文本";
-            }
+            rightText = getEffectiveFixedText().isEmpty() ? "未设置" : "固定文本";
         }
 
         List<Object> items = new ArrayList<>();
         items.add(NativeSettingHelper.createClickable(
-                cl, "  ↳ 图片外显配置", rightText, true, needsAttention,
+                cl, "  ↳ 图片外显配置", rightText, true, false,
                 v -> onConfigClick(activity, onRefresh)
         ));
         return items;
@@ -288,9 +266,9 @@ public class ModifyPicSummaryModule implements IPatchModule {
                     sCurrentLocalFilePath = "";
                 }
                 sCachedSummary = "";
-                sCurrentSourceDesc = "未找到本地词库";
+                sCurrentSourceDesc = "本地词库";
                 String customPath = getEffectiveLocalPath();
-                sLastError = customPath.isEmpty() ? "未找到本地词库" : "指定词库文件不存在";
+                sLastError = customPath.isEmpty() ? "未找到词库文件" : "指定文件不存在";
                 PLog.w(TAG, "本地词库模式已开启，但未找到有效 .txt 文件");
             }
             if (onAsyncDone != null) {
@@ -307,7 +285,7 @@ public class ModifyPicSummaryModule implements IPatchModule {
                 sIsFetching = false;
                 sCachedSummary = "";
                 sCurrentSourceDesc = "网络 API";
-                sLastError = "未配置有效接口地址";
+                sLastError = "未填写有效接口";
                 if (onAsyncDone != null) {
                     sMainHandler.post(onAsyncDone);
                 }
@@ -322,14 +300,13 @@ public class ModifyPicSummaryModule implements IPatchModule {
             return;
         }
 
-        // MODE_FIXED
         sFetchGeneration.incrementAndGet();
         sIsFetching = false;
         String fixedText = getEffectiveFixedText();
         if (fixedText.isEmpty()) {
             sCachedSummary = "";
             sCurrentSourceDesc = "固定文本";
-            sLastError = "未设置固定文本";
+            sLastError = "未设置";
         } else {
             sCachedSummary = truncateSummary(fixedText);
             sCurrentSourceDesc = "固定文本";
@@ -346,7 +323,6 @@ public class ModifyPicSummaryModule implements IPatchModule {
         if (MODE_STR_LOCAL.equals(savedMode)) return MODE_LOCAL;
         if (MODE_STR_API.equals(savedMode)) return MODE_API;
 
-        // 兼容旧版本配置（或旧版设置备份恢复）
         if (ConfigManager.isPicSummaryUseLocal()) return MODE_LOCAL;
         String legacy = safeTrim(ConfigManager.getPicSummaryUrl());
         if (isHttpUrl(legacy)) return MODE_API;
@@ -478,35 +454,35 @@ public class ModifyPicSummaryModule implements IPatchModule {
 
         if (!trimmed.isEmpty()) {
             if (!isTxtPath(trimmed)) {
-                return new LocalDictStatus(defaultSummary, null, true, true,
-                        Collections.emptyList(), "自定义路径需以 .txt 结尾");
+                return new LocalDictStatus(defaultSummary, null, true,
+                        Collections.emptyList(), "文件路径需要以 .txt 结尾");
             }
             File f = new File(trimmed);
             if (!f.exists() || !f.isFile()) {
-                return new LocalDictStatus(defaultSummary, null, true, true,
-                        Collections.emptyList(), "指定的 .txt 文件不存在");
+                return new LocalDictStatus(defaultSummary, null, true,
+                        Collections.emptyList(), "找不到指定的 .txt 文件");
             }
             try {
                 List<String> lines = readLinesFromFile(f);
-                String err = lines.isEmpty() ? "文件内无有效非空行" : "";
-                return new LocalDictStatus(defaultSummary, f, true, false, lines, err);
+                String err = lines.isEmpty() ? "文件里没有内容" : "";
+                return new LocalDictStatus(defaultSummary, f, false, lines, err);
             } catch (Throwable t) {
-                return new LocalDictStatus(defaultSummary, f, true, false,
+                return new LocalDictStatus(defaultSummary, f, false,
                         Collections.emptyList(), "读取失败: " + t.getMessage());
             }
         }
 
         File resolved = resolveLocalTxtFile("");
         if (resolved == null) {
-            return new LocalDictStatus(defaultSummary, null, false, false,
-                    Collections.emptyList(), "未找到本地词库文件");
+            return new LocalDictStatus(defaultSummary, null, false,
+                    Collections.emptyList(), "未找到词库文件");
         }
         try {
             List<String> lines = readLinesFromFile(resolved);
             String err = lines.isEmpty() ? "词库文件为空" : "";
-            return new LocalDictStatus(defaultSummary, resolved, false, false, lines, err);
+            return new LocalDictStatus(defaultSummary, resolved, false, lines, err);
         } catch (Throwable t) {
-            return new LocalDictStatus(defaultSummary, resolved, false, false,
+            return new LocalDictStatus(defaultSummary, resolved, false,
                     Collections.emptyList(), "读取失败: " + t.getMessage());
         }
     }
@@ -528,16 +504,16 @@ public class ModifyPicSummaryModule implements IPatchModule {
                 int index = sRandom.nextInt(sLocalLines.size());
                 String picked = sLocalLines.get(index);
                 sCachedSummary = truncateSummary(picked);
-                sCurrentSourceDesc = "本地词库·" + txtFile.getName();
+                sCurrentSourceDesc = "本地词库(" + txtFile.getName() + ")";
                 sLastError = "";
             } else {
                 sCachedSummary = "";
-                sCurrentSourceDesc = "本地词库·" + txtFile.getName();
+                sCurrentSourceDesc = "本地词库(" + txtFile.getName() + ")";
                 sLastError = "词库文件为空";
             }
         } catch (Throwable t) {
             sCachedSummary = "";
-            sLastError = "读取本地词库异常";
+            sLastError = "读取异常";
             PLog.e(TAG, "读取本地词库异常", t);
         }
     }
@@ -590,7 +566,7 @@ public class ModifyPicSummaryModule implements IPatchModule {
 
             int code = conn.getResponseCode();
             if (code < 200 || code >= 300) {
-                return new ApiFetchResult(false, "", "HTTP 状态码 " + code);
+                return new ApiFetchResult(false, "", "HTTP " + code);
             }
 
             StringBuilder sb = new StringBuilder();
@@ -604,7 +580,7 @@ public class ModifyPicSummaryModule implements IPatchModule {
 
             String response = sb.toString().trim();
             if (response.isEmpty()) {
-                return new ApiFetchResult(false, "", "接口返回内容为空");
+                return new ApiFetchResult(false, "", "接口返回为空");
             }
 
             String extracted;
@@ -615,15 +591,15 @@ public class ModifyPicSummaryModule implements IPatchModule {
                 } else if (response.startsWith("{")) {
                     json = new JSONObject(response);
                 } else {
-                    return new ApiFetchResult(false, "", "返回内容不是有效 JSON");
+                    return new ApiFetchResult(false, "", "返回内容不是 JSON");
                 }
                 Object val = findFirstValueByKey(json, apiKey);
                 if (val == null || val == JSONObject.NULL) {
-                    return new ApiFetchResult(false, "", "未找到 JSON 字段 \"" + apiKey + "\"");
+                    return new ApiFetchResult(false, "", "未找到字段 " + apiKey);
                 }
                 extracted = val.toString().trim();
                 if (extracted.isEmpty()) {
-                    return new ApiFetchResult(false, "", "字段 \"" + apiKey + "\" 的值为空");
+                    return new ApiFetchResult(false, "", "字段 " + apiKey + " 为空");
                 }
             } else {
                 extracted = response;
@@ -678,9 +654,6 @@ public class ModifyPicSummaryModule implements IPatchModule {
         final Dialog[] dialogRef = new Dialog[1];
 
         SettingDialogBuilder builder = SettingDialogBuilder.build(activity, "设置图片外显");
-        builder.setSubTitle("发送图片或大表情时替换外显文字（上限 " + MAX_SUMMARY_LENGTH + " 字）");
-
-        builder.addCustomView(createSectionLabel(activity, builder, "外显来源模式（三选一）", 0, 6));
 
         final LinearLayout fixedPanel = new LinearLayout(activity);
         final LinearLayout localPanel = new LinearLayout(activity);
@@ -702,11 +675,11 @@ public class ModifyPicSummaryModule implements IPatchModule {
             }
         };
 
-        builder.addCustomView(buildModeTabs(activity, builder, selectedMode, () -> switchPanel.run()));
+        builder.addCustomView(buildModeTabs(activity, builder, selectedMode, switchPanel));
 
         buildFixedPanel(activity, builder, isNight, fixedPanel, getEffectiveFixedText(), etFixedRef);
         buildLocalPanel(activity, builder, isNight, localPanel, getEffectiveLocalPath(), etLocalRef, refreshLocalCardRef);
-        buildApiPanel(activity, builder, isNight, apiPanel, getEffectiveApiUrl(), getEffectiveApiKey(),
+        buildApiPanel(activity, builder, apiPanel, getEffectiveApiUrl(), getEffectiveApiKey(),
                 etApiUrlRef, etApiKeyRef, dialogRef);
 
         builder.addCustomView(fixedPanel);
@@ -716,7 +689,7 @@ public class ModifyPicSummaryModule implements IPatchModule {
         switchPanel.run();
 
         builder.setNegativeButton("取消", null);
-        builder.setPositiveButton("保存并生效", dialog -> {
+        builder.setPositiveButton("保存并更新", dialog -> {
             int mode = selectedMode[0];
             String fixedText = readTrimmed(etFixedRef[0]);
             String localPath = readTrimmed(etLocalRef[0]);
@@ -725,7 +698,7 @@ public class ModifyPicSummaryModule implements IPatchModule {
 
             if (mode == MODE_FIXED) {
                 if (fixedText.isEmpty()) {
-                    ToastHelper.show(activity, "请输入要固定显示的外显文本");
+                    ToastHelper.show(activity, "请输入外显文字");
                     if (etFixedRef[0] != null) etFixedRef[0].requestFocus();
                     return;
                 }
@@ -740,7 +713,7 @@ public class ModifyPicSummaryModule implements IPatchModule {
                 }
             } else {
                 if (apiUrl.isEmpty() || !isHttpUrl(apiUrl)) {
-                    ToastHelper.show(activity, "请输入以 http:// 或 https:// 开头的接口地址");
+                    ToastHelper.show(activity, "请输入 http:// 或 https:// 开头的地址");
                     if (etApiUrlRef[0] != null) etApiUrlRef[0].requestFocus();
                     return;
                 }
@@ -752,7 +725,7 @@ public class ModifyPicSummaryModule implements IPatchModule {
             ConfigManager.setPicSummaryApiUrl(apiUrl);
             ConfigManager.setPicSummaryKey(apiKey);
 
-            // 同步更新旧版配置键以保持兼容
+            // 同步旧版配置键以保持兼容
             ConfigManager.setPicSummaryUseLocal(mode == MODE_LOCAL);
             ConfigManager.setPicSummaryUrl(mode == MODE_LOCAL ? localPath : (mode == MODE_API ? apiUrl : fixedText));
 
@@ -764,7 +737,7 @@ public class ModifyPicSummaryModule implements IPatchModule {
             dialog.dismiss();
 
             if (mode == MODE_API) {
-                ToastHelper.show(activity, "已保存配置，正在获取接口内容...");
+                ToastHelper.show(activity, "已保存图片外显配置");
                 fetchNextSummary(true, () -> {
                     if (!activity.isFinishing() && !activity.isDestroyed() && onSaved != null) {
                         onSaved.run();
@@ -774,14 +747,14 @@ public class ModifyPicSummaryModule implements IPatchModule {
             } else if (mode == MODE_LOCAL) {
                 fetchNextSummary(true, null);
                 if (sCachedSummary == null || sCachedSummary.isEmpty()) {
-                    ToastHelper.show(activity, "已保存本地词库模式，但暂未找到有效词库内容");
+                    ToastHelper.show(activity, "已保存，但当前未找到词库内容");
                 } else {
-                    ToastHelper.show(activity, "已保存图片外显配置（本地词库）");
+                    ToastHelper.show(activity, "已保存图片外显配置");
                 }
                 if (onSaved != null) onSaved.run();
             } else {
                 fetchNextSummary(true, null);
-                ToastHelper.show(activity, "已保存图片外显配置（固定文本）");
+                ToastHelper.show(activity, "已保存图片外显配置");
                 if (onSaved != null) onSaved.run();
             }
         });
@@ -867,9 +840,6 @@ public class ModifyPicSummaryModule implements IPatchModule {
     ) {
         panel.setOrientation(LinearLayout.VERTICAL);
 
-        panel.addView(createIntroCard(activity, builder,
-                "每次发送图片或大表情时，都会固定显示下方填写的文字。"));
-
         LinearLayout headerRow = new LinearLayout(activity);
         headerRow.setOrientation(LinearLayout.HORIZONTAL);
         headerRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -877,8 +847,8 @@ public class ModifyPicSummaryModule implements IPatchModule {
                 SettingDialogBuilder.dp2px(activity, 2f), SettingDialogBuilder.dp2px(activity, 6f));
 
         TextView tvLabel = new TextView(activity);
-        tvLabel.setText("固定外显文本");
-        tvLabel.setTextSize(13f);
+        tvLabel.setText("外显文字");
+        tvLabel.setTextSize(12.5f);
         tvLabel.getPaint().setFakeBoldText(true);
         tvLabel.setTextColor(builder.textColor);
         headerRow.addView(tvLabel, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -888,53 +858,28 @@ public class ModifyPicSummaryModule implements IPatchModule {
         headerRow.addView(tvCount);
         panel.addView(headerRow);
 
-        EditText etFixed = createStyledEditText(activity, builder, "请输入外显文字，例如：[动画表情]", initialText);
+        EditText etFixed = createStyledEditText(activity, builder, "输入外显文字，如：[动画表情]", initialText);
         panel.addView(etFixed);
         outInput[0] = etFixed;
 
-        TextView tvUrlHint = new TextView(activity);
-        tvUrlHint.setText("提示：检测到您输入了网址。若想从接口动态获取内容，请点击上方「网络 API」模式。");
-        tvUrlHint.setTextSize(12f);
-        tvUrlHint.setTextColor(isNight ? Color.parseColor("#E6A23C") : Color.parseColor("#D46B08"));
-        tvUrlHint.setPadding(SettingDialogBuilder.dp2px(activity, 2f), 0,
-                SettingDialogBuilder.dp2px(activity, 2f), SettingDialogBuilder.dp2px(activity, 6f));
-        panel.addView(tvUrlHint);
-
-        TextView tvPreview = new TextView(activity);
-        tvPreview.setTextSize(12f);
-        tvPreview.setPadding(SettingDialogBuilder.dp2px(activity, 2f), 0,
-                SettingDialogBuilder.dp2px(activity, 2f), SettingDialogBuilder.dp2px(activity, 4f));
-        panel.addView(tvPreview);
-
-        Runnable updateMeta = () -> {
-            String raw = readTrimmed(etFixed);
-            int len = raw.length();
+        Runnable updateCount = () -> {
+            int len = readTrimmed(etFixed).length();
             if (len > MAX_SUMMARY_LENGTH) {
-                tvCount.setText(len + " / " + MAX_SUMMARY_LENGTH + "（将截取前" + MAX_SUMMARY_LENGTH + "字）");
+                tvCount.setText(len + "/" + MAX_SUMMARY_LENGTH + " (超出部分将截断)");
                 tvCount.setTextColor(isNight ? Color.parseColor("#E6A23C") : Color.parseColor("#D46B08"));
             } else {
-                tvCount.setText(len + " / " + MAX_SUMMARY_LENGTH);
+                tvCount.setText(len + "/" + MAX_SUMMARY_LENGTH);
                 tvCount.setTextColor(builder.subTextColor);
-            }
-
-            tvUrlHint.setVisibility(isHttpUrl(raw) ? View.VISIBLE : View.GONE);
-
-            if (raw.isEmpty()) {
-                tvPreview.setText("预览：尚未填写文本，保存前请先输入内容");
-                tvPreview.setTextColor(builder.subTextColor);
-            } else {
-                tvPreview.setText("实际发送外显：" + truncateSummary(raw));
-                tvPreview.setTextColor(builder.greenColor);
             }
         };
 
         etFixed.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
-            @Override public void onTextChanged(CharSequence s, int start, int before, int count) { updateMeta.run(); }
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) { updateCount.run(); }
             @Override public void afterTextChanged(Editable s) {}
         });
 
-        updateMeta.run();
+        updateCount.run();
     }
 
     private static void buildLocalPanel(
@@ -948,8 +893,13 @@ public class ModifyPicSummaryModule implements IPatchModule {
     ) {
         panel.setOrientation(LinearLayout.VERTICAL);
 
-        panel.addView(createIntroCard(activity, builder,
-                "每次发图时从本地 .txt 词库中随机抽取一行（文件内每行一条文本）。"));
+        TextView tvPath = new TextView(activity);
+        tvPath.setTextSize(12f);
+        tvPath.setTextColor(builder.greenColor);
+        tvPath.setLineSpacing(SettingDialogBuilder.dp2px(activity, 2f), 1f);
+        tvPath.setPadding(SettingDialogBuilder.dp2px(activity, 2f), 0,
+                SettingDialogBuilder.dp2px(activity, 2f), SettingDialogBuilder.dp2px(activity, 8f));
+        panel.addView(tvPath);
 
         LinearLayout statusCard = new LinearLayout(activity);
         statusCard.setOrientation(LinearLayout.VERTICAL);
@@ -959,22 +909,14 @@ public class ModifyPicSummaryModule implements IPatchModule {
         statusCard.setLayoutParams(cardLp);
         panel.addView(statusCard);
 
-        panel.addView(createSectionLabel(activity, builder, "自定义 .txt 文件路径（可选）", 0, 6));
+        panel.addView(createSectionLabel(activity, builder, "自定义路径", 0, 6));
 
-        EditText etPath = createStyledEditText(activity, builder, "留空则自动读取 zzz/summary.txt", initialPath);
+        EditText etPath = createStyledEditText(activity, builder, "留空默认读 zzz/summary.txt", initialPath);
         panel.addView(etPath);
         outInput[0] = etPath;
 
-        TextView tvHelp = new TextView(activity);
-        tvHelp.setText("提示：留空时优先读取 zzz/summary.txt；若不存在则自动读取 zzz/ 下首个 .txt 文件。");
-        tvHelp.setTextSize(11.5f);
-        tvHelp.setTextColor(builder.subTextColor);
-        tvHelp.setLineSpacing(SettingDialogBuilder.dp2px(activity, 2f), 1f);
-        tvHelp.setPadding(SettingDialogBuilder.dp2px(activity, 2f), 0,
-                SettingDialogBuilder.dp2px(activity, 2f), SettingDialogBuilder.dp2px(activity, 4f));
-        panel.addView(tvHelp);
-
-        Runnable refreshCard = () -> renderLocalStatusCard(activity, builder, isNight, statusCard, etPath, outRefresh);
+        Runnable refreshCard = () -> renderLocalStatus(
+                activity, builder, isNight, tvPath, statusCard, etPath, outRefresh);
         outRefresh[0] = refreshCard;
 
         etPath.addTextChangedListener(new TextWatcher() {
@@ -986,21 +928,38 @@ public class ModifyPicSummaryModule implements IPatchModule {
         refreshCard.run();
     }
 
-    private static void renderLocalStatusCard(
+    private static void renderLocalStatus(
             Activity activity,
             SettingDialogBuilder builder,
             boolean isNight,
+            TextView tvPath,
             LinearLayout card,
             EditText etPath,
             Runnable[] selfRefresh
     ) {
+        String customPath = readTrimmed(etPath);
+        LocalDictStatus status = inspectLocalDictionary(activity, customPath);
+
+        final String copyPath;
+        if (status.resolvedFile != null) {
+            copyPath = status.resolvedFile.getAbsolutePath();
+        } else if (!customPath.isEmpty()) {
+            copyPath = customPath;
+        } else if (status.defaultSummaryFile != null) {
+            copyPath = status.defaultSummaryFile.getAbsolutePath();
+        } else {
+            copyPath = "zzz/summary.txt";
+        }
+        tvPath.setText("[词库路径] " + copyPath + " (点击复制)");
+        tvPath.setOnClickListener(v -> {
+            UiUtils.copyToClipboard(activity, "pic_summary_path", copyPath);
+            ToastHelper.show(activity, "已复制路径");
+        });
+
         card.removeAllViews();
         int padH = SettingDialogBuilder.dp2px(activity, 12f);
         int padV = SettingDialogBuilder.dp2px(activity, 10f);
         card.setPadding(padH, padV, padH, padV);
-
-        String customPath = readTrimmed(etPath);
-        LocalDictStatus status = inspectLocalDictionary(activity, customPath);
 
         if (status.isReady()) {
             applyCardStyle(activity, card,
@@ -1008,31 +967,11 @@ public class ModifyPicSummaryModule implements IPatchModule {
                     isNight ? Color.parseColor("#2B5A38") : Color.parseColor("#B7EB8F"));
 
             TextView tvTitle = new TextView(activity);
-            tvTitle.setText("✔ 已就绪：" + status.resolvedFile.getName() + "（共 " + status.lines.size() + " 条词库）");
+            tvTitle.setText("✔ 已加载 " + status.resolvedFile.getName() + "（" + status.lines.size() + " 条）");
             tvTitle.setTextSize(13f);
             tvTitle.getPaint().setFakeBoldText(true);
             tvTitle.setTextColor(isNight ? Color.parseColor("#73D13D") : Color.parseColor("#237804"));
             card.addView(tvTitle);
-
-            String sample = truncateSummary(status.lines.get(sRandom.nextInt(status.lines.size())));
-            TextView tvSample = new TextView(activity);
-            tvSample.setText("随机示例：" + sample);
-            tvSample.setTextSize(12f);
-            tvSample.setTextColor(builder.textColor);
-            tvSample.setPadding(0, SettingDialogBuilder.dp2px(activity, 4f), 0, 0);
-            card.addView(tvSample);
-
-            final String absPath = status.resolvedFile.getAbsolutePath();
-            TextView tvPath = new TextView(activity);
-            tvPath.setText("路径：" + absPath + "（点此复制）");
-            tvPath.setTextSize(11.5f);
-            tvPath.setTextColor(builder.subTextColor);
-            tvPath.setPadding(0, SettingDialogBuilder.dp2px(activity, 3f), 0, 0);
-            tvPath.setOnClickListener(v -> {
-                UiUtils.copyToClipboard(activity, "pic_summary_path", absPath);
-                ToastHelper.show(activity, "已复制词库路径");
-            });
-            card.addView(tvPath);
             return;
         }
 
@@ -1053,16 +992,16 @@ public class ModifyPicSummaryModule implements IPatchModule {
         tvDesc.setTextSize(11.5f);
         tvDesc.setTextColor(builder.subTextColor);
         tvDesc.setLineSpacing(SettingDialogBuilder.dp2px(activity, 2f), 1f);
-        tvDesc.setPadding(0, SettingDialogBuilder.dp2px(activity, 4f), 0, SettingDialogBuilder.dp2px(activity, 8f));
+        tvDesc.setPadding(0, SettingDialogBuilder.dp2px(activity, 3f), 0, SettingDialogBuilder.dp2px(activity, 8f));
 
         LinearLayout btnRow = new LinearLayout(activity);
         btnRow.setOrientation(LinearLayout.HORIZONTAL);
 
         if (status.customPathInvalid) {
-            tvTitle.setText("[注意] " + status.errorMessage);
-            tvDesc.setText("当前填入的路径无法读取：" + customPath + "\n请填写存在的 .txt 文件路径，或清空改用默认目录。");
+            tvTitle.setText(status.errorMessage);
+            tvDesc.setText("请检查下方路径，或清空改用默认目录");
 
-            btnRow.addView(createCompactButton(activity, builder, "清空改用默认", builder.accentColor, v -> {
+            btnRow.addView(createCompactButton(activity, builder, "清空路径", builder.accentColor, v -> {
                 etPath.setText("");
             }), createWeightedButtonLp(activity, false));
 
@@ -1070,11 +1009,10 @@ public class ModifyPicSummaryModule implements IPatchModule {
                 if (selfRefresh[0] != null) selfRefresh[0].run();
             }), createWeightedButtonLp(activity, true));
         } else if (status.resolvedFile != null) {
-            // 文件存在但内容为空或读取异常
-            tvTitle.setText("[注意] 词库文件暂无有效内容：" + status.resolvedFile.getName());
-            tvDesc.setText(status.errorMessage + "\n路径：" + status.resolvedFile.getAbsolutePath());
+            tvTitle.setText("词库文件为空：" + status.resolvedFile.getName());
+            tvDesc.setText("在文件里每行写一条外显文字即可，也可以直接写入示例");
 
-            btnRow.addView(createCompactButton(activity, builder, "写入示例词库", builder.accentColor, v -> {
+            btnRow.addView(createCompactButton(activity, builder, "写入示例", builder.accentColor, v -> {
                 if (writeSampleDictFile(activity, status.resolvedFile)) {
                     sLocalFileLastModified = -1L;
                     if (selfRefresh[0] != null) selfRefresh[0].run();
@@ -1085,13 +1023,11 @@ public class ModifyPicSummaryModule implements IPatchModule {
                 if (selfRefresh[0] != null) selfRefresh[0].run();
             }), createWeightedButtonLp(activity, true));
         } else {
-            final String defaultPath = status.defaultSummaryFile != null
-                    ? status.defaultSummaryFile.getAbsolutePath() : "zzz/summary.txt";
-            tvTitle.setText("[注意] 未找到本地词库文件，此模式下功能暂不生效");
-            tvDesc.setText("请将 .txt 文件放入以下路径（每行一条外显文本）：\n" + defaultPath);
+            tvTitle.setText("未找到本地词库，当前模式不会生效");
+            tvDesc.setText("把 .txt 文件放进 zzz 目录（每行一条），或直接生成示例文件");
 
             if (status.defaultSummaryFile != null) {
-                btnRow.addView(createCompactButton(activity, builder, "生成示例词库", builder.accentColor, v -> {
+                btnRow.addView(createCompactButton(activity, builder, "生成 summary.txt", builder.accentColor, v -> {
                     if (writeSampleDictFile(activity, status.defaultSummaryFile)) {
                         sLocalFileLastModified = -1L;
                         if (selfRefresh[0] != null) selfRefresh[0].run();
@@ -1099,14 +1035,9 @@ public class ModifyPicSummaryModule implements IPatchModule {
                 }), createWeightedButtonLp(activity, false));
             }
 
-            btnRow.addView(createCompactButton(activity, builder, "复制路径", builder.textColor, v -> {
-                UiUtils.copyToClipboard(activity, "pic_summary_default_path", defaultPath);
-                ToastHelper.show(activity, "已复制默认路径");
-            }), createWeightedButtonLp(activity, status.defaultSummaryFile != null));
-
             btnRow.addView(createCompactButton(activity, builder, "重新检测", builder.textColor, v -> {
                 if (selfRefresh[0] != null) selfRefresh[0].run();
-            }), createWeightedButtonLp(activity, true));
+            }), createWeightedButtonLp(activity, status.defaultSummaryFile != null));
         }
 
         card.addView(tvTitle);
@@ -1123,7 +1054,7 @@ public class ModifyPicSummaryModule implements IPatchModule {
             try (FileOutputStream fos = new FileOutputStream(targetFile, false)) {
                 fos.write(DEFAULT_SAMPLE_CONTENT.getBytes(StandardCharsets.UTF_8));
             }
-            ToastHelper.show(activity, "已写入示例词库：" + targetFile.getName());
+            ToastHelper.show(activity, "已写入 " + targetFile.getName());
             return true;
         } catch (Throwable t) {
             PLog.e(TAG, "写入示例词库失败", t);
@@ -1135,7 +1066,6 @@ public class ModifyPicSummaryModule implements IPatchModule {
     private static void buildApiPanel(
             Activity activity,
             SettingDialogBuilder builder,
-            boolean isNight,
             LinearLayout panel,
             String initialUrl,
             String initialKey,
@@ -1145,79 +1075,45 @@ public class ModifyPicSummaryModule implements IPatchModule {
     ) {
         panel.setOrientation(LinearLayout.VERTICAL);
 
-        panel.addView(createIntroCard(activity, builder,
-                "每次发送图片后会自动请求一次 HTTP 接口，提前获取下一条外显文本。"));
-
-        panel.addView(createSectionLabel(activity, builder, "接口地址 (URL)", 0, 6));
-        EditText etUrl = createStyledEditText(activity, builder, "例如：https://v1.hitokoto.cn", initialUrl);
+        panel.addView(createSectionLabel(activity, builder, "接口地址", 0, 6));
+        EditText etUrl = createStyledEditText(activity, builder, "http:// 或 https://", initialUrl);
         panel.addView(etUrl);
         outUrl[0] = etUrl;
 
-        panel.addView(createSectionLabel(activity, builder, "JSON 提取字段 Key（可选，支持嵌套查找）", 2, 6));
-        EditText etKey = createStyledEditText(activity, builder, "纯文本接口留空；JSON 接口填字段名如 hitokoto", initialKey);
+        panel.addView(createSectionLabel(activity, builder, "JSON 提取字段", 2, 6));
+        EditText etKey = createStyledEditText(activity, builder, "留空直接取完整响应", initialKey);
         panel.addView(etKey);
         outKey[0] = etKey;
 
-        LinearLayout testCard = new LinearLayout(activity);
-        testCard.setOrientation(LinearLayout.VERTICAL);
-        int padH = SettingDialogBuilder.dp2px(activity, 12f);
-        int padV = SettingDialogBuilder.dp2px(activity, 10f);
-        testCard.setPadding(padH, padV, padH, padV);
-        applyCardStyle(activity, testCard, builder.cardBgColor, builder.strokeColor);
-        LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        cardLp.bottomMargin = SettingDialogBuilder.dp2px(activity, 6f);
-        testCard.setLayoutParams(cardLp);
-
-        LinearLayout testRow = new LinearLayout(activity);
-        testRow.setOrientation(LinearLayout.HORIZONTAL);
-        testRow.setGravity(Gravity.CENTER_VERTICAL);
-
-        TextView tvTestTitle = new TextView(activity);
-        tvTestTitle.setText("接口连通性测试");
-        tvTestTitle.setTextSize(12.5f);
-        tvTestTitle.getPaint().setFakeBoldText(true);
-        tvTestTitle.setTextColor(builder.textColor);
-        testRow.addView(tvTestTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
         TextView btnTest = new TextView(activity);
-        btnTest.setText("测试获取");
-        btnTest.setTextSize(12f);
-        btnTest.setTextColor(Color.WHITE);
+        btnTest.setText("测试接口");
+        btnTest.setTextSize(13f);
         btnTest.getPaint().setFakeBoldText(true);
+        btnTest.setTextColor(builder.accentColor);
         btnTest.setGravity(Gravity.CENTER);
-        btnTest.setPadding(SettingDialogBuilder.dp2px(activity, 12f), SettingDialogBuilder.dp2px(activity, 6f),
-                SettingDialogBuilder.dp2px(activity, 12f), SettingDialogBuilder.dp2px(activity, 6f));
-        GradientDrawable btnBg = new GradientDrawable();
-        btnBg.setColor(builder.accentColor);
-        btnBg.setCornerRadius(SettingDialogBuilder.dp2px(activity, 8f));
-        btnTest.setBackground(btnBg);
-        testRow.addView(btnTest);
-        testCard.addView(testRow);
+        int padV = SettingDialogBuilder.dp2px(activity, 10f);
+        btnTest.setPadding(0, padV, 0, padV);
+        applyCardStyle(activity, btnTest, builder.cardBgColor, builder.strokeColor);
 
-        TextView tvResult = new TextView(activity);
-        tvResult.setText("点击「测试获取」可预览接口返回的外显文字");
-        tvResult.setTextSize(12f);
-        tvResult.setTextColor(builder.subTextColor);
-        tvResult.setLineSpacing(SettingDialogBuilder.dp2px(activity, 2f), 1f);
-        tvResult.setPadding(0, SettingDialogBuilder.dp2px(activity, 6f), 0, 0);
-        testCard.addView(tvResult);
+        LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        btnLp.topMargin = SettingDialogBuilder.dp2px(activity, 2f);
+        btnLp.bottomMargin = SettingDialogBuilder.dp2px(activity, 4f);
+        btnTest.setLayoutParams(btnLp);
 
         final AtomicInteger testSeq = new AtomicInteger(0);
         btnTest.setOnClickListener(v -> {
             String url = readTrimmed(etUrl);
             String key = readTrimmed(etKey);
             if (url.isEmpty() || !isHttpUrl(url)) {
-                tvResult.setText("请先输入以 http:// 或 https:// 开头的接口地址");
-                tvResult.setTextColor(builder.dangerColor);
+                ToastHelper.show(activity, "请输入 http:// 或 https:// 开头的地址");
                 return;
             }
 
             final int seq = testSeq.incrementAndGet();
             btnTest.setEnabled(false);
+            btnTest.setText("请求中...");
             btnTest.setAlpha(0.6f);
-            tvResult.setText("正在请求接口...");
-            tvResult.setTextColor(builder.subTextColor);
 
             sNetWorker.execute(() -> {
                 ApiFetchResult res = requestApiSummary(url, key);
@@ -1227,19 +1123,18 @@ public class ModifyPicSummaryModule implements IPatchModule {
                     if (seq != testSeq.get()) return;
 
                     btnTest.setEnabled(true);
+                    btnTest.setText("测试接口");
                     btnTest.setAlpha(1.0f);
                     if (res.success) {
-                        tvResult.setText("✔ 获取成功（" + res.summary.length() + "字）：" + res.summary);
-                        tvResult.setTextColor(isNight ? Color.parseColor("#73D13D") : Color.parseColor("#237804"));
+                        ToastHelper.show(activity, "测试成功: " + res.summary);
                     } else {
-                        tvResult.setText("获取失败：" + res.errorMessage);
-                        tvResult.setTextColor(builder.dangerColor);
+                        ToastHelper.show(activity, "获取失败: " + res.errorMessage);
                     }
                 });
             });
         });
 
-        panel.addView(testCard);
+        panel.addView(btnTest);
     }
 
     private static TextView createSectionLabel(
@@ -1260,31 +1155,6 @@ public class ModifyPicSummaryModule implements IPatchModule {
                 SettingDialogBuilder.dp2px(activity, 2f),
                 SettingDialogBuilder.dp2px(activity, bottomDp)
         );
-        return tv;
-    }
-
-    private static View createIntroCard(Activity activity, SettingDialogBuilder builder, String text) {
-        TextView tv = new TextView(activity);
-        tv.setText(text);
-        tv.setTextSize(12f);
-        tv.setTextColor(builder.subTextColor);
-        tv.setLineSpacing(SettingDialogBuilder.dp2px(activity, 2f), 1f);
-        tv.setPadding(
-                SettingDialogBuilder.dp2px(activity, 10f),
-                SettingDialogBuilder.dp2px(activity, 8f),
-                SettingDialogBuilder.dp2px(activity, 10f),
-                SettingDialogBuilder.dp2px(activity, 8f)
-        );
-
-        GradientDrawable gd = new GradientDrawable();
-        gd.setColor(builder.cardBgColor);
-        gd.setCornerRadius(SettingDialogBuilder.dp2px(activity, 9f));
-        tv.setBackground(gd);
-
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.bottomMargin = SettingDialogBuilder.dp2px(activity, 10f);
-        tv.setLayoutParams(lp);
         return tv;
     }
 
