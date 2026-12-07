@@ -4,8 +4,8 @@
 覆盖：
 1. 新版分享面板：向表情场景 SharePanelSceneData 注入 save_to_phone 并在 show() 前放行可见性
 2. 旧版分享面板：补充 0x27 (保存到手机) 菜单项，覆盖普通表情与商城大表情
-3. 保存执行层：拦截 AIOEmotionFMMoreActionPart / AIOEmotionFragment 保存入口，补全商城大表情等非 MessageForPic 的无损原图/动图保存
-4. 隐藏下载开关：放行 EmotionSwitchHelper、收藏表情管理页批量下载、聊天记录表情多选下载
+3. 保存执行层：拦截 AIOEmotionFMMoreActionPart / AIOEmotionFragment 点击菜单(0x27)与 0X8009983 保存入口，统一接管普通消息表情、收藏预览表情与商城大表情保存到相册
+4. 隐藏下载开关：放行 EmotionSwitchHelper、收藏表情管理页批量下载与权限检查、聊天记录表情多选下载
 5. 收藏表情批量保存接管：替换已失效的 MultiEmotionSaveManager 写盘逻辑，支持漫游收藏与商城表情保存至相册
 """
 
@@ -156,8 +156,48 @@ def build_emotion_save_rules(dex_data_dict):
         })
 
     # =========================================================================
-    # 4. 保存动作执行层：拦截 0X8009983 保存方法，支持商城大表情等非 MessageForPic 保存
+    # 4. 保存动作执行层：
+    #    4a. 拦截预览菜单点击 0x27 (handleClickMenuItem)：接管收藏表情预览 (FavEmoticonPreviewData)
+    #        及聊天消息表情 (MessageForPic / MessageForMarketFace)，绕过 instanceof 与 WRITE_EXTERNAL_STORAGE 拦截
+    #    4b. 兜底拦截 0X8009983 保存方法，杜绝回落 QQ 原生 AIOGalleryUtils 导致提示保存失败
     # =========================================================================
+    menu_click_targets = set()
+    menu_click_proto = "(ILcom/tencent/mobileqq/utils/ShareActionSheetBuilder$ActionSheetItem;)V"
+    for _, dex_bytes in dex_data_dict.items():
+        if b"handleClickMenuItem, action:" not in dex_bytes:
+            continue
+        p = FastDexParser(dex_bytes)
+        if not p.valid:
+            continue
+        for cls_name, cls_idx in p.find_classes_referencing_string_strictly(
+            "handleClickMenuItem, action:", exclude=()
+        ):
+            if "com/tencent/mobileqq/emotionintegrate/" not in cls_name or "$" in cls_name:
+                continue
+            m_sig = p.find_method_referencing_string(
+                cls_idx, "handleClickMenuItem, action:", required_proto=menu_click_proto
+            )
+            if m_sig:
+                menu_click_targets.add((cls_name, m_sig))
+
+    for cls_name, m_sig in sorted(menu_click_targets):
+        rules.append({
+            "name": f"接管预览页保存到手机点击 ({cls_name}->{m_sig.split('(')[0]})",
+            "target_class": cls_name,
+            "target_method": m_sig,
+            "type": "INSERT_BEFORE",
+            "smali": f"""
+    move-object/16 v0, p0
+    move/16 v1, p1
+    move-object/16 v2, p2
+    invoke-static {{v0, v1, v2}}, {_MODULE_CLASS}->handlePreviewMenuSave(Ljava/lang/Object;ILjava/lang/Object;)Z
+    move-result v0
+    if-eqz v0, :cond_pass_orig_menu_save
+    return-void
+    :cond_pass_orig_menu_save
+"""
+        })
+
     save_exec_targets = set()
     save_proto = "(Lcom/tencent/mobileqq/data/MessageRecord;)V"
     for _, dex_bytes in dex_data_dict.items():
@@ -175,7 +215,7 @@ def build_emotion_save_rules(dex_data_dict):
 
     for cls_name, m_sig in sorted(save_exec_targets):
         rules.append({
-            "name": f"支持商城表情等特殊类型保存到手机 ({cls_name}->{m_sig.split('(')[0]})",
+            "name": f"接管表情保存执行入口 ({cls_name}->{m_sig.split('(')[0]})",
             "target_class": cls_name,
             "target_method": m_sig,
             "type": "INSERT_BEFORE",
@@ -274,8 +314,34 @@ def build_emotion_save_rules(dex_data_dict):
             })
 
     # =========================================================================
-    # 6. 接管收藏表情批量保存 (MultiEmotionSaveManager)，适配分区存储与商城/漫游收藏
+    # 6. 接管收藏表情管理页下载权限与批量保存 (MultiEmotionSaveManager)，适配分区存储与商城/漫游收藏
     # =========================================================================
+    fav_perm_cls, fav_perm_method = _find_first_method_by_str(
+        dex_data_dict,
+        "FavEmosmViewPage",
+        pkg_filter="com/tencent/mobileqq/emosm/",
+        required_proto="()Z",
+        exclude_inner=False,
+        use_exclude=False,
+        cls_filter=lambda c: "$" in c,
+    )
+    if fav_perm_cls and fav_perm_method:
+        rules.append({
+            "name": f"放行收藏表情管理页分区存储写入检查 ({fav_perm_cls}->{fav_perm_method.split('(')[0]})",
+            "target_class": fav_perm_cls,
+            "target_method": fav_perm_method,
+            "type": "INSERT_BEFORE",
+            "smali": f"""
+    move-object/16 v0, p0
+    invoke-static {{v0}}, {_MODULE_CLASS}->shouldBypassFavWritePermission(Ljava/lang/Object;)Z
+    move-result v0
+    if-eqz v0, :cond_pass_orig_fav_perm
+    const/4 v0, 0x1
+    return v0
+    :cond_pass_orig_fav_perm
+"""
+        })
+
     fav_mgr_cls, fav_mgr_method = _find_first_method_by_str(
         dex_data_dict,
         "saveMultiRichMedialFile emoSaveReqList count is :",
