@@ -56,6 +56,7 @@ public class EmotionSaveModuleTest {
             testDefaultDisabledAndSwitchFilters();
             testSharePanelSceneInjectionAndLegacyAction();
             testChatVsFavoritePreviewRouting();
+            testNewSharePanelMarketFaceAndNativeSplit();
             testEsFavBatchSaveAndViewModelFallback();
             testEsFavPreviewSharePanelInterceptor();
 
@@ -117,13 +118,20 @@ public class EmotionSaveModuleTest {
     private static void testChatVsFavoritePreviewRouting() throws Exception {
         activateModule(true);
 
-        // Chat / Channel preview (MsgEmoticonPreviewData holds MessageRecord field) must NOT be intercepted
-        MockMsgPreviewData chatData = new MockMsgPreviewData(new MessageRecord());
-        MockPreviewHost chatHost = new MockPreviewHost(chatData);
+        // Chat / Channel normal preview (MessageRecord / MessageForPic) must NOT be intercepted
+        MockMsgPreviewData chatPicData = new MockMsgPreviewData(new MessageForPic(), null);
+        MockPreviewHost chatHost = new MockPreviewHost(chatPicData);
         assertTrue(!EmotionSaveModule.handlePreviewMenuSave(chatHost, 0x27, null),
-                "chat/channel preview must return false so QQ native logic executes");
+                "chat/channel normal pic preview must return false so QQ native logic executes");
 
-        // Null previewData must NOT be intercepted either
+        // Chat / Channel MarketFace preview MUST be intercepted
+        MockMsgPreviewData chatMfData = new MockMsgPreviewData(new MessageForMarketFace(),
+                new MockMarketPicEmoticonInfo(writeTempPng("chat_mf_legacy").getAbsolutePath()));
+        MockPreviewHost chatMfHost = new MockPreviewHost(chatMfData);
+        assertTrue(EmotionSaveModule.handlePreviewMenuSave(chatMfHost, 0x27, null),
+                "chat/channel MarketFace legacy preview must be intercepted");
+
+        // Null previewData must NOT be intercepted
         MockPreviewHost emptyHost = new MockPreviewHost(null);
         assertTrue(!EmotionSaveModule.handlePreviewMenuSave(emptyHost, 0x27, null),
                 "null preview data must not hijack menu save");
@@ -138,23 +146,101 @@ public class EmotionSaveModuleTest {
         // Favorites single-preview (FavEmoticonPreviewData without MessageRecord) MUST be intercepted
         assertTrue(EmotionSaveModule.handlePreviewMenuSave(favHost, 0x27, null),
                 "legacy favorite preview without MessageRecord must be intercepted");
+
+        // Old 4-per-row favorites preview must unhide moreIcon when ka() returns false
+        MockFavMorePart favPart = new MockFavMorePart(favData, true);
+        assertTrue(EmotionSaveModule.shouldShowPreviewMoreBtn(favPart, false),
+                "shouldShowPreviewMoreBtn must restore moreIcon for legacy fav preview");
+        MockFavMorePart hiddenPart = new MockFavMorePart(favData, false);
+        assertTrue(!EmotionSaveModule.shouldShowPreviewMoreBtn(hiddenPart, false),
+                "shouldShowPreviewMoreBtn must respect need_more_btn=false");
+        assertTrue(EmotionSaveModule.shouldShowPreviewMoreBtn(hiddenPart, true),
+                "shouldShowPreviewMoreBtn must keep origShow=true untouched");
+    }
+
+    private static void testNewSharePanelMarketFaceAndNativeSplit() throws Exception {
+        activateModule(true);
+
+        // 1. Normal chat/channel Pic New SharePanel: visible, NO save interceptor attached
+        MockMsgPreviewData picData = new MockMsgPreviewData(new MessageForPic(), new EmoticonInfo());
+        MockSharePanel picPanel = new MockSharePanel("emote_detail", picData);
+        EmotionSaveModule.onBeforeShowNewSharePanel(picPanel);
+        assertEquals(0, picPanel.param.modifier.statusMap.get("save_to_phone"),
+                "save_to_phone visibility must be enabled for emote_detail");
+        assertTrue(picPanel.param.S == null,
+                "normal chat/channel Pic must NOT attach save interceptor so QQ native flow runs");
+
+        // 2. Chat MarketFace New SharePanel: wraps existing interceptor, intercepts save_to_phone only
+        final AtomicBoolean existingCalled = new AtomicBoolean(false);
+        MockShareInterceptor qqOrig = new MockShareInterceptor() {
+            @Override
+            public boolean interceptActionClick(String actionId) {
+                existingCalled.set(true);
+                return "favorite".equals(actionId);
+            }
+            @Override
+            public boolean interceptChannelClick(String channelId) {
+                return false;
+            }
+        };
+        File mfPng = writeTempPng("chat_mf_new");
+        MockMsgPreviewData mfData = new MockMsgPreviewData(new MessageForMarketFace(),
+                new MockMarketPicEmoticonInfo(mfPng.getAbsolutePath()));
+        MockSharePanel mfPanel = new MockSharePanel("emote_detail_market_face", mfData);
+        mfPanel.c(qqOrig);
+
+        EmotionSaveModule.onBeforeShowNewSharePanel(mfPanel);
+        assertEquals(0, mfPanel.param.modifier.statusMap.get("save_to_phone"),
+                "save_to_phone visibility must be enabled for MarketFace");
+        assertTrue(mfPanel.interceptor != null && mfPanel.interceptor != qqOrig,
+                "MarketFace SharePanel must wrap interceptor");
+        assertTrue(mfPanel.interceptor.interceptActionClick("favorite") && existingCalled.get(),
+                "non-save action must still delegate to existing QQ ShareActionInterceptor");
+        assertTrue(mfPanel.interceptor.interceptActionClick("save_to_phone"),
+                "save_to_phone on MarketFace SharePanel must be intercepted");
+        assertTrue(mfPanel.dismissed, "MarketFace save_to_phone interception must dismiss panel");
+
+        // 3. Channel MarketFace scene name also intercepted
+        MockSharePanel guildMfPanel = new MockSharePanel("pindao_group_emoji_market", mfData);
+        EmotionSaveModule.onBeforeShowNewSharePanel(guildMfPanel);
+        assertTrue(guildMfPanel.interceptor != null && guildMfPanel.interceptor.interceptActionClick("save_to_phone"),
+                "channel MarketFace scene must be intercepted");
+
+        // 4. Old 4-per-row Favorites opening New SharePanel (FavEmoticonPreviewData) MUST be intercepted
+        File favPng = writeTempPng("fav_new_panel");
+        MockFavPreviewData favData = new MockFavPreviewData(new MockFavEmoticonInfo(favPng.getAbsolutePath()));
+        MockSharePanel favPanel = new MockSharePanel("emote_detail", favData);
+        EmotionSaveModule.onBeforeShowNewSharePanel(favPanel);
+        assertTrue(favPanel.interceptor != null && favPanel.interceptor.interceptActionClick("save_to_phone"),
+                "legacy favorites New SharePanel must be intercepted");
     }
 
     private static void testEsFavBatchSaveAndViewModelFallback() throws Exception {
         activateModule(true);
 
         File tmp1 = writeTempPng("es_batch_1");
-        File tmp2 = writeTempPng("es_batch_2");
+        File cacheDir = ((MockContext) AppContext.get()).getCacheDir();
+        File esPreviewCache = new File(cacheDir, "es_market_preview");
+        esPreviewCache.mkdirs();
+        File mfCachedFile = new File(esPreviewCache, "12345_deadbeef_gif.gif");
+        try (FileOutputStream fos = new FileOutputStream(mfCachedFile)) {
+            fos.write(TINY_PNG);
+        }
+        mfCachedFile.deleteOnExit();
+
+        String stalePath = new File(cacheDir, "nonexistent_stale_cache.gif").getAbsolutePath();
+        MockEsFavItem mfItem = new MockEsFavItem(stalePath, stalePath, new MockEsMarketExt("12345", "deadbeef"));
 
         CountDownLatch latch = new CountDownLatch(1);
         MockEsViewModel vm = new MockEsViewModel(Arrays.asList(
                 new MockEsFavItem(tmp1.getAbsolutePath()),
-                new MockEsFavItem(tmp2.getAbsolutePath())
+                mfItem
         ));
         MockEsUnselectedCallback cb = new MockEsUnselectedCallback(vm, latch);
 
-        // Even when paths only has tmp1 (or is empty), ViewModel.R2() fallback covers tmp2 and invokes cb
-        boolean handled = EmotionSaveModule.handleEsFavBatchSave(Arrays.asList(tmp1.getAbsolutePath()), cb);
+        // Even when paths only lists tmp1 + stalePath, full MockEsFavItem wins and finds es_market_preview cache
+        boolean handled = EmotionSaveModule.handleEsFavBatchSave(
+                Arrays.asList(tmp1.getAbsolutePath(), stalePath), cb);
         assertTrue(handled, "handleEsFavBatchSave must take over when active");
         assertTrue(latch.await(10, TimeUnit.SECONDS), "onUnselected callback must run after batch worker finishes");
         assertTrue(cb.invoked.get(), "onUnselected must be invoked");
@@ -165,11 +251,10 @@ public class EmotionSaveModuleTest {
 
         File tmpPng = writeTempPng("es_preview");
         MockEsPreviewItem previewItem = new MockEsPreviewItem(tmpPng.getAbsolutePath());
-        MockEsPreviewPart previewPart = new MockEsPreviewPart(previewItem);
-        MockSharePanel panel = new MockSharePanel();
+        MockEsShareLambda lambda = new MockEsShareLambda(previewItem);
+        MockSharePanel panel = new MockSharePanel("emote_detail", lambda);
 
-        Object ret = EmotionSaveModule.prepareEsFavPreviewSharePanel(panel, previewPart);
-        assertTrue(ret == panel, "prepareEsFavPreviewSharePanel must return sharePanel");
+        EmotionSaveModule.prepareEsFavPreviewSharePanel(panel);
         assertEquals(0, panel.param.modifier.statusMap.get("save_to_phone"), "save_to_phone visibility must be enabled");
         assertTrue(panel.interceptor != null, "SharePanel action interceptor must be attached");
 
@@ -236,10 +321,47 @@ public class EmotionSaveModuleTest {
         }
     }
 
+    public static class MessageForPic extends MessageRecord {
+    }
+
+    public static class MessageForMarketFace extends MessageRecord {
+        public Object mMarkFaceMessage = new Object();
+    }
+
     public static class MockMsgPreviewData {
         public final MessageRecord msgRecord;
+        public final EmoticonInfo emoInfo;
         public MockMsgPreviewData(MessageRecord msgRecord) {
+            this(msgRecord, null);
+        }
+        public MockMsgPreviewData(MessageRecord msgRecord, EmoticonInfo emoInfo) {
             this.msgRecord = msgRecord;
+            this.emoInfo = emoInfo;
+        }
+    }
+
+    public static class MockMarketPicEmoticonInfo extends EmoticonInfo {
+        private final String bigPath;
+        public MockMarketPicEmoticonInfo(String bigPath) {
+            this.bigPath = bigPath;
+        }
+        public String getBigImagePath() {
+            return bigPath;
+        }
+    }
+
+    public static class PicEmoticonInfo extends MockMarketPicEmoticonInfo {
+        public PicEmoticonInfo(String bigPath) {
+            super(bigPath);
+        }
+    }
+
+    public static class MockFavMorePart {
+        public final MockLayerItem mCurrentSelectedItem;
+        private boolean needMoreBtn;
+        public MockFavMorePart(Object curData, boolean needMoreBtn) {
+            this.mCurrentSelectedItem = curData != null ? new MockLayerItem(curData) : null;
+            this.needMoreBtn = needMoreBtn;
         }
     }
 
@@ -282,12 +404,30 @@ public class EmotionSaveModuleTest {
         }
     }
 
+    public static class MockEsMarketExt {
+        public final String c;
+        public final String b;
+        public final boolean e = true;
+        public MockEsMarketExt(String epId, String eId) {
+            this.c = epId;
+            this.b = eId;
+        }
+    }
+
     public static class MockEsFavItem {
         public final String d;
-        public final MockEsExt h;
+        public final String e;
+        public final Object h;
         public MockEsFavItem(String pngPath) {
+            this(pngPath, pngPath, new MockEsExt(pngPath));
+        }
+        public MockEsFavItem(String pngPath, String apngPath, Object ext) {
             this.d = pngPath;
-            this.h = new MockEsExt(pngPath);
+            this.e = apngPath;
+            this.h = ext;
+        }
+        public String p() {
+            return e;
         }
     }
 
@@ -336,6 +476,13 @@ public class EmotionSaveModuleTest {
         }
     }
 
+    public static class MockEsShareLambda {
+        public final MockEsPreviewItem $item;
+        public MockEsShareLambda(MockEsPreviewItem item) {
+            this.$item = item;
+        }
+    }
+
     public interface MockShareInterceptor {
         boolean interceptActionClick(String actionId);
         boolean interceptChannelClick(String channelId);
@@ -350,16 +497,32 @@ public class EmotionSaveModuleTest {
     }
 
     public static class SharePanelParam {
+        public final String d;
         public final ShareActionDynamicModifier modifier = new ShareActionDynamicModifier();
+        public MockShareInterceptor S = null;
+        public Object W;
+        public SharePanelParam(String sceneId, Object providerPayload) {
+            this.d = sceneId;
+            this.W = providerPayload;
+        }
     }
 
     public static class MockSharePanel {
-        public final SharePanelParam param = new SharePanelParam();
+        public final SharePanelParam param;
         public boolean dismissed = false;
         public MockShareInterceptor interceptor = null;
 
+        public MockSharePanel() {
+            this("emote_detail", null);
+        }
+
+        public MockSharePanel(String sceneId, Object providerPayload) {
+            this.param = new SharePanelParam(sceneId, providerPayload);
+        }
+
         public MockSharePanel c(MockShareInterceptor i) {
             this.interceptor = i;
+            this.param.S = i;
             return this;
         }
 
@@ -370,6 +533,14 @@ public class EmotionSaveModuleTest {
 
     private static final class MockContext extends Context {
         private final Map<String, MockSharedPreferences> prefs = new ConcurrentHashMap<>();
+        private final File cacheDir;
+
+        MockContext() throws Exception {
+            this.cacheDir = Files.createTempDirectory("emo_test_cache").toFile();
+            this.cacheDir.deleteOnExit();
+        }
+
+        @Override public File getCacheDir() { return cacheDir; }
 
         MockSharedPreferences getOrCreatePrefs(String name) {
             return prefs.computeIfAbsent(name, k -> new MockSharedPreferences());

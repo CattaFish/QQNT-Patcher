@@ -11,6 +11,7 @@
 """
 
 from .parser import FastDexParser
+import re
 
 RULE_ID = "emotion_save"
 RULE_NAME = "表情允许保存到手机"
@@ -197,6 +198,28 @@ def build_emotion_save_rules(dex_data_dict):
     return-void
     :cond_pass_orig_menu_save
 """
+        })
+
+    more_cls, more_method = _find_first_method_by_str(
+        dex_data_dict,
+        "moreIcon",
+        pkg_filter="com/tencent/mobileqq/emotionintegrate/",
+        required_proto="(Landroid/view/View;)V",
+    )
+    if more_cls and more_method:
+        more_cls_esc = re.escape(more_cls)
+        rules.append({
+            "name": f"恢复旧版收藏单图预览右上角菜单按钮 ({more_cls}->{more_method.split('(')[0]})",
+            "target_class": more_cls,
+            "target_method": more_method,
+            "type": "REGEX_REPLACE",
+            "regex": rf"invoke-direct\s+\{{([vp]\d+)\}},\s*{more_cls_esc}->([a-zA-Z0-9_$]+)\(\)Z\s+move-result\s+([vp]\d+)",
+            "smali": (
+                r"    invoke-direct {\1}, " + more_cls + r"->\2()Z" + "\n"
+                r"    move-result \3" + "\n"
+                f"    invoke-static {{\\1, \\3}}, {_MODULE_CLASS}->shouldShowPreviewMoreBtn(Ljava/lang/Object;Z)Z\n"
+                r"    move-result \3"
+            )
         })
 
     # =========================================================================
@@ -409,13 +432,11 @@ def build_emotion_save_rules(dex_data_dict):
             "target_class": es_prev_cls,
             "target_method": es_prev_method,
             "type": "REGEX_REPLACE",
-            "regex": r"(invoke-interface \{([pv]\d+)\}, (Lcom/tencent/mobileqq/sharepanel/[^;]+;->show\(\)V))",
-            "smali": f"""move-object/16 v0, \\2
-    move-object/16 v1, p0
-    invoke-static {{v0, v1}}, {_MODULE_CLASS}->prepareEsFavPreviewSharePanel(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
-    move-result-object v0
-    move-object/16 \\2, v0
-    invoke-interface {{v0}}, \\3"""
+            "regex": r"invoke-interface\s+\{([vp]\d+)\},\s*(Lcom/tencent/mobileqq/sharepanel/[a-zA-Z0-9_$]+;)->show\(\)V",
+            "smali": (
+                f"    invoke-static {{\\1}}, {_MODULE_CLASS}->prepareEsFavPreviewSharePanel(Ljava/lang/Object;)V\n"
+                r"    invoke-interface {\1}, \2->show()V"
+            )
         })
 
     # =========================================================================
