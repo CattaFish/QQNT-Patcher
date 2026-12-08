@@ -12,7 +12,7 @@ def compute_dex_patch_key(raw_dex_bytes, rules_list):
     return h.hexdigest()[:16]
 
 def dump_batch_tasks(dex_tasks, batch_file):
-    with open(batch_file, "w", encoding="utf-8") as f:
+    with open(batch_file, "w", encoding="utf-8", newline="\n") as f:
         for dex_in, dex_out, dex_warn, r_list in dex_tasks:
             f.write("===DEX_TASK_SPLIT===\n")
             f.write(f"DEX_IN={dex_in}\n")

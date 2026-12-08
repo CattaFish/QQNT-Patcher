@@ -367,7 +367,7 @@ public class EmotionSaveModule implements IPatchModule {
     }
 
     // =========================================================================
-    // 5. 表情预览与各类消息表情保存统一接管 (杜绝走原逻辑导致保存失败，支持单帧 GIF 转 PNG)
+    // 5. 收藏表情保存统一接管 (聊天/频道单图预览走 QQ 原生逻辑；收藏批量、聊天记录多选及收藏独立预览走模块)
     // =========================================================================
 
     public static boolean handlePreviewMenuSave(Object host, int action, Object actionSheetItem) {
@@ -383,9 +383,9 @@ public class EmotionSaveModule implements IPatchModule {
         }
 
         Object previewData = resolveCurrentPreviewData(host);
-        Object msgRecord = extractMessageRecordFromPreview(previewData);
-        if (msgRecord != null) {
-            return handleSpecialEmotionSave(host, msgRecord);
+        if (previewData == null || hasMessageRecordField(previewData)) {
+            // Chat/channel previews (MsgEmoticonPreviewData) use QQ's native save flow
+            return false;
         }
 
         Object emoInfo = extractEmoticonInfoFromPreview(host, previewData);
@@ -397,45 +397,81 @@ public class EmotionSaveModule implements IPatchModule {
         if (activity != null && !activity.isFinishing()) {
             AppContext.runOnUIThread(() -> ToastHelper.show(activity, "表情文件尚未加载完成，请稍后重试"));
         }
-        PLog.w(TAG, "handlePreviewMenuSave 未解析到预览数据: host=" + host.getClass().getName());
+        PLog.w(TAG, "handlePreviewMenuSave 未解析到收藏预览数据: host=" + host.getClass().getName());
         return true;
     }
 
-    public static boolean handleSpecialEmotionSave(Object host, Object messageRecord) {
+    public static boolean tryBypassEsFavWritePermission(Object onGranted) {
+        if (!isModuleActive() || android.os.Build.VERSION.SDK_INT < 29 || onGranted == null) {
+            return false;
+        }
+        if (invokeKotlinFunction0(onGranted)) {
+            PLog.i(TAG, "Android " + android.os.Build.VERSION.SDK_INT + " 已放行新版收藏表情保存权限检查");
+            return true;
+        }
+        return false;
+    }
+
+    public static boolean handleEsFavBatchSave(List<?> paths, Object onUnselected) {
         if (!isModuleActive()) {
             return false;
         }
-        if (messageRecord == null) {
-            Object previewData = resolveCurrentPreviewData(host);
-            Object fallbackRecord = extractMessageRecordFromPreview(previewData);
-            if (fallbackRecord != null) {
-                messageRecord = fallbackRecord;
-            } else {
-                Object emoInfo = extractEmoticonInfoFromPreview(host, previewData);
-                if (emoInfo != null) {
-                    return saveEmoticonInfoAsync(host, emoInfo);
-                }
-                Activity activity = resolveActivity(host);
-                if (activity != null && !activity.isFinishing()) {
-                    AppContext.runOnUIThread(() -> ToastHelper.show(activity, "表情文件尚未加载完成，请稍后重试"));
-                }
-                return host != null;
-            }
+        Context appCtx = AppContext.get();
+        if (appCtx == null) {
+            return false;
         }
 
-        final Object targetRecord = messageRecord;
-        final Activity activity = resolveActivity(host);
-        if (activity == null || activity.isFinishing()) {
-            PLog.w(TAG, "handleSpecialEmotionSave 未获取到有效 Activity");
+        final List<Object> saveTargets = collectEsFavBatchTargets(paths, onUnselected);
+        if (saveTargets.isEmpty()) {
+            ToastHelper.show(appCtx, "未获取到可保存的表情文件");
+            invokeKotlinFunction0OnMain(onUnselected);
             return true;
         }
 
-        runAsyncSingleFileSave(
-                activity,
-                targetRecord.getClass().getSimpleName(),
-                () -> extractSpecialEmotionFile(activity, host, targetRecord),
-                "保存表情异常");
+        ToastHelper.show(appCtx, "开始后台保存 " + saveTargets.size() + " 个收藏表情...");
+        final Context workerCtx = appCtx.getApplicationContext() != null ? appCtx.getApplicationContext() : appCtx;
+        final Object unselectedCb = onUnselected;
+
+        sSaveWorker.execute(() -> {
+            int ok = 0;
+            int fail = 0;
+            for (Object item : saveTargets) {
+                try {
+                    File srcFile = resolveEsFavItemFile(workerCtx, item);
+                    if (srcFile != null && convertAndSaveToGallery(workerCtx, srcFile)) {
+                        ok++;
+                    } else {
+                        fail++;
+                    }
+                } catch (Throwable t) {
+                    fail++;
+                    PLog.w(TAG, "新版收藏表情批量保存单项异常: " + t.getMessage());
+                }
+            }
+            cleanupExpiredCache(workerCtx);
+            invokeKotlinFunction0OnMain(unselectedCb);
+
+            if (ok > 0 && fail == 0) {
+                ToastHelper.show(workerCtx, "已保存 " + ok + " 个表情到相册");
+            } else if (ok > 0) {
+                ToastHelper.show(workerCtx, "保存完成：成功 " + ok + " 个，失败 " + fail + " 个");
+            } else {
+                ToastHelper.show(workerCtx, "保存失败：无法提取选中的表情文件");
+            }
+        });
         return true;
+    }
+
+    public static Object prepareEsFavPreviewSharePanel(Object sharePanel, Object hostOrItem) {
+        if (!isModuleActive() || sharePanel == null) {
+            return sharePanel;
+        }
+        onBeforeShowNewSharePanel(sharePanel);
+        final Object previewItem = resolveEsPreviewItem(hostOrItem);
+        if (previewItem != null) {
+            attachEsPreviewSaveInterceptor(sharePanel, previewItem);
+        }
+        return sharePanel;
     }
 
     private static boolean saveEmoticonInfoAsync(Object host, Object emoInfo) {
@@ -1311,22 +1347,18 @@ public class EmotionSaveModule implements IPatchModule {
         return false;
     }
 
-    private static Object extractMessageRecordFromPreview(Object previewData) {
-        if (previewData == null) return null;
+    private static boolean hasMessageRecordField(Object previewData) {
+        if (previewData == null) return false;
         for (Class<?> c = previewData.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
             for (Field f : c.getDeclaredFields()) {
                 if (Modifier.isStatic(f.getModifiers())) continue;
                 if ("com.tencent.mobileqq.data.MessageRecord".equals(f.getType().getName())
                         || isSubclassOfName(f.getType(), "com.tencent.mobileqq.data.MessageRecord")) {
-                    try {
-                        f.setAccessible(true);
-                        Object v = f.get(previewData);
-                        if (v != null) return v;
-                    } catch (Throwable ignored) {}
+                    return true;
                 }
             }
         }
-        return null;
+        return false;
     }
 
     private static Object extractEmoticonInfoFromPreview(Object host, Object previewData) {
@@ -1666,150 +1698,6 @@ public class EmotionSaveModule implements IPatchModule {
         return AppContext.getCurrentActivity();
     }
 
-    private static File extractSpecialEmotionFile(Context context, Object host, Object messageRecord) {
-        String clsName = messageRecord.getClass().getName();
-
-        if ("com.tencent.mobileqq.data.MessageForMarketFace".equals(clsName)) {
-            Object picEmoInfo = resolvePicEmoticonInfo(host, messageRecord);
-            if (picEmoInfo != null) {
-                return extractFromPicEmoticonInfoWithDownload(picEmoInfo, context);
-            }
-        }
-
-        if ("com.tencent.mobileqq.data.MessageForPic".equals(clsName)) {
-            File picFile = extractFromMessageForPic(context, host, messageRecord);
-            if (isNonEmptyFile(picFile)) {
-                return picFile;
-            }
-        }
-
-        if ("com.tencent.mobileqq.data.MessageForVideoEmoticon".equals(clsName)) {
-            try {
-                Field thumbMd5Field = findFieldRecursive(messageRecord.getClass(), "thumbMD5");
-                if (thumbMd5Field != null) {
-                    String md5 = (String) thumbMd5Field.get(messageRecord);
-                    if (!TextUtils.isEmpty(md5)) {
-                        Class<?> shortVideoUtil = Class.forName("com.tencent.mobileqq.shortvideo.k");
-                        for (Method m : shortVideoUtil.getDeclaredMethods()) {
-                            if (Modifier.isStatic(m.getModifiers())
-                                    && m.getReturnType() == String.class
-                                    && m.getParameterTypes().length == 2
-                                    && m.getParameterTypes()[0] == String.class
-                                    && m.getParameterTypes()[1] == String.class) {
-                                for (String ext : new String[]{"gif", "jpg"}) {
-                                    Object pathObj = m.invoke(null, md5, ext);
-                                    if (pathObj instanceof String && !((String) pathObj).isEmpty()) {
-                                        File f = new File((String) pathObj);
-                                        if (f.exists() && f.length() > 0) {
-                                            return f;
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            } catch (Throwable t) {
-                PLog.w(TAG, "提取视频表情文件失败: " + t.getMessage());
-            }
-        }
-
-        return null;
-    }
-
-    private static File extractFromMessageForPic(Context context, Object host, Object picMsg) {
-        // 1. 直接读取 MessageForPic.path 本地路径
-        String localPath = readStringField(picMsg, "path");
-        if (!TextUtils.isEmpty(localPath)) {
-            File f = new File(localPath);
-            if (isNonEmptyFile(f)) {
-                return f;
-            }
-        }
-
-        // 2. 通过 NT PicElement 本地路径 / 按需拉取 (兼容 C2C、群聊、频道及收藏发送的表情)
-        try {
-            Object picElement = null;
-            try {
-                picElement = picMsg.getClass().getMethod("getPicElement").invoke(picMsg);
-            } catch (Throwable ignored) {}
-            Object extObj = readObjectField(picMsg, "extObj");
-            if (picElement == null && extObj != null) {
-                try {
-                    picElement = extObj.getClass().getMethod("getPicElement").invoke(extObj);
-                } catch (Throwable ignored) {}
-            }
-            if (picElement != null) {
-                int chatType = readIntField(picMsg, "ntChatType", 0);
-                if (chatType == 0) {
-                    int istroop = readIntField(picMsg, "istroop", -1);
-                    if (istroop == 0) chatType = 1;
-                    else if (istroop == 1) chatType = 2;
-                    else if (istroop == 10014) chatType = 4;
-                }
-                String peerUid = readStringField(picMsg, "ntPeerUid");
-                Object rootParams = readObjectField(picMsg, "rootMsgRecordParams");
-                long msgId = rootParams != null ? readLongField(rootParams, "msgId", 0L) : 0L;
-                if (msgId == 0L) {
-                    msgId = readLongField(picMsg, "uniseq", 0L);
-                }
-                long elementId = extObj != null ? readLongField(extObj, "elementId", 0L) : 0L;
-                File ntFile = resolvePicElementFile(context, picElement, msgId, peerUid, chatType, elementId);
-                if (isNonEmptyFile(ntFile)) {
-                    return ntFile;
-                }
-            }
-        } catch (Throwable t) {
-            PLog.w(TAG, "解析 MessageForPic NT PicElement 失败: " + t.getMessage());
-        }
-
-        // 3. 回退到 QQ URLDrawableHelper / AbsDownloader 本地缓存
-        try {
-            Class<?> helperCls = Class.forName("com.tencent.mobileqq.transfile.URLDrawableHelper");
-            for (Method m : helperCls.getDeclaredMethods()) {
-                if (!Modifier.isStatic(m.getModifiers()) || m.getReturnType() != URL.class) continue;
-                Class<?>[] pts = m.getParameterTypes();
-                if (pts.length == 2 && pts[0].isInstance(picMsg) && pts[1] == int.class) {
-                    m.setAccessible(true);
-                    Object urlObj = m.invoke(null, picMsg, 1);
-                    if (urlObj != null) {
-                        File cached = queryAbsDownloaderFile(urlObj.toString());
-                        if (isNonEmptyFile(cached)) {
-                            return cached;
-                        }
-                    }
-                    break;
-                }
-            }
-        } catch (Throwable ignored) {}
-
-        // 4. 回退检查 rawMsgUrl / bigMsgUrl / thumbMsgUrl
-        for (String fieldName : new String[]{"rawMsgUrl", "bigMsgUrl", "thumbMsgUrl"}) {
-            String urlStr = readStringField(picMsg, fieldName);
-            if (TextUtils.isEmpty(urlStr)) continue;
-            File cached = queryAbsDownloaderFile(urlStr);
-            if (isNonEmptyFile(cached)) {
-                return cached;
-            }
-            if (urlStr.startsWith("http://") || urlStr.startsWith("https://")) {
-                File dl = downloadUrlToTempFile(context, urlStr);
-                if (isNonEmptyFile(dl)) {
-                    return dl;
-                }
-            }
-        }
-
-        // 5. 若 host 是 AIOEmotionFMMoreActionPart 等携带 EmoticonInfo / PicEmoticonInfo 时兜底提取
-        Object emoInfo = extractEmoticonInfoFromPreview(host, resolveCurrentPreviewData(host));
-        if (emoInfo != null) {
-            File emoFile = extractFavoriteEmotionFile(context, emoInfo);
-            if (isNonEmptyFile(emoFile)) {
-                return emoFile;
-            }
-        }
-        return null;
-    }
-
     private static File extractFromPicEmoticonInfo(Context context, Object picEmoInfo) {
         String encPath = invokeNoArgString(picEmoInfo, "getBigImagePathIfExists");
         if (!TextUtils.isEmpty(encPath)) {
@@ -1837,45 +1725,355 @@ public class EmotionSaveModule implements IPatchModule {
         return null;
     }
 
-    private static Object resolvePicEmoticonInfo(Object host, Object marketFaceMsg) {
+    private static boolean invokeKotlinFunction0(Object fn) {
+        if (fn == null) return false;
         try {
-            Field mfField = findFieldRecursive(marketFaceMsg.getClass(), "mMarkFaceMessage");
-            Object markFaceMsg = (mfField != null) ? mfField.get(marketFaceMsg) : null;
-            Object appRuntime = AppContext.getAppRuntime();
-            if (markFaceMsg != null && appRuntime != null) {
-                Class<?> svcIface = Class.forName("com.tencent.mobileqq.emosm.api.IEmoticonManagerService");
-                Method getSvc = appRuntime.getClass().getMethod("getRuntimeService", Class.class);
-                Object svc = getSvc.invoke(appRuntime, svcIface);
-                if (svc != null) {
-                    Class<?> mfmCls = Class.forName("com.tencent.mobileqq.data.MarkFaceMessage");
-                    Method syncGet = svc.getClass().getMethod("syncGetEmoticonInfo", mfmCls);
-                    Object info = syncGet.invoke(svc, markFaceMsg);
-                    if (info != null) {
-                        return info;
+            Method m = fn.getClass().getMethod("invoke");
+            m.setAccessible(true);
+            m.invoke(fn);
+            return true;
+        } catch (Throwable t) {
+            PLog.w(TAG, "调用 Kotlin Function0 失败: " + t.getMessage());
+            return false;
+        }
+    }
+
+    private static void invokeKotlinFunction0OnMain(final Object fn) {
+        if (fn == null) return;
+        AppContext.runOnUIThread(() -> invokeKotlinFunction0(fn));
+    }
+
+    private static List<Object> collectEsFavBatchTargets(List<?> paths, Object onUnselected) {
+        List<Object> targets = new ArrayList<>();
+        Set<String> seenPaths = new HashSet<>();
+        if (paths != null) {
+            for (Object p : paths) {
+                if (p instanceof String && !((String) p).isEmpty()) {
+                    String s = (String) p;
+                    if (seenPaths.add(s)) {
+                        targets.add(s);
                     }
                 }
             }
-        } catch (Throwable t) {
-            PLog.w(TAG, "通过 IEmoticonManagerService 获取 IPicEmoticonInfo 失败: " + t.getMessage());
         }
 
-        if (host != null) {
-            for (Class<?> c = host.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
-                for (Field f : c.getDeclaredFields()) {
-                    if (Modifier.isStatic(f.getModifiers())) continue;
-                    if (f.getType().getName().endsWith("IPicEmoticonInfo")) {
-                        try {
-                            f.setAccessible(true);
-                            Object val = f.get(host);
-                            if (val != null) {
-                                return val;
+        Object viewModel = findEsManageViewModel(onUnselected, 2);
+        List<?> selectedItems = invokeSelectedFavList(viewModel);
+        if (selectedItems != null) {
+            for (Object item : selectedItems) {
+                if (item == null) continue;
+                String primaryPath = findFirstEsLocalPath(item);
+                if (!TextUtils.isEmpty(primaryPath) && seenPaths.contains(primaryPath)) {
+                    continue;
+                }
+                if (!TextUtils.isEmpty(primaryPath)) {
+                    seenPaths.add(primaryPath);
+                }
+                targets.add(item);
+            }
+        }
+        return targets;
+    }
+
+    private static Object findEsManageViewModel(Object obj, int depth) {
+        if (obj == null || depth < 0) return null;
+        String clsName = obj.getClass().getName();
+        if (clsName.contains("ESFavoriteManageViewModel")) {
+            return obj;
+        }
+        for (Class<?> c = obj.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+            for (Field f : c.getDeclaredFields()) {
+                if (Modifier.isStatic(f.getModifiers())) continue;
+                String ft = f.getType().getName();
+                if (ft.contains("ESFavoriteManageViewModel") || ft.contains("ESFavoriteManagePart")) {
+                    try {
+                        f.setAccessible(true);
+                        Object v = f.get(obj);
+                        if (v != null) {
+                            if (v.getClass().getName().contains("ESFavoriteManageViewModel")) {
+                                return v;
                             }
-                        } catch (Throwable ignored) {}
-                    }
+                            Object nested = findEsManageViewModel(v, depth - 1);
+                            if (nested != null) return nested;
+                        }
+                    } catch (Throwable ignored) {}
                 }
             }
         }
         return null;
+    }
+
+    private static List<?> invokeSelectedFavList(Object viewModel) {
+        if (viewModel == null) return null;
+        try {
+            Method r2 = viewModel.getClass().getMethod("R2");
+            Object res = r2.invoke(viewModel);
+            if (res instanceof List<?>) {
+                return (List<?>) res;
+            }
+        } catch (Throwable ignored) {}
+        for (Method m : viewModel.getClass().getDeclaredMethods()) {
+            if (!Modifier.isStatic(m.getModifiers())
+                    && Modifier.isPublic(m.getModifiers())
+                    && m.getParameterTypes().length == 0
+                    && List.class.isAssignableFrom(m.getReturnType())) {
+                try {
+                    Object res = m.invoke(viewModel);
+                    if (res instanceof List<?>) {
+                        List<?> list = (List<?>) res;
+                        if (list.isEmpty()) return list;
+                        Object first = list.get(0);
+                        if (first != null && (first.getClass().getName().contains("esemoticonservice.manage")
+                                || extractEsExtObject(first) != null)) {
+                            return list;
+                        }
+                    }
+                } catch (Throwable ignored) {}
+            }
+        }
+        return null;
+    }
+
+    private static Object extractEsExtObject(Object item) {
+        if (item == null) return null;
+        for (Class<?> c = item.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+            for (Field f : c.getDeclaredFields()) {
+                if (Modifier.isStatic(f.getModifiers())) continue;
+                if ("com.tencent.mobileqq.esemoticonservice.data.i".equals(f.getType().getName())) {
+                    try {
+                        f.setAccessible(true);
+                        Object v = f.get(item);
+                        if (v != null) return v;
+                    } catch (Throwable ignored) {}
+                }
+            }
+        }
+        return readObjectField(item, "h");
+    }
+
+    private static String findFirstEsLocalPath(Object item) {
+        if (item == null) return null;
+        Object ext = extractEsExtObject(item);
+        String[] candidates = new String[]{
+                invokeNoArgString(item, "p"),
+                readStringField(ext, "m"),
+                readStringField(item, "e"),
+                readStringField(item, "d"),
+                readStringField(ext, "n")
+        };
+        for (String c : candidates) {
+            if (!TextUtils.isEmpty(c) && isNonEmptyFile(new File(c))) {
+                return c;
+            }
+        }
+        return null;
+    }
+
+    private static File resolveLocalOrDecryptFile(Context context, String path) {
+        if (TextUtils.isEmpty(path)) return null;
+        File f = new File(path);
+        if (!isNonEmptyFile(f)) return null;
+        if (hasValidImageMagic(f)) {
+            return f;
+        }
+        File dec = decryptMarketFaceToTempFile(context, path);
+        return isNonEmptyFile(dec) ? dec : null;
+    }
+
+    private static File resolveEsFavItemFile(Context context, Object itemOrPath) {
+        if (itemOrPath == null) return null;
+        if (itemOrPath instanceof String) {
+            return resolveLocalOrDecryptFile(context, (String) itemOrPath);
+        }
+
+        Object ext = extractEsExtObject(itemOrPath);
+        String[] localCandidates = new String[]{
+                readStringField(ext, "m"),
+                readStringField(itemOrPath, "e"),
+                readStringField(itemOrPath, "d"),
+                invokeNoArgString(itemOrPath, "p")
+        };
+        for (String path : localCandidates) {
+            File f = resolveLocalOrDecryptFile(context, path);
+            if (f != null) return f;
+        }
+
+        boolean isMarkFace = readBooleanField(ext, "e");
+        String extStr = ext != null ? ext.toString() : "";
+        if (!isMarkFace && extStr.contains("isMarkFace=true")) {
+            isMarkFace = true;
+        }
+        if (isMarkFace && ext != null) {
+            String eId = readStringField(ext, "b");
+            String epId = readStringField(ext, "c");
+            if (TextUtils.isEmpty(eId)) eId = extractKvToken(extStr, "eId=");
+            if (TextUtils.isEmpty(epId)) epId = extractKvToken(extStr, "epId=");
+            if (!TextUtils.isEmpty(eId) && !TextUtils.isEmpty(epId)) {
+                try {
+                    Class<?> mfmCls = Class.forName("com.tencent.mobileqq.data.MarkFaceMessage");
+                    Object mfMsg = mfmCls.getDeclaredConstructor().newInstance();
+                    setFieldValue(mfMsg, "dwTabID", Integer.parseInt(epId.trim()));
+                    setFieldValue(mfMsg, "sbufID", hexStringToBytes(eId));
+                    Object emoInfo = queryEmoticonInfoSync(mfMsg);
+                    if (emoInfo != null) {
+                        File mfFile = extractFromPicEmoticonInfoWithDownload(emoInfo, context);
+                        if (isNonEmptyFile(mfFile)) return mfFile;
+                    }
+                } catch (Throwable t) {
+                    PLog.w(TAG, "新版收藏商城表情解析失败: " + t.getMessage());
+                }
+            }
+        }
+
+        String remoteUrl = readStringField(itemOrPath, "f");
+        if (TextUtils.isEmpty(remoteUrl) || (!remoteUrl.startsWith("http://") && !remoteUrl.startsWith("https://"))) {
+            String itemStr = itemOrPath.toString();
+            String tokenUrl = extractKvToken(itemStr, "remoteUrl=");
+            if (!TextUtils.isEmpty(tokenUrl) && !"null".equals(tokenUrl)) {
+                remoteUrl = tokenUrl;
+            }
+        }
+        if (!TextUtils.isEmpty(remoteUrl) && (remoteUrl.startsWith("http://") || remoteUrl.startsWith("https://"))) {
+            File cached = queryAbsDownloaderFile(remoteUrl);
+            if (isNonEmptyFile(cached)) return cached;
+            File dl = downloadUrlToTempFile(context, remoteUrl);
+            if (isNonEmptyFile(dl)) return dl;
+        }
+
+        File thumbFallback = resolveLocalOrDecryptFile(context, readStringField(ext, "n"));
+        if (thumbFallback != null) return thumbFallback;
+
+        for (Class<?> c = itemOrPath.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+            for (Field f : c.getDeclaredFields()) {
+                if (Modifier.isStatic(f.getModifiers()) || f.getType() != String.class) continue;
+                try {
+                    f.setAccessible(true);
+                    Object v = f.get(itemOrPath);
+                    if (v instanceof String && ((String) v).startsWith("/")) {
+                        File anyLocal = resolveLocalOrDecryptFile(context, (String) v);
+                        if (anyLocal != null) return anyLocal;
+                    }
+                } catch (Throwable ignored) {}
+            }
+        }
+        return null;
+    }
+
+    private static String extractKvToken(String text, String prefix) {
+        if (TextUtils.isEmpty(text)) return null;
+        int idx = text.indexOf(prefix);
+        if (idx < 0) return null;
+        int start = idx + prefix.length();
+        int end = text.indexOf(',', start);
+        int close = text.indexOf(')', start);
+        if (end < 0 || (close >= 0 && close < end)) {
+            end = close;
+        }
+        if (end < 0) end = text.length();
+        String val = text.substring(start, end).trim();
+        return "null".equals(val) || val.isEmpty() ? null : val;
+    }
+
+    private static Object resolveEsPreviewItem(Object hostOrItem) {
+        if (hostOrItem == null) return null;
+        if (extractEsExtObject(hostOrItem) != null) {
+            return hostOrItem;
+        }
+        for (Class<?> c = hostOrItem.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+            for (Field f : c.getDeclaredFields()) {
+                if (Modifier.isStatic(f.getModifiers()) || f.getType().isPrimitive()) continue;
+                try {
+                    f.setAccessible(true);
+                    Object v = f.get(hostOrItem);
+                    if (v != null && extractEsExtObject(v) != null) {
+                        return v;
+                    }
+                } catch (Throwable ignored) {}
+            }
+            for (Method m : c.getDeclaredMethods()) {
+                if (Modifier.isStatic(m.getModifiers()) || m.getParameterTypes().length != 0) continue;
+                Class<?> ret = m.getReturnType();
+                String retName = ret.getName();
+                if (retName.startsWith("com.tencent.mobileqq.esemoticonservice.manage.")
+                        || ret.getSimpleName().contains("PreviewItem")) {
+                    try {
+                        m.setAccessible(true);
+                        Object v = m.invoke(hostOrItem);
+                        if (v != null && extractEsExtObject(v) != null) {
+                            return v;
+                        }
+                    } catch (Throwable ignored) {}
+                }
+            }
+        }
+        return null;
+    }
+
+    private static void attachEsPreviewSaveInterceptor(final Object sharePanel, final Object previewItem) {
+        try {
+            Method setter = null;
+            Class<?> interceptorIface = null;
+            for (Method m : sharePanel.getClass().getMethods()) {
+                Class<?>[] pts = m.getParameterTypes();
+                if (pts.length != 1 || !pts[0].isInterface()) continue;
+                try {
+                    pts[0].getMethod("interceptActionClick", String.class);
+                    setter = m;
+                    interceptorIface = pts[0];
+                    break;
+                } catch (NoSuchMethodException ignored) {}
+            }
+            if (setter == null || interceptorIface == null) {
+                return;
+            }
+            ClassLoader cl = sharePanel.getClass().getClassLoader();
+            Object proxy = java.lang.reflect.Proxy.newProxyInstance(
+                    cl,
+                    new Class<?>[]{interceptorIface},
+                    (p, method, args) -> {
+                        String mName = method.getName();
+                        if ("interceptActionClick".equals(mName) && args != null && args.length == 1) {
+                            if (ACTION_SAVE_TO_PHONE.equals(String.valueOf(args[0]))) {
+                                try {
+                                    sharePanel.getClass().getMethod("dismiss").invoke(sharePanel);
+                                } catch (Throwable ignored) {}
+                                final Context appCtx = AppContext.get();
+                                if (appCtx != null) {
+                                    final Context workerCtx = appCtx.getApplicationContext() != null
+                                            ? appCtx.getApplicationContext() : appCtx;
+                                    sSaveWorker.execute(() -> {
+                                        boolean ok = false;
+                                        try {
+                                            File srcFile = resolveEsFavItemFile(workerCtx, previewItem);
+                                            ok = srcFile != null && convertAndSaveToGallery(workerCtx, srcFile);
+                                        } catch (Throwable t) {
+                                            PLog.w(TAG, "新版收藏预览页保存失败: " + t.getMessage());
+                                        } finally {
+                                            cleanupExpiredCache(workerCtx);
+                                        }
+                                        ToastHelper.show(workerCtx, ok ? "已保存到手机相册" : "保存失败：无法提取表情文件");
+                                    });
+                                }
+                                return true;
+                            }
+                            return false;
+                        }
+                        if ("hashCode".equals(mName) && (args == null || args.length == 0)) {
+                            return System.identityHashCode(p);
+                        }
+                        if ("equals".equals(mName) && args != null && args.length == 1) {
+                            return p == args[0];
+                        }
+                        if ("toString".equals(mName) && (args == null || args.length == 0)) {
+                            return "EmotionSaveEsPreviewInterceptor";
+                        }
+                        return defaultValueForType(method.getReturnType());
+                    });
+            setter.setAccessible(true);
+            setter.invoke(sharePanel, proxy);
+        } catch (Throwable t) {
+            PLog.w(TAG, "attachEsPreviewSaveInterceptor 失败: " + t.getMessage());
+        }
     }
 
     private static File decryptMarketFaceToTempFile(Context context, String encPath) {

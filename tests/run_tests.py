@@ -20,6 +20,7 @@ TEST_SUITES = [
     "com.tencent.qqnt.patch.modules.chat.C2cAntiRevokeOrderTest",
     "com.tencent.qqnt.patch.modules.chat.BackgroundRecallSyncTest",
     "com.tencent.qqnt.patch.modules.chat.ModifyPicSummaryTest",
+    "com.tencent.qqnt.patch.modules.chat.EmotionSaveModuleTest",
 ]
 
 

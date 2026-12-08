@@ -4,9 +4,10 @@
 覆盖：
 1. 新版分享面板：向表情场景 SharePanelSceneData 注入 save_to_phone 并在 show() 前放行可见性
 2. 旧版分享面板：补充 0x27 (保存到手机) 菜单项，覆盖普通表情与商城大表情
-3. 保存执行层：拦截 AIOEmotionFMMoreActionPart / AIOEmotionFragment 点击菜单(0x27)与 0X8009983 保存入口，统一接管普通消息表情、收藏预览表情与商城大表情保存到相册
+3. 按钮显示与原生预览分流：聊天/频道单张表情预览走 QQ 原生保存逻辑；仅接管旧版收藏预览 (FavEmoticonPreviewData) 与新版收藏独立预览页 (ESFavoriteManagePreviewPart)
 4. 隐藏下载开关：放行 EmotionSwitchHelper、收藏表情管理页批量下载与权限检查、聊天记录表情多选下载
-5. 收藏表情批量保存接管：替换已失效的 MultiEmotionSaveManager 写盘逻辑，支持漫游收藏与商城表情保存至相册
+5. 收藏表情批量保存接管：同时覆盖旧版 (emosm/z) 与新版 Kotlin 管理页 (esemoticonservice/manage) 的批量写盘与权限校验
+6. 聊天记录表情多选下载接管：接管 ChatHistoryStickerAdapter 多选下载
 """
 
 from .parser import FastDexParser
@@ -32,8 +33,11 @@ def _find_first_method_by_str(
 ):
     """按特征字符串动态定位 (cls_name, method_sig)"""
     marker_bytes = marker_str.encode("utf-8")
+    pkg_bytes = pkg_filter.encode("utf-8") if pkg_filter else None
     for _, dex_bytes in dex_data_dict.items():
         if marker_bytes not in dex_bytes:
+            continue
+        if pkg_bytes and pkg_bytes not in dex_bytes:
             continue
         p = FastDexParser(dex_bytes)
         if not p.valid:
@@ -156,10 +160,7 @@ def build_emotion_save_rules(dex_data_dict):
         })
 
     # =========================================================================
-    # 4. 保存动作执行层：
-    #    4a. 拦截预览菜单点击 0x27 (handleClickMenuItem)：接管收藏表情预览 (FavEmoticonPreviewData)
-    #        及聊天消息表情 (MessageForPic / MessageForMarketFace)，绕过 instanceof 与 WRITE_EXTERNAL_STORAGE 拦截
-    #    4b. 兜底拦截 0X8009983 保存方法，杜绝回落 QQ 原生 AIOGalleryUtils 导致提示保存失败
+    # 4. 收藏表情单图预览接管 (仅接管 FavEmoticonPreviewData；聊天/频道普通预览走 QQ 原生逻辑)
     # =========================================================================
     menu_click_targets = set()
     menu_click_proto = "(ILcom/tencent/mobileqq/utils/ShareActionSheetBuilder$ActionSheetItem;)V"
@@ -182,7 +183,7 @@ def build_emotion_save_rules(dex_data_dict):
 
     for cls_name, m_sig in sorted(menu_click_targets):
         rules.append({
-            "name": f"接管预览页保存到手机点击 ({cls_name}->{m_sig.split('(')[0]})",
+            "name": f"接管收藏预览页保存到手机点击 ({cls_name}->{m_sig.split('(')[0]})",
             "target_class": cls_name,
             "target_method": m_sig,
             "type": "INSERT_BEFORE",
@@ -195,38 +196,6 @@ def build_emotion_save_rules(dex_data_dict):
     if-eqz v0, :cond_pass_orig_menu_save
     return-void
     :cond_pass_orig_menu_save
-"""
-        })
-
-    save_exec_targets = set()
-    save_proto = "(Lcom/tencent/mobileqq/data/MessageRecord;)V"
-    for _, dex_bytes in dex_data_dict.items():
-        if b"0X8009983" not in dex_bytes:
-            continue
-        p = FastDexParser(dex_bytes)
-        if not p.valid:
-            continue
-        for cls_name, cls_idx in p.find_classes_referencing_string_strictly("0X8009983"):
-            if "com/tencent/mobileqq/emotionintegrate/" not in cls_name or "$" in cls_name:
-                continue
-            m_sig = p.find_method_referencing_string(cls_idx, "0X8009983", required_proto=save_proto)
-            if m_sig:
-                save_exec_targets.add((cls_name, m_sig))
-
-    for cls_name, m_sig in sorted(save_exec_targets):
-        rules.append({
-            "name": f"接管表情保存执行入口 ({cls_name}->{m_sig.split('(')[0]})",
-            "target_class": cls_name,
-            "target_method": m_sig,
-            "type": "INSERT_BEFORE",
-            "smali": f"""
-    move-object/16 v0, p0
-    move-object/16 v1, p1
-    invoke-static {{v0, v1}}, {_MODULE_CLASS}->handleSpecialEmotionSave(Ljava/lang/Object;Ljava/lang/Object;)Z
-    move-result v0
-    if-eqz v0, :cond_pass_orig_emotion_save
-    return-void
-    :cond_pass_orig_emotion_save
 """
         })
 
@@ -363,6 +332,90 @@ def build_emotion_save_rules(dex_data_dict):
     return-void
     :cond_pass_orig_fav_batch_save
 """
+        })
+
+    # =========================================================================
+    # 6b. 新版收藏表情管理与独立预览页 (9.3.95+ com/tencent/mobileqq/esemoticonservice/manage/)
+    # =========================================================================
+    es_perm_cls, es_perm_method = _find_first_method_by_str(
+        dex_data_dict,
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        pkg_filter="com/tencent/mobileqq/esemoticonservice/manage/",
+        required_proto="(Lkotlin/jvm/functions/Function0;)V",
+    )
+    if es_perm_cls and es_perm_method:
+        rules.append({
+            "name": f"放行新版收藏管理页存储权限检查 ({es_perm_cls}->{es_perm_method.split('(')[0]})",
+            "target_class": es_perm_cls,
+            "target_method": es_perm_method,
+            "type": "INSERT_BEFORE",
+            "smali": f"""
+    move-object/16 v0, p1
+    invoke-static {{v0}}, {_MODULE_CLASS}->tryBypassEsFavWritePermission(Ljava/lang/Object;)Z
+    move-result v0
+    if-eqz v0, :cond_pass_orig_es_fav_perm
+    return-void
+    :cond_pass_orig_es_fav_perm
+"""
+        })
+
+    es_save_cls = None
+    es_save_method = None
+    es_save_proto = "(Ljava/util/List;Lkotlin/jvm/functions/Function0;)V"
+    for _, dex_bytes in dex_data_dict.items():
+        if b"ESFavoriteManageSaveHelper" not in dex_bytes or b"esemoticonservice/manage/" not in dex_bytes:
+            continue
+        p = FastDexParser(dex_bytes)
+        if not p.valid:
+            continue
+        for cls_name, cls_idx in p.find_classes_referencing_string_strictly("ESFavoriteManageSaveHelper"):
+            if "com/tencent/mobileqq/esemoticonservice/manage/" not in cls_name or "$" in cls_name:
+                continue
+            for m_name, proto_desc, _, _, _ in p.get_class_methods(cls_idx):
+                if proto_desc == es_save_proto:
+                    es_save_cls = cls_name
+                    es_save_method = f"{m_name}{proto_desc}"
+                    break
+            if es_save_cls:
+                break
+        if es_save_cls:
+            break
+
+    if es_save_cls and es_save_method:
+        rules.append({
+            "name": f"接管新版收藏管理页批量保存到相册 ({es_save_cls}->{es_save_method.split('(')[0]})",
+            "target_class": es_save_cls,
+            "target_method": es_save_method,
+            "type": "INSERT_BEFORE",
+            "smali": f"""
+    move-object/16 v0, p1
+    move-object/16 v1, p2
+    invoke-static {{v0, v1}}, {_MODULE_CLASS}->handleEsFavBatchSave(Ljava/util/List;Ljava/lang/Object;)Z
+    move-result v0
+    if-eqz v0, :cond_pass_orig_es_fav_save
+    return-void
+    :cond_pass_orig_es_fav_save
+"""
+        })
+
+    es_prev_cls, es_prev_method = _find_first_method_by_str(
+        dex_data_dict,
+        "emote_detail_market_face",
+        pkg_filter="com/tencent/mobileqq/esemoticonservice/manage/",
+    )
+    if es_prev_cls and es_prev_method:
+        rules.append({
+            "name": f"接管新版收藏独立预览页保存按钮 ({es_prev_cls}->{es_prev_method.split('(')[0]})",
+            "target_class": es_prev_cls,
+            "target_method": es_prev_method,
+            "type": "REGEX_REPLACE",
+            "regex": r"(invoke-interface \{([pv]\d+)\}, (Lcom/tencent/mobileqq/sharepanel/[^;]+;->show\(\)V))",
+            "smali": f"""move-object/16 v0, \\2
+    move-object/16 v1, p0
+    invoke-static {{v0, v1}}, {_MODULE_CLASS}->prepareEsFavPreviewSharePanel(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+    move-result-object v0
+    move-object/16 \\2, v0
+    invoke-interface {{v0}}, \\3"""
         })
 
     # =========================================================================

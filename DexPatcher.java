@@ -61,8 +61,9 @@ public class DexPatcher {
 
                         System.out.println("[DexPatcher:TASK_DONE] NAME=" + dexName + ",COST=" + cost + ",WARNS=" + task.warnings.size());
                         System.out.flush();
-                    } catch (Exception e) {
+                    } catch (Throwable e) {
                         System.err.println("[DexPatcher:TASK_FAIL] NAME=" + dexName + ",MSG=" + e.getMessage());
+                        e.printStackTrace(System.err);
                         new File(task.dexOut).delete();
                         if (task.dexWarn != null) new File(task.dexWarn).delete();
                         throw new RuntimeException("Patch failed for " + task.dexIn, e);
@@ -441,9 +442,9 @@ public class DexPatcher {
                             else if (l.startsWith("TARGET_METHOD=")) r.targetMethod = l.substring(14).trim();
                             else if (l.startsWith("TYPE=")) r.type = l.substring(5).trim();
                             else if (l.startsWith("REGEX=")) r.regex = l.substring(6).trim();
-                            else if (l.equals("---SMALI_START---")) readingSmali = true;
+                            else if (l.trim().equals("---SMALI_START---")) readingSmali = true;
                         } else {
-                            if (l.equals("---SMALI_END---")) {
+                            if (l.trim().equals("---SMALI_END---")) {
                                 readingSmali = false;
                             } else {
                                 smaliSb.append(l).append("\n");
