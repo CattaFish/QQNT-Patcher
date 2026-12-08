@@ -59,6 +59,7 @@ public class EmotionSaveModuleTest {
             testNewSharePanelMarketFaceAndNativeSplit();
             testEsFavBatchSaveAndViewModelFallback();
             testEsFavPreviewSharePanelInterceptor();
+            testEsFavPreviewEmptyModifierAndIntHField();
 
             System.out.println("PASS: EmotionSaveModuleTest (all scenarios passed)");
             System.exit(0);
@@ -263,6 +264,39 @@ public class EmotionSaveModuleTest {
         assertTrue(panel.interceptor.interceptActionClick("save_to_phone"),
                 "save_to_phone on ES favorite preview must be intercepted");
         assertTrue(panel.dismissed, "save_to_phone interception must dismiss panel");
+    }
+
+    private static void testEsFavPreviewEmptyModifierAndIntHField() throws Exception {
+        activateModule(true);
+
+        // 1. 仅有空 ShareActionDynamicModifier(含 int h=0) 而无真正 ES 预览条目时，不能误把 modifier 当成 previewItem，更不能抛异常
+        Mock9395Host.SharePanel emptyPanel = new Mock9395Host.SharePanel("emote_detail", null);
+        EmotionSaveModule.prepareEsFavPreviewSharePanel(emptyPanel);
+        assertEquals(Integer.valueOf(0), emptyPanel.b.e.d.get("save_to_phone"),
+                "empty modifier action map d must allow save_to_phone");
+        assertTrue(!emptyPanel.b.e.e.containsKey("save_to_phone"),
+                "channel visibility map e must not be polluted by save_to_phone");
+        assertTrue(emptyPanel.interceptor == null,
+                "ShareActionDynamicModifier.h (int) must not be misidentified as previewItem");
+
+        // 2. 带真实 MockEsPreviewItem 时，应跳过 ShareActionDynamicModifier.h 并命中深层 MockEsPreviewItem
+        File tmpPng = writeTempPng("es_9395_preview");
+        MockEsPreviewItem previewItem = new MockEsPreviewItem(tmpPng.getAbsolutePath());
+        MockEsShareLambda lambda = new MockEsShareLambda(previewItem);
+        Mock9395Host.SharePanel realPanel = new Mock9395Host.SharePanel("emote_detail_market_face", lambda);
+
+        EmotionSaveModule.prepareEsFavPreviewSharePanel(realPanel);
+        assertEquals(Integer.valueOf(0), realPanel.b.e.d.get("save_to_phone"),
+                "empty modifier action map d must allow save_to_phone on market face");
+        assertTrue(!realPanel.b.e.e.containsKey("save_to_phone"),
+                "channel visibility map e must remain untouched");
+        assertTrue(realPanel.interceptor != null,
+                "SharePanel action interceptor must be attached after finding deep previewItem");
+        assertTrue(!realPanel.interceptor.interceptActionClick("favorite"),
+                "non-save action must pass through");
+        assertTrue(realPanel.interceptor.interceptActionClick("save_to_phone"),
+                "save_to_phone on ES 9.3.95 preview must be intercepted");
+        assertTrue(realPanel.dismissed, "save_to_phone interception must dismiss panel");
     }
 
     private static File writeTempPng(String prefix) throws Exception {
@@ -528,6 +562,57 @@ public class EmotionSaveModuleTest {
 
         public void dismiss() {
             this.dismissed = true;
+        }
+    }
+
+    public static class Mock9395Host {
+        public static class ShareActionDynamicModifier {
+            public final Map<Object, Object> d = new HashMap<>();
+            public final Map<Object, Object> e = new HashMap<>();
+            public int f = 0;
+            public int h = 0;
+            public final Map<String, CharSequence> i = new HashMap<>();
+        }
+
+        public static class ProviderWrapper {
+            public final Object a;
+            public ProviderWrapper(Object a) {
+                this.a = a;
+            }
+        }
+
+        public static class SharePanelParam {
+            public final String d;
+            public final ShareActionDynamicModifier e = new ShareActionDynamicModifier();
+            public final Object h = new Object();
+            public MockShareInterceptor C = null;
+            public final ProviderWrapper G;
+
+            public SharePanelParam(String sceneId, Object lambda) {
+                this.d = sceneId;
+                this.G = lambda != null ? new ProviderWrapper(lambda) : null;
+            }
+        }
+
+        public static class SharePanel {
+            public final java.lang.ref.WeakReference<Object> a = new java.lang.ref.WeakReference<>(new Object());
+            public final SharePanelParam b;
+            public boolean dismissed = false;
+            public MockShareInterceptor interceptor = null;
+
+            public SharePanel(String sceneId, Object lambda) {
+                this.b = new SharePanelParam(sceneId, lambda);
+            }
+
+            public SharePanel c(MockShareInterceptor i) {
+                this.interceptor = i;
+                this.b.C = i;
+                return this;
+            }
+
+            public void dismiss() {
+                this.dismissed = true;
+            }
         }
     }
 

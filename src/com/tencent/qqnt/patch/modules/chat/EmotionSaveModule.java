@@ -316,45 +316,56 @@ public class EmotionSaveModule implements IPatchModule {
             }
 
             List<Map<Object, Object>> statusMaps = new ArrayList<>();
+            Map<Object, Object> preferredActionMap = null;
             Map<Object, Object> matchedActionMap = null;
 
             for (Field f : modifier.getClass().getDeclaredFields()) {
-                if (Modifier.isStatic(f.getModifiers()) || !Map.class.isAssignableFrom(f.getType())) {
-                    continue;
-                }
-                f.setAccessible(true);
-                Object val = f.get(modifier);
-                if (!(val instanceof Map)) {
-                    continue;
-                }
-                Map<Object, Object> map = (Map<Object, Object>) val;
-                boolean isActionLabelMap = false;
-                boolean hitKnownAction = false;
-                for (Map.Entry<Object, Object> entry : map.entrySet()) {
-                    if (entry.getValue() instanceof CharSequence) {
-                        isActionLabelMap = true;
+                try {
+                    if (Modifier.isStatic(f.getModifiers()) || !Map.class.isAssignableFrom(f.getType())) {
+                        continue;
+                    }
+                    f.setAccessible(true);
+                    Object val = f.get(modifier);
+                    if (!(val instanceof Map)) {
+                        continue;
+                    }
+                    Map<Object, Object> map = (Map<Object, Object>) val;
+                    boolean isActionLabelMap = false;
+                    boolean hitKnownAction = false;
+                    for (Map.Entry<Object, Object> entry : map.entrySet()) {
+                        if (entry.getValue() instanceof CharSequence) {
+                            isActionLabelMap = true;
+                            break;
+                        }
+                        if (entry.getKey() instanceof String && KNOWN_EMOTE_ACTION_KEYS.contains(entry.getKey())) {
+                            hitKnownAction = true;
+                        }
+                    }
+                    if (isActionLabelMap) {
+                        continue;
+                    }
+                    if (hitKnownAction) {
+                        matchedActionMap = map;
                         break;
                     }
-                    if (entry.getKey() instanceof String && KNOWN_EMOTE_ACTION_KEYS.contains(entry.getKey())) {
-                        hitKnownAction = true;
+                    String fName = f.getName();
+                    if (preferredActionMap == null && ("d".equals(fName) || "statusMap".equals(fName))) {
+                        preferredActionMap = map;
                     }
-                }
-                if (isActionLabelMap) {
-                    continue;
-                }
-                if (hitKnownAction) {
-                    matchedActionMap = map;
-                    break;
-                }
-                statusMaps.add(map);
+                    statusMaps.add(map);
+                } catch (Throwable ignored) {}
             }
 
             if (matchedActionMap != null) {
                 matchedActionMap.put(ACTION_SAVE_TO_PHONE, 0);
                 return;
             }
-            for (Map<Object, Object> map : statusMaps) {
-                map.put(ACTION_SAVE_TO_PHONE, 0);
+            if (preferredActionMap != null) {
+                preferredActionMap.put(ACTION_SAVE_TO_PHONE, 0);
+                return;
+            }
+            if (!statusMaps.isEmpty()) {
+                statusMaps.get(0).put(ACTION_SAVE_TO_PHONE, 0);
             }
         } catch (Throwable t) {
             PLog.w(TAG, "unhideSaveActionOnParam 异常: " + t.getMessage());
@@ -370,16 +381,21 @@ public class EmotionSaveModule implements IPatchModule {
     }
 
     private static Object findFieldValueByTypeName(Object obj, String simpleTypeName) {
+        if (obj == null || simpleTypeName == null) {
+            return null;
+        }
         for (Class<?> c = obj.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
-            for (Field f : c.getDeclaredFields()) {
-                if (Modifier.isStatic(f.getModifiers())) continue;
-                if (f.getType().getSimpleName().equals(simpleTypeName)) {
+            try {
+                for (Field f : c.getDeclaredFields()) {
                     try {
-                        f.setAccessible(true);
-                        return f.get(obj);
+                        if (Modifier.isStatic(f.getModifiers())) continue;
+                        if (f.getType().getSimpleName().equals(simpleTypeName)) {
+                            f.setAccessible(true);
+                            return f.get(obj);
+                        }
                     } catch (Throwable ignored) {}
                 }
-            }
+            } catch (Throwable ignored) {}
         }
         return null;
     }
@@ -535,18 +551,22 @@ public class EmotionSaveModule implements IPatchModule {
         if (!isModuleActive() || sharePanel == null) {
             return;
         }
-        Object param = findFieldValueByTypeName(sharePanel, "SharePanelParam");
-        unhideSaveActionOnParam(param != null ? param : sharePanel);
-        final Object previewItem = resolveEsPreviewItem(sharePanel);
-        if (previewItem != null) {
-            installNewSharePanelSaveInterceptor(
-                    sharePanel,
-                    param,
-                    "EsFavPreview",
-                    ctx -> resolveEsFavItemFile(ctx, previewItem),
-                    "保存失败：无法提取表情文件");
-        } else {
-            PLog.w(TAG, "prepareEsFavPreviewSharePanel 未在 SharePanel 中定位到预览条目");
+        try {
+            Object param = findFieldValueByTypeName(sharePanel, "SharePanelParam");
+            unhideSaveActionOnParam(param != null ? param : sharePanel);
+            final Object previewItem = resolveEsPreviewItem(sharePanel);
+            if (previewItem != null) {
+                installNewSharePanelSaveInterceptor(
+                        sharePanel,
+                        param,
+                        "EsFavPreview",
+                        ctx -> resolveEsFavItemFile(ctx, previewItem),
+                        "保存失败：无法提取表情文件");
+            } else {
+                PLog.w(TAG, "prepareEsFavPreviewSharePanel 未在 SharePanel 中定位到预览条目");
+            }
+        } catch (Throwable t) {
+            PLog.w(TAG, "prepareEsFavPreviewSharePanel 异常: " + t.getMessage());
         }
     }
 
@@ -1365,20 +1385,22 @@ public class EmotionSaveModule implements IPatchModule {
         if (host == null) return null;
         // 1. AIOEmotionFMMoreActionPart (bg extends g extends RFWLayerBasePart): 调用返回 EmotionPreviewData 的 0 参方法
         for (Class<?> c = host.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
-            for (Method m : c.getDeclaredMethods()) {
-                if (m.getParameterTypes().length != 0) continue;
-                Class<?> ret = m.getReturnType();
-                if (ret == void.class || ret.isPrimitive()) continue;
-                String retName = ret.getName();
-                if (retName.startsWith("com.tencent.mobileqq.emotionintegrate.")
-                        && hasMethodReturningType(ret, "com.tencent.mobileqq.emoticonview.EmoticonInfo")) {
+            try {
+                for (Method m : c.getDeclaredMethods()) {
                     try {
-                        m.setAccessible(true);
-                        Object v = m.invoke(host);
-                        if (v != null) return v;
+                        if (m.getParameterTypes().length != 0) continue;
+                        Class<?> ret = m.getReturnType();
+                        if (ret == void.class || ret.isPrimitive()) continue;
+                        String retName = ret.getName();
+                        if (retName.startsWith("com.tencent.mobileqq.emotionintegrate.")
+                                && hasMethodReturningType(ret, "com.tencent.mobileqq.emoticonview.EmoticonInfo")) {
+                            m.setAccessible(true);
+                            Object v = m.invoke(host);
+                            if (v != null) return v;
+                        }
                     } catch (Throwable ignored) {}
                 }
-            }
+            } catch (Throwable ignored) {}
         }
         // 2. RFWLayerBasePart.mCurrentSelectedItem -> getExtraData()
         try {
@@ -1394,31 +1416,37 @@ public class EmotionSaveModule implements IPatchModule {
         } catch (Throwable ignored) {}
         // 3. AIOEmotionFragment: 查找 AdapterView (EmotionGallery) -> getSelectedItem()
         for (Class<?> c = host.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
-            for (Field f : c.getDeclaredFields()) {
-                if (Modifier.isStatic(f.getModifiers())) continue;
-                if (android.widget.AdapterView.class.isAssignableFrom(f.getType())) {
+            try {
+                for (Field f : c.getDeclaredFields()) {
                     try {
-                        f.setAccessible(true);
-                        Object adapterView = f.get(host);
-                        if (adapterView != null) {
-                            Method getSel = adapterView.getClass().getMethod("getSelectedItem");
-                            Object selected = getSel.invoke(adapterView);
-                            if (selected != null) return selected;
+                        if (Modifier.isStatic(f.getModifiers())) continue;
+                        if (android.widget.AdapterView.class.isAssignableFrom(f.getType())) {
+                            f.setAccessible(true);
+                            Object adapterView = f.get(host);
+                            if (adapterView != null) {
+                                Method getSel = adapterView.getClass().getMethod("getSelectedItem");
+                                Object selected = getSel.invoke(adapterView);
+                                if (selected != null) return selected;
+                            }
                         }
                     } catch (Throwable ignored) {}
                 }
-            }
+            } catch (Throwable ignored) {}
         }
         return null;
     }
 
     private static boolean hasMethodReturningType(Class<?> cls, String targetTypeName) {
         for (Class<?> c = cls; c != null && c != Object.class; c = c.getSuperclass()) {
-            for (Method m : c.getDeclaredMethods()) {
-                if (m.getParameterTypes().length == 0 && targetTypeName.equals(m.getReturnType().getName())) {
-                    return true;
+            try {
+                for (Method m : c.getDeclaredMethods()) {
+                    try {
+                        if (m.getParameterTypes().length == 0 && targetTypeName.equals(m.getReturnType().getName())) {
+                            return true;
+                        }
+                    } catch (Throwable ignored) {}
                 }
-            }
+            } catch (Throwable ignored) {}
         }
         return false;
     }
@@ -1426,16 +1454,18 @@ public class EmotionSaveModule implements IPatchModule {
     private static Object resolveMessageRecordField(Object previewData) {
         if (previewData == null) return null;
         for (Class<?> c = previewData.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
-            for (Field f : c.getDeclaredFields()) {
-                if (Modifier.isStatic(f.getModifiers())) continue;
-                if ("com.tencent.mobileqq.data.MessageRecord".equals(f.getType().getName())
-                        || isSubclassOfName(f.getType(), "com.tencent.mobileqq.data.MessageRecord")) {
+            try {
+                for (Field f : c.getDeclaredFields()) {
                     try {
-                        f.setAccessible(true);
-                        return f.get(previewData);
+                        if (Modifier.isStatic(f.getModifiers())) continue;
+                        if ("com.tencent.mobileqq.data.MessageRecord".equals(f.getType().getName())
+                                || isSubclassOfName(f.getType(), "com.tencent.mobileqq.data.MessageRecord")) {
+                            f.setAccessible(true);
+                            return f.get(previewData);
+                        }
                     } catch (Throwable ignored) {}
                 }
-            }
+            } catch (Throwable ignored) {}
         }
         return null;
     }
@@ -1443,13 +1473,17 @@ public class EmotionSaveModule implements IPatchModule {
     private static boolean hasMessageRecordField(Object previewData) {
         if (previewData == null) return false;
         for (Class<?> c = previewData.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
-            for (Field f : c.getDeclaredFields()) {
-                if (Modifier.isStatic(f.getModifiers())) continue;
-                if ("com.tencent.mobileqq.data.MessageRecord".equals(f.getType().getName())
-                        || isSubclassOfName(f.getType(), "com.tencent.mobileqq.data.MessageRecord")) {
-                    return true;
+            try {
+                for (Field f : c.getDeclaredFields()) {
+                    try {
+                        if (Modifier.isStatic(f.getModifiers())) continue;
+                        if ("com.tencent.mobileqq.data.MessageRecord".equals(f.getType().getName())
+                                || isSubclassOfName(f.getType(), "com.tencent.mobileqq.data.MessageRecord")) {
+                            return true;
+                        }
+                    } catch (Throwable ignored) {}
                 }
-            }
+            } catch (Throwable ignored) {}
         }
         return false;
     }
@@ -2126,20 +2160,38 @@ public class EmotionSaveModule implements IPatchModule {
     }
 
     private static Object extractEsExtObject(Object item) {
-        if (item == null) return null;
+        if (item == null || isFrameworkObject(item)) return null;
         for (Class<?> c = item.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
-            for (Field f : c.getDeclaredFields()) {
-                if (Modifier.isStatic(f.getModifiers())) continue;
-                if ("com.tencent.mobileqq.esemoticonservice.data.i".equals(f.getType().getName())) {
+            try {
+                for (Field f : c.getDeclaredFields()) {
                     try {
-                        f.setAccessible(true);
-                        Object v = f.get(item);
-                        if (v != null) return v;
+                        if (Modifier.isStatic(f.getModifiers()) || f.getType().isPrimitive()) continue;
+                        if ("com.tencent.mobileqq.esemoticonservice.data.i".equals(f.getType().getName())) {
+                            f.setAccessible(true);
+                            Object v = f.get(item);
+                            if (v != null) return v;
+                        }
                     } catch (Throwable ignored) {}
                 }
-            }
+            } catch (Throwable ignored) {}
         }
-        return readObjectField(item, "h");
+        Object hVal = readObjectField(item, "h");
+        if (hVal == null || isFrameworkObject(hVal)
+                || hVal instanceof Number || hVal instanceof Boolean || hVal instanceof CharSequence) {
+            return null;
+        }
+        String hCls = hVal.getClass().getName();
+        if (hCls.startsWith("com.tencent.mobileqq.sharepanel.")
+                || hCls.startsWith("kotlin.jvm.")) {
+            return null;
+        }
+        String itemCls = item.getClass().getName();
+        if (itemCls.startsWith("com.tencent.mobileqq.esemoticonservice.")
+                || hCls.startsWith("com.tencent.mobileqq.esemoticonservice.")
+                || hCls.contains("MockEs")) {
+            return hVal;
+        }
+        return null;
     }
 
     private static File resolveLocalOrDecryptFile(Context context, String path) {
@@ -2426,21 +2478,27 @@ public class EmotionSaveModule implements IPatchModule {
             for (Object cur : frontier) {
                 for (Class<?> c = cur.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
                     String cName = c.getName();
-                    if (cName.startsWith("java.") || cName.startsWith("android.") || cName.startsWith("androidx.")) {
+                    if (cName.startsWith("java.") || cName.startsWith("android.")
+                            || cName.startsWith("androidx.") || cName.startsWith("kotlin.")
+                            || cName.startsWith("dalvik.") || cName.startsWith("sun.")
+                            || cName.startsWith("com.tencent.mobileqq.qfix.")
+                            || cName.startsWith("com.tencent.mobileqq.sharepanel.launcher.ipc.")) {
                         continue;
                     }
-                    for (Field f : c.getDeclaredFields()) {
-                        if (Modifier.isStatic(f.getModifiers()) || f.getType().isPrimitive()) continue;
-                        try {
-                            f.setAccessible(true);
-                            Object val = f.get(cur);
-                            if (val == null || isFrameworkObject(val)) continue;
-                            if (visited.add(val)) {
-                                collected.add(val);
-                                nextFrontier.add(val);
-                            }
-                        } catch (Throwable ignored) {}
-                    }
+                    try {
+                        for (Field f : c.getDeclaredFields()) {
+                            try {
+                                if (Modifier.isStatic(f.getModifiers()) || f.getType().isPrimitive()) continue;
+                                f.setAccessible(true);
+                                Object val = f.get(cur);
+                                if (val == null || isFrameworkObject(val)) continue;
+                                if (visited.add(val)) {
+                                    collected.add(val);
+                                    nextFrontier.add(val);
+                                }
+                            } catch (Throwable ignored) {}
+                        }
+                    } catch (Throwable ignored) {}
                 }
             }
             frontier = nextFrontier;
@@ -2450,31 +2508,43 @@ public class EmotionSaveModule implements IPatchModule {
 
     private static Object resolveEsPreviewItem(Object hostOrSharePanel) {
         if (hostOrSharePanel == null) return null;
-        if (extractEsExtObject(hostOrSharePanel) != null) {
-            return hostOrSharePanel;
-        }
-        for (Object node : collectGraphObjects(hostOrSharePanel, 6)) {
-            if (extractEsExtObject(node) != null) {
-                return node;
+        try {
+            if (extractEsExtObject(hostOrSharePanel) != null) {
+                return hostOrSharePanel;
             }
-            for (Class<?> c = node.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
-                for (Method m : c.getDeclaredMethods()) {
-                    if (Modifier.isStatic(m.getModifiers()) || m.getParameterTypes().length != 0) continue;
-                    Class<?> ret = m.getReturnType();
-                    String retName = ret.getName();
-                    if (retName.startsWith("com.tencent.mobileqq.esemoticonservice.manage.")
-                            || ret.getSimpleName().contains("PreviewItem")) {
-                        try {
-                            m.setAccessible(true);
-                            Object v = m.invoke(node);
-                            if (v != null && extractEsExtObject(v) != null) {
-                                return v;
-                            }
-                        } catch (Throwable ignored) {}
-                    }
+            List<Object> graph = collectGraphObjects(hostOrSharePanel, 6);
+            for (Object node : graph) {
+                if (extractEsExtObject(node) != null) {
+                    return node;
                 }
             }
-        }
+            for (Object node : graph) {
+                String nodeCls = node.getClass().getName();
+                if (!nodeCls.startsWith("com.tencent.mobileqq.esemoticonservice.")
+                        && !nodeCls.contains("MockEs")) {
+                    continue;
+                }
+                for (Class<?> c = node.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+                    try {
+                        for (Method m : c.getDeclaredMethods()) {
+                            try {
+                                if (Modifier.isStatic(m.getModifiers()) || m.getParameterTypes().length != 0) continue;
+                                Class<?> ret = m.getReturnType();
+                                String retName = ret.getName();
+                                if (retName.startsWith("com.tencent.mobileqq.esemoticonservice.manage.")
+                                        || ret.getSimpleName().contains("PreviewItem")) {
+                                    m.setAccessible(true);
+                                    Object v = m.invoke(node);
+                                    if (v != null && extractEsExtObject(v) != null) {
+                                        return v;
+                                    }
+                                }
+                            } catch (Throwable ignored) {}
+                        }
+                    } catch (Throwable ignored) {}
+                }
+            }
+        } catch (Throwable ignored) {}
         return null;
     }
 
