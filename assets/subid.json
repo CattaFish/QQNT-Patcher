@@ -6541,5 +6541,203 @@
     "arch": "Pad",
     "date": "2026-11-21",
     "channel": "官方"
+  },
+  "537407147": {
+    "summary": "QQ 9.3.90.43625",
+    "platform": "Android",
+    "version": "9.3.90.43625",
+    "arch": "Phone",
+    "date": "2026-11-25",
+    "channel": "官方"
+  },
+  "537407148": {
+    "summary": "QQ 9.3.90.43625",
+    "platform": "Android",
+    "version": "9.3.90.43625",
+    "arch": "Phone",
+    "date": "2026-11-25 / 2026-11-26 / 2026-11-27",
+    "dates": [
+      "2026-11-25",
+      "2026-11-26",
+      "2026-11-27"
+    ],
+    "channel": "应用宝 / 三星 / 应用汇",
+    "channels": [
+      "应用宝",
+      "三星",
+      "应用汇"
+    ]
+  },
+  "537407149": {
+    "summary": "QQ 9.3.90.43625",
+    "platform": "Android",
+    "version": "9.3.90.43625",
+    "arch": "Phone",
+    "date": "2026-11-30",
+    "channel": "vivo"
+  },
+  "537407150": {
+    "summary": "QQ 9.3.90.43625",
+    "platform": "Android",
+    "version": "9.3.90.43625",
+    "arch": "Phone",
+    "date": "2026-11-26",
+    "channel": "华为"
+  },
+  "537407151": {
+    "summary": "QQ 9.3.90.43625",
+    "platform": "Android",
+    "version": "9.3.90.43625",
+    "arch": "Phone",
+    "date": "2026-11-30",
+    "channel": "荣耀"
+  },
+  "537407152": {
+    "summary": "QQ 9.3.90.43625",
+    "platform": "Android",
+    "version": "9.3.90.43625",
+    "arch": "Phone",
+    "date": "2026-11-30",
+    "channel": "小米"
+  },
+  "537407153": {
+    "summary": "QQ 9.3.90.43625",
+    "platform": "Android",
+    "version": "9.3.90.43625",
+    "arch": "Phone",
+    "date": "2026-12-01",
+    "channel": "OPPO"
+  },
+  "537407158": {
+    "summary": "QQ 9.3.90.43625",
+    "platform": "Android",
+    "version": "9.3.90.43625",
+    "arch": "Phone",
+    "date": "2026-12-01",
+    "channel": "豌豆荚"
+  },
+  "537407186": {
+    "summary": "QQ(Pad) 9.3.90.43625",
+    "platform": "Android",
+    "version": "9.3.90.43625",
+    "arch": "Pad",
+    "date": "2026-11-25",
+    "channel": "官方"
+  },
+  "537407187": {
+    "summary": "QQ(Pad) 9.3.90.43625",
+    "platform": "Android",
+    "version": "9.3.90.43625",
+    "arch": "Pad",
+    "date": "2026-11-25 / 2026-11-26 / 2026-11-27",
+    "dates": [
+      "2026-11-25",
+      "2026-11-26",
+      "2026-11-27"
+    ],
+    "channel": "应用宝 / 三星 / 应用汇",
+    "channels": [
+      "应用宝",
+      "三星",
+      "应用汇"
+    ]
+  },
+  "537407188": {
+    "summary": "QQ(Pad) 9.3.90.43625",
+    "platform": "Android",
+    "version": "9.3.90.43625",
+    "arch": "Pad",
+    "date": "2026-11-30",
+    "channel": "vivo"
+  },
+  "537407189": {
+    "summary": "QQ(Pad) 9.3.90.43625",
+    "platform": "Android",
+    "version": "9.3.90.43625",
+    "arch": "Pad",
+    "date": "2026-11-26",
+    "channel": "华为"
+  },
+  "537407190": {
+    "summary": "QQ(Pad) 9.3.90.43625",
+    "platform": "Android",
+    "version": "9.3.90.43625",
+    "arch": "Pad",
+    "date": "2026-11-30",
+    "channel": "荣耀"
+  },
+  "537407191": {
+    "summary": "QQ(Pad) 9.3.90.43625",
+    "platform": "Android",
+    "version": "9.3.90.43625",
+    "arch": "Pad",
+    "date": "2026-11-30",
+    "channel": "小米"
+  },
+  "537407192": {
+    "summary": "QQ(Pad) 9.3.90.43625",
+    "platform": "Android",
+    "version": "9.3.90.43625",
+    "arch": "Pad",
+    "date": "2026-12-01",
+    "channel": "OPPO"
+  },
+  "537407197": {
+    "summary": "QQ(Pad) 9.3.90.43625",
+    "platform": "Android",
+    "version": "9.3.90.43625",
+    "arch": "Pad",
+    "date": "2026-12-01",
+    "channel": "豌豆荚"
+  },
+  "537409174": {
+    "summary": "QQ 9.3.95.43945-Beta",
+    "platform": "Android",
+    "version": "9.3.95.43945-Beta",
+    "is_beta": true,
+    "arch": "Phone",
+    "date": "2026-12-03",
+    "channel": "官方"
+  },
+  "537409185": {
+    "summary": "QQ(Pad) 9.3.95.43945-Beta",
+    "platform": "Android",
+    "version": "9.3.95.43945-Beta",
+    "is_beta": true,
+    "arch": "Pad",
+    "date": "2026-12-03",
+    "channel": "官方"
+  },
+  "537409637": {
+    "summary": "QQ 9.3.95.44050",
+    "platform": "Android",
+    "version": "9.3.95.44050",
+    "arch": "Phone",
+    "date": "2026-12-08 / 2026-12-09",
+    "dates": [
+      "2026-12-08",
+      "2026-12-09"
+    ],
+    "channel": "应用宝 / 三星",
+    "channels": [
+      "应用宝",
+      "三星"
+    ]
+  },
+  "537409676": {
+    "summary": "QQ(Pad) 9.3.95.44050",
+    "platform": "Android",
+    "version": "9.3.95.44050",
+    "arch": "Pad",
+    "date": "2026-12-08 / 2026-12-09",
+    "dates": [
+      "2026-12-08",
+      "2026-12-09"
+    ],
+    "channel": "应用宝 / 三星",
+    "channels": [
+      "应用宝",
+      "三星"
+    ]
   }
 }

@@ -2,7 +2,6 @@ package com.tencent.qqnt.patch.modules.purify;
 
 import android.app.Activity;
 import android.view.View;
-import android.view.ViewGroup;
 import android.widget.TextView;
 
 import com.tencent.qqnt.patch.IPatchModule;
@@ -74,6 +73,7 @@ public class SimplifySettingMeModule implements IPatchModule {
     private static volatile Class<?> sCachedSectionClass = null;
     private static volatile Field sCachedRedContainerField = null;
     private static volatile Field sCachedSubTitleField = null;
+    private static volatile Method sCachedSetNotifyMethod = null;
 
     private static volatile Class<?> sCachedPanelClass = null;
     private static volatile Field sCachedRecyclerViewField = null;
@@ -136,11 +136,6 @@ public class SimplifySettingMeModule implements IPatchModule {
     }
 
     @Override
-    public void onConfigReload() {
-        reloadConfigFromStorage();
-    }
-
-    @Override
     public List<Object> getSubSettingItems(ClassLoader cl, Activity activity, Runnable onRefresh) {
         int count = getHiddenIds().size();
         boolean hideRed = isHideRedDotConfigOn();
@@ -171,7 +166,7 @@ public class SimplifySettingMeModule implements IPatchModule {
         final Set<String> pending = new LinkedHashSet<>(getHiddenIds());
         final boolean[] pendingHideRed = new boolean[]{ isHideRedDotConfigOn() };
 
-        SettingDialogBuilder builder = SettingDialogBuilder.build(activity, "侧滑栏精简");
+        SettingDialogBuilder builder = SettingDialogBuilder.build(activity, "侧边栏精简");
 
         builder.addSwitch("隐藏红点推广", null, pendingHideRed[0], checked -> pendingHideRed[0] = checked);
 
@@ -234,12 +229,6 @@ public class SimplifySettingMeModule implements IPatchModule {
                 SettingDialogBuilder.dp2px(activity, 4)
         );
         return tv;
-    }
-
-    public static void reloadConfigFromStorage() {
-        sHiddenIds = null;
-        sHideRedDot = null;
-        sConfigVersion.incrementAndGet();
     }
 
     private static boolean isHideRedDotConfigOn() {
@@ -339,35 +328,47 @@ public class SimplifySettingMeModule implements IPatchModule {
     }
 
     /**
-     * 由 section/c.onBindData 调用：拦截天书红点初始化，同时清理红点容器与推广副标题
+     * 由 section/c.onBindData 调用：开启去红点时置空天书红点路径，同时保留 TianshuRedTouch 对象
      */
-    public static boolean filterSectionRedDot(Object sectionObj, boolean originalTianshuEnabled) {
-        if (!shouldHideRedDot()) {
-            return originalTianshuEnabled;
+    public static String filterRedDotPath(String originalPath) {
+        if (shouldHideRedDot()) {
+            return null;
         }
+        return originalPath;
+    }
+
+    /**
+     * 由 section/c.onBindData 调用：开启去红点时跳过红点回调注册，并隐藏红点容器与推广副标题
+     */
+    public static void bindSectionRedDotCallback(Object sectionObj, Object redTouchObj, Object callbackObj) {
         try {
-            if (sectionObj != null) {
-                ensureSectionFields(sectionObj.getClass());
-                if (sCachedRedContainerField != null) {
-                    Object container = sCachedRedContainerField.get(sectionObj);
-                    if (container instanceof ViewGroup) {
-                        ((ViewGroup) container).removeAllViews();
+            if (shouldHideRedDot()) {
+                if (sectionObj != null) {
+                    ensureSectionFields(sectionObj.getClass());
+                    if (sCachedRedContainerField != null) {
+                        Object container = sCachedRedContainerField.get(sectionObj);
+                        if (container instanceof View) {
+                            ((View) container).setVisibility(View.GONE);
+                        }
                     }
-                    if (container instanceof View) {
-                        ((View) container).setVisibility(View.GONE);
+                    if (sCachedSubTitleField != null) {
+                        Object subTitle = sCachedSubTitleField.get(sectionObj);
+                        if (subTitle instanceof View) {
+                            ((View) subTitle).setVisibility(View.GONE);
+                        }
                     }
                 }
-                if (sCachedSubTitleField != null) {
-                    Object subTitle = sCachedSubTitleField.get(sectionObj);
-                    if (subTitle instanceof View) {
-                        ((View) subTitle).setVisibility(View.GONE);
-                    }
+                return;
+            }
+            if (redTouchObj != null && callbackObj != null) {
+                Method m = resolveSetNotifyMethod(redTouchObj.getClass());
+                if (m != null) {
+                    m.invoke(redTouchObj, callbackObj);
                 }
             }
         } catch (Throwable t) {
-            PLog.w(TAG, "filterSectionRedDot 异常: " + t.getMessage());
+            PLog.w(TAG, "bindSectionRedDotCallback 异常: " + t.getMessage());
         }
-        return false;
     }
 
     /**
@@ -492,6 +493,20 @@ public class SimplifySettingMeModule implements IPatchModule {
         } catch (Throwable t) {
             PLog.w(TAG, "safeInsertItem 异常: " + t.getMessage());
         }
+    }
+
+    private static Method resolveSetNotifyMethod(Class<?> cls) {
+        Method cached = sCachedSetNotifyMethod;
+        if (cached != null) {
+            return cached;
+        }
+        for (Method m : cls.getMethods()) {
+            if ("setNotifyRedBadgeUpdate".equals(m.getName()) && m.getParameterTypes().length == 1) {
+                sCachedSetNotifyMethod = m;
+                return m;
+            }
+        }
+        return null;
     }
 
     private static void ensureSectionFields(Class<?> cls) {
