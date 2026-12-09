@@ -41,7 +41,7 @@ public class OneClickLikeModule implements IPatchModule {
 
     @Override
     public String getSubName() {
-        return "点击资料卡或访客页点赞时自动点满当日可赞次数";
+        return "资料卡或访客页点赞时自动点满当日可赞次数";
     }
 
     @Override
