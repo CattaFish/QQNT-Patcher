@@ -156,21 +156,6 @@ public class ModuleManager {
         return current;
     }
 
-    public static byte[] dispatchSendSSOReply(IQQNTWrapperSession session, String cmd, int ssoRetCode, byte[] pbBuffer) {
-        ensureInitialized();
-        byte[] current = pbBuffer;
-        for (IPatchModule m : sModules) {
-            if (m.isEnabled()) {
-                try {
-                    current = m.onSendSSOReply(session, cmd, ssoRetCode, current);
-                } catch (Throwable t) {
-                    PLog.e(TAG, "[" + m.getId() + "] onSendSSOReply 异常", t);
-                }
-            }
-        }
-        return current;
-    }
-
     public static void dispatchSendMsg(ArrayList<MsgElement> elements) {
         ensureInitialized();
         for (IPatchModule m : sModules) {

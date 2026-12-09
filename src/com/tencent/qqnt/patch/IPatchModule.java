@@ -44,7 +44,6 @@ public interface IPatchModule {
     default void onInit(Context context) {}
     default void onConfigReload() {}
     default byte[] onMsfPush(IQQNTWrapperSession session, String cmd, byte[] buf) { return buf; }
-    default byte[] onSendSSOReply(IQQNTWrapperSession session, String cmd, int ssoRetCode, byte[] pbBuffer) { return pbBuffer; }
     default void onSendMsg(ArrayList<MsgElement> elements) {}
     default void onRecvMsg(List<MsgRecord> msgList) {}
     default void onAIOMsgItem(MsgRecord record) {}

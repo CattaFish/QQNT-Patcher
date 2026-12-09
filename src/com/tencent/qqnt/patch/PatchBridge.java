@@ -18,7 +18,6 @@ import java.util.List;
 
 public class PatchBridge {
 
-    private static final String TAG = "PatchBridge";
     private static final ThreadLocal<WeakReference<Object>> sCurrentFileItem = new ThreadLocal<>();
 
     public static void setCurrentFileItem(Object fileItem) {
@@ -86,42 +85,6 @@ public class PatchBridge {
             com.tencent.qqnt.patch.plugin.MsfPushEventHandler.onMsfPush(cmd, buf);
         } catch (Throwable ignored) {}
         return ModuleManager.dispatchMsfPush(session, cmd, buf);
-    }
-
-    private static volatile java.lang.reflect.Field sRspPbBufferField;
-    private static volatile boolean sRspPbBufferFieldAttempted;
-
-    public static void handleSendSSOReply(IQQNTWrapperSession session, String cmd, int ssoRetCode, Object rspInfo) {
-        PatchBootstrap.ensureStarted();
-        if (session != null) {
-            com.tencent.qqnt.patch.plugin.MsgSender.setSession(session);
-        }
-        if (cmd == null || rspInfo == null) return;
-        try {
-            java.lang.reflect.Field f = sRspPbBufferField;
-            if (f == null && !sRspPbBufferFieldAttempted) {
-                sRspPbBufferFieldAttempted = true;
-                try {
-                    f = rspInfo.getClass().getField("pbBuffer");
-                    f.setAccessible(true);
-                    sRspPbBufferField = f;
-                } catch (Throwable t) {
-                    PLog.e(TAG, "解析 MsfRspInfo.pbBuffer 失败", t);
-                    return;
-                }
-            }
-            if (f == null) return;
-            Object raw = f.get(rspInfo);
-            if (!(raw instanceof byte[])) return;
-            byte[] orig = (byte[]) raw;
-            if (orig.length == 0) return;
-            byte[] filtered = ModuleManager.dispatchSendSSOReply(session, cmd, ssoRetCode, orig);
-            if (filtered != null && filtered != orig) {
-                f.set(rspInfo, filtered);
-            }
-        } catch (Throwable t) {
-            PLog.e(TAG, "handleSendSSOReply 异常", t);
-        }
     }
 
     public static void onProfileCardMoreResume(Object activity) {

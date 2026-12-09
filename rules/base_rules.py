@@ -27,29 +27,6 @@ BASE_RULES = [
 """
     },
     {
-        "name": "MSF SSO 应答底层协议总线",
-        "bus": "bus_msf",
-        "target_class": "Lcom/tencent/qqnt/kernel/nativeinterface/IQQNTWrapperSession$CppProxy;",
-        "target_method": "onSendSSOReply(JLjava/lang/String;ILjava/lang/String;Lcom/tencent/qqnt/kernel/nativeinterface/MsfRspInfo;)V",
-        "type": "REPLACE",
-        "smali": """
-.method public onSendSSOReply(JLjava/lang/String;ILjava/lang/String;Lcom/tencent/qqnt/kernel/nativeinterface/MsfRspInfo;)V
-    .locals 9
-    move-object v0, p6
-    invoke-static {p0, p3, p4, v0}, Lcom/tencent/qqnt/patch/PatchBridge;->handleSendSSOReply(Lcom/tencent/qqnt/kernel/nativeinterface/IQQNTWrapperSession;Ljava/lang/String;ILjava/lang/Object;)V
-    iget-wide v1, p0, Lcom/tencent/qqnt/kernel/nativeinterface/IQQNTWrapperSession$CppProxy;->nativeRef:J
-    move-object v0, p0
-    move-wide v3, p1
-    move-object v5, p3
-    move v6, p4
-    move-object v7, p5
-    move-object v8, p6
-    invoke-direct/range {v0 .. v8}, Lcom/tencent/qqnt/kernel/nativeinterface/IQQNTWrapperSession$CppProxy;->native_onSendSSOReply(JJLjava/lang/String;ILjava/lang/String;Lcom/tencent/qqnt/kernel/nativeinterface/MsfRspInfo;)V
-    return-void
-.end method
-"""
-    },
-    {
         "name": "QQ 原生二级设置页面挂载",
         "bus": "bus_setting",
         "target_class": "Lcom/tencent/mobileqq/setting/generalSetting/GeneralSettingFragment;",
