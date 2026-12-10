@@ -16,7 +16,9 @@ import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Proxy;
+import java.lang.reflect.Type;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
@@ -58,9 +60,7 @@ public final class EmotionPanelHelper {
             try {
                 Method m = unitedConfig.getClass().getMethod("isSwitchOn", String.class, Boolean.class);
                 Object res = m.invoke(unitedConfig, key, defVal);
-                if (res instanceof Boolean) {
-                    return (Boolean) res;
-                }
+                if (res instanceof Boolean) return (Boolean) res;
             } catch (Throwable t) {
                 PLog.w(TAG, "filterUnitedConfigSwitch 回退调用异常: " + t.getMessage());
             }
@@ -76,9 +76,7 @@ public final class EmotionPanelHelper {
             try {
                 Method m = freesiaWrapper.getClass().getMethod("isSwitchOn", String.class, boolean.class);
                 Object res = m.invoke(freesiaWrapper, key, defVal);
-                if (res instanceof Boolean) {
-                    return (Boolean) res;
-                }
+                if (res instanceof Boolean) return (Boolean) res;
             } catch (Throwable t) {
                 PLog.w(TAG, "filterFreesiaSwitch 回退调用异常: " + t.getMessage());
             }
@@ -101,12 +99,8 @@ public final class EmotionPanelHelper {
             for (Object item : result) {
                 if (item == null) continue;
                 String id = extractActionId(item);
-                if (ACTION_SAVE_TO_PHONE.equals(id)) {
-                    return result;
-                }
-                if (templateItem == null || "add_emote".equals(id)) {
-                    templateItem = item;
-                }
+                if (ACTION_SAVE_TO_PHONE.equals(id)) return result;
+                if (templateItem == null || "add_emote".equals(id)) templateItem = item;
             }
 
             Object saveItem = buildSaveActionItem(templateItem);
@@ -129,13 +123,6 @@ public final class EmotionPanelHelper {
     }
 
     private static String extractActionId(Object actionItem) {
-        try {
-            Method m = actionItem.getClass().getMethod("a");
-            if (m.getReturnType() == String.class) {
-                return (String) m.invoke(actionItem);
-            }
-        } catch (Throwable ignored) {}
-
         for (Class<?> c = actionItem.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
             for (Field f : c.getDeclaredFields()) {
                 if (f.getType() == String.class && !Modifier.isStatic(f.getModifiers())) {
@@ -182,19 +169,16 @@ public final class EmotionPanelHelper {
     }
 
     private static int resolveDownloadIconResId() {
-        if (sCachedDownloadIconResId > 0) {
-            return sCachedDownloadIconResId;
-        }
+        if (sCachedDownloadIconResId > 0) return sCachedDownloadIconResId;
         Context ctx = AppContext.get();
         if (ctx == null) return 0;
         String pkg = ctx.getPackageName();
-        String[] candidates = new String[]{
+        for (String name : new String[]{
                 "qui_download",
                 "qui_download_icon_primary",
                 "qui_save",
                 "qui_download_selector"
-        };
-        for (String name : candidates) {
+        }) {
             try {
                 int id = ctx.getResources().getIdentifier(name, "drawable", pkg);
                 if (id != 0) {
@@ -211,17 +195,13 @@ public final class EmotionPanelHelper {
     // =========================================================================
 
     public static void onBeforeShowNewSharePanel(Object sharePanel) {
-        if (!EmotionSaveModule.isModuleActive() || sharePanel == null) {
-            return;
-        }
+        if (!EmotionSaveModule.isModuleActive() || sharePanel == null) return;
         try {
             Object param = EmotionReflect.findFieldValueByTypeName(sharePanel, "SharePanelParam");
-            if (param == null) {
-                return;
-            }
+            if (param == null) return;
             unhideSaveActionOnParam(param);
 
-            String sceneId = EmotionReflect.readStringField(param, "d");
+            String sceneId = resolveEmotionSceneIdFromParam(param);
             if (isMarketFaceScene(sceneId) || hasMarketFaceShareProvider(param, sharePanel)) {
                 installNewSharePanelSaveInterceptor(
                         sharePanel,
@@ -249,10 +229,25 @@ public final class EmotionPanelHelper {
         }
     }
 
-    public static void prepareEsFavPreviewSharePanel(Object sharePanel) {
-        if (!EmotionSaveModule.isModuleActive() || sharePanel == null) {
-            return;
+    private static String resolveEmotionSceneIdFromParam(Object param) {
+        if (param == null) return null;
+        for (Class<?> c = param.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+            for (Field f : c.getDeclaredFields()) {
+                if (Modifier.isStatic(f.getModifiers()) || f.getType() != String.class) continue;
+                try {
+                    f.setAccessible(true);
+                    Object v = f.get(param);
+                    if (v instanceof String && isEmotionDetailScene((String) v)) {
+                        return (String) v;
+                    }
+                } catch (Throwable ignored) {}
+            }
         }
+        return null;
+    }
+
+    public static void prepareEsFavPreviewSharePanel(Object sharePanel) {
+        if (!EmotionSaveModule.isModuleActive() || sharePanel == null) return;
         try {
             Object param = EmotionReflect.findFieldValueByTypeName(sharePanel, "SharePanelParam");
             unhideSaveActionOnParam(param != null ? param : sharePanel);
@@ -280,14 +275,11 @@ public final class EmotionPanelHelper {
             if (modifier == null) return;
 
             List<Map<Object, Object>> statusMaps = new ArrayList<>();
-            Map<Object, Object> preferredActionMap = null;
             Map<Object, Object> matchedActionMap = null;
 
             for (Field f : modifier.getClass().getDeclaredFields()) {
                 try {
-                    if (Modifier.isStatic(f.getModifiers()) || !Map.class.isAssignableFrom(f.getType())) {
-                        continue;
-                    }
+                    if (Modifier.isStatic(f.getModifiers()) || !Map.class.isAssignableFrom(f.getType())) continue;
                     f.setAccessible(true);
                     Object val = f.get(modifier);
                     if (!(val instanceof Map)) continue;
@@ -308,20 +300,17 @@ public final class EmotionPanelHelper {
                         matchedActionMap = map;
                         break;
                     }
-                    String fName = f.getName();
-                    if (preferredActionMap == null && ("d".equals(fName) || "statusMap".equals(fName))) {
-                        preferredActionMap = map;
-                    }
                     statusMaps.add(map);
                 } catch (Throwable ignored) {}
             }
 
             if (matchedActionMap != null) {
                 matchedActionMap.put(ACTION_SAVE_TO_PHONE, 0);
-            } else if (preferredActionMap != null) {
-                preferredActionMap.put(ACTION_SAVE_TO_PHONE, 0);
-            } else if (!statusMaps.isEmpty()) {
-                statusMaps.get(0).put(ACTION_SAVE_TO_PHONE, 0);
+            } else {
+                // 渠道 ID 不可能为 save_to_phone，写入状态 Map 安全无副作用
+                for (Map<Object, Object> map : statusMaps) {
+                    map.put(ACTION_SAVE_TO_PHONE, 0);
+                }
             }
         } catch (Throwable t) {
             PLog.w(TAG, "unhideSaveActionOnParam 异常: " + t.getMessage());
@@ -340,23 +329,16 @@ public final class EmotionPanelHelper {
 
     @SuppressWarnings("unchecked")
     public static void ensureLegacySaveAction(List actionList) {
-        if (!EmotionSaveModule.isModuleActive() || actionList == null) {
-            return;
-        }
+        if (!EmotionSaveModule.isModuleActive() || actionList == null) return;
         try {
             for (Object item : actionList) {
                 if (item == null) continue;
-                Field f = item.getClass().getField("action");
-                if (f.getInt(item) == LEGACY_ACTION_SAVE_TO_PHONE) {
-                    return;
-                }
+                if (item.getClass().getField("action").getInt(item) == LEGACY_ACTION_SAVE_TO_PHONE) return;
             }
             Class<?> itemCls = Class.forName("com.tencent.mobileqq.utils.ShareActionSheetBuilder$ActionSheetItem");
-            Method buildMethod = itemCls.getMethod("build", int.class);
-            Object saveItem = buildMethod.invoke(null, LEGACY_ACTION_SAVE_TO_PHONE);
+            Object saveItem = itemCls.getMethod("build", int.class).invoke(null, LEGACY_ACTION_SAVE_TO_PHONE);
             if (saveItem != null) {
-                int idx = Math.min(2, actionList.size());
-                actionList.add(idx, saveItem);
+                actionList.add(Math.min(2, actionList.size()), saveItem);
             }
         } catch (Throwable t) {
             PLog.w(TAG, "ensureLegacySaveAction 异常: " + t.getMessage());
@@ -364,13 +346,9 @@ public final class EmotionPanelHelper {
     }
 
     public static boolean shouldShowPreviewMoreBtn(Object host, boolean origShow) {
-        if (origShow || !EmotionSaveModule.isModuleActive() || host == null) {
-            return origShow;
-        }
+        if (origShow || !EmotionSaveModule.isModuleActive() || host == null) return origShow;
         try {
-            if (isKeySourceOne(host) || !isNeedMoreBtnEnabled(host)) {
-                return false;
-            }
+            if (isKeySourceOne(host) || !isNeedMoreBtnEnabled(host)) return false;
             Object previewData = resolveCurrentPreviewData(host);
             boolean allow = (previewData != null)
                     ? !hasMessageRecordField(previewData)
@@ -386,21 +364,15 @@ public final class EmotionPanelHelper {
     }
 
     public static boolean handlePreviewMenuSave(Object host, int action, Object actionSheetItem) {
-        if (!EmotionSaveModule.isModuleActive() || host == null) {
-            return false;
-        }
+        if (!EmotionSaveModule.isModuleActive() || host == null) return false;
         int resolvedAction = action;
         if (resolvedAction != LEGACY_ACTION_SAVE_TO_PHONE && actionSheetItem != null) {
             resolvedAction = EmotionReflect.readIntField(actionSheetItem, "action", resolvedAction);
         }
-        if (resolvedAction != LEGACY_ACTION_SAVE_TO_PHONE) {
-            return false;
-        }
+        if (resolvedAction != LEGACY_ACTION_SAVE_TO_PHONE) return false;
 
         Object previewData = resolveCurrentPreviewData(host);
-        if (previewData == null) {
-            return false;
-        }
+        if (previewData == null) return false;
         if (hasMessageRecordField(previewData) && !isMarketFacePreview(host, previewData)) {
             return false;
         }
@@ -452,13 +424,10 @@ public final class EmotionPanelHelper {
             } catch (Throwable ignored) {}
         }
         try {
-            Field curItemField = EmotionReflect.findFieldRecursive(host.getClass(), "mCurrentSelectedItem");
-            if (curItemField != null) {
-                Object layerItem = curItemField.get(host);
-                if (layerItem != null) {
-                    Object extra = layerItem.getClass().getMethod("getExtraData").invoke(layerItem);
-                    if (extra != null) return extra;
-                }
+            Object layerItem = EmotionReflect.readObjectField(host, "mCurrentSelectedItem");
+            if (layerItem != null) {
+                Object extra = layerItem.getClass().getMethod("getExtraData").invoke(layerItem);
+                if (extra != null) return extra;
             }
         } catch (Throwable ignored) {}
         for (Class<?> c = host.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
@@ -481,19 +450,15 @@ public final class EmotionPanelHelper {
         return null;
     }
 
-    private static Object resolveMessageRecordField(Object previewData) {
-        if (previewData == null) return null;
-        for (Class<?> c = previewData.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+    private static Field findMessageRecordField(Class<?> cls) {
+        for (Class<?> c = cls; c != null && c != Object.class; c = c.getSuperclass()) {
             try {
                 for (Field f : c.getDeclaredFields()) {
-                    try {
-                        if (Modifier.isStatic(f.getModifiers())) continue;
-                        if ("com.tencent.mobileqq.data.MessageRecord".equals(f.getType().getName())
-                                || EmotionReflect.isSubclassOfName(f.getType(), "com.tencent.mobileqq.data.MessageRecord")) {
-                            f.setAccessible(true);
-                            return f.get(previewData);
-                        }
-                    } catch (Throwable ignored) {}
+                    if (Modifier.isStatic(f.getModifiers())) continue;
+                    if (EmotionReflect.isSubclassOfName(f.getType(), "com.tencent.mobileqq.data.MessageRecord")) {
+                        f.setAccessible(true);
+                        return f;
+                    }
                 }
             } catch (Throwable ignored) {}
         }
@@ -501,33 +466,29 @@ public final class EmotionPanelHelper {
     }
 
     private static boolean hasMessageRecordField(Object previewData) {
-        if (previewData == null) return false;
-        for (Class<?> c = previewData.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
-            try {
-                for (Field f : c.getDeclaredFields()) {
-                    try {
-                        if (Modifier.isStatic(f.getModifiers())) continue;
-                        if ("com.tencent.mobileqq.data.MessageRecord".equals(f.getType().getName())
-                                || EmotionReflect.isSubclassOfName(f.getType(), "com.tencent.mobileqq.data.MessageRecord")) {
-                            return true;
-                        }
-                    } catch (Throwable ignored) {}
-                }
-            } catch (Throwable ignored) {}
+        return previewData != null && findMessageRecordField(previewData.getClass()) != null;
+    }
+
+    private static Object resolveMessageRecordField(Object previewData) {
+        if (previewData == null) return null;
+        try {
+            Field f = findMessageRecordField(previewData.getClass());
+            return f != null ? f.get(previewData) : null;
+        } catch (Throwable ignored) {
+            return null;
         }
-        return false;
+    }
+
+    private static boolean isMarketFaceMsgRecord(Object msgRecord) {
+        if (msgRecord == null) return false;
+        return EmotionReflect.isSubclassOfName(msgRecord.getClass(), "com.tencent.mobileqq.data.MessageForMarketFace")
+                || EmotionReflect.readObjectField(msgRecord, "mMarkFaceMessage") != null;
     }
 
     private static boolean isMarketFacePreview(Object host, Object previewData) {
         Object msgRecord = resolveMessageRecordField(previewData);
         if (msgRecord != null) {
-            String clsName = msgRecord.getClass().getName();
-            if (clsName.endsWith("MessageForMarketFace")
-                    || EmotionReflect.isSubclassOfName(msgRecord.getClass(), "com.tencent.mobileqq.data.MessageForMarketFace")
-                    || EmotionReflect.readObjectField(msgRecord, "mMarkFaceMessage") != null) {
-                return true;
-            }
-            return false;
+            return isMarketFaceMsgRecord(msgRecord);
         }
         Object emoInfo = extractEmoticonInfoFromPreview(host, previewData);
         return emoInfo != null && (emoInfo.getClass().getName().endsWith("PicEmoticonInfo")
@@ -559,12 +520,10 @@ public final class EmotionPanelHelper {
                 }
             }
             Object msgRecord = resolveMessageRecordField(previewData);
-            if (msgRecord != null) {
-                Object mfMsg = EmotionReflect.readObjectField(msgRecord, "mMarkFaceMessage");
-                if (mfMsg != null) {
-                    Object queried = EmotionBatchHelper.queryEmoticonInfoSync(mfMsg);
-                    if (queried != null) return queried;
-                }
+            Object mfMsg = EmotionReflect.readObjectField(msgRecord, "mMarkFaceMessage");
+            if (mfMsg != null) {
+                Object queried = EmotionBatchHelper.queryEmoticonInfoSync(mfMsg);
+                if (queried != null) return queried;
             }
         }
         if (host != null) {
@@ -582,7 +541,7 @@ public final class EmotionPanelHelper {
                 }
             }
         }
-        if (previewData == null || hasMarketFaceMsgRecord(previewData)) {
+        if (previewData == null || isMarketFaceMsgRecord(resolveMessageRecordField(previewData))) {
             Object staticInfo = EmotionReflect.readStaticFieldByTypeSuffix(
                     "com.tencent.mobileqq.emotionintegrate.AIOEmotionFragment", "IPicEmoticonInfo");
             if (staticInfo != null) return staticInfo;
@@ -590,15 +549,6 @@ public final class EmotionPanelHelper {
                     "com.tencent.mobileqq.emotionintegrate.aioemotionpart.v", "IPicEmoticonInfo");
         }
         return null;
-    }
-
-    private static boolean hasMarketFaceMsgRecord(Object previewData) {
-        Object msgRecord = resolveMessageRecordField(previewData);
-        if (msgRecord == null) return false;
-        String clsName = msgRecord.getClass().getName();
-        return clsName.endsWith("MessageForMarketFace")
-                || EmotionReflect.isSubclassOfName(msgRecord.getClass(), "com.tencent.mobileqq.data.MessageForMarketFace")
-                || EmotionReflect.readObjectField(msgRecord, "mMarkFaceMessage") != null;
     }
 
     private static boolean hasEmoticonInfoFieldOrMethod(Class<?> cls) {
@@ -634,13 +584,9 @@ public final class EmotionPanelHelper {
 
     private static boolean hasMarketFaceShareProvider(Object param, Object sharePanel) {
         for (Object node : EmotionReflect.collectGraphObjects(param, 4)) {
-            if (isEmotionPreviewDataObject(node) && isMarketFacePreview(sharePanel, node)) {
-                return true;
-            }
+            if (isEmotionPreviewDataObject(node) && isMarketFacePreview(sharePanel, node)) return true;
             String clsName = node.getClass().getName();
-            if (clsName.endsWith("MarketFaceShareData") || clsName.endsWith("MessageForMarketFace")) {
-                return true;
-            }
+            if (clsName.endsWith("MarketFaceShareData") || clsName.endsWith("MessageForMarketFace")) return true;
         }
         return false;
     }
@@ -654,14 +600,12 @@ public final class EmotionPanelHelper {
                     if (EmotionImageHelper.isNonEmptyFile(f)) return f;
                 }
                 Object msgRecord = resolveMessageRecordField(node);
-                if (msgRecord != null) {
-                    Object mfMsg = EmotionReflect.readObjectField(msgRecord, "mMarkFaceMessage");
-                    if (mfMsg != null) {
-                        Object qInfo = EmotionBatchHelper.queryEmoticonInfoSync(mfMsg);
-                        if (qInfo != null) {
-                            File f = EmotionBatchHelper.extractFromPicEmoticonInfoWithDownload(qInfo, ctx);
-                            if (EmotionImageHelper.isNonEmptyFile(f)) return f;
-                        }
+                Object mfMsg = EmotionReflect.readObjectField(msgRecord, "mMarkFaceMessage");
+                if (mfMsg != null) {
+                    Object qInfo = EmotionBatchHelper.queryEmoticonInfoSync(mfMsg);
+                    if (qInfo != null) {
+                        File f = EmotionBatchHelper.extractFromPicEmoticonInfoWithDownload(qInfo, ctx);
+                        if (EmotionImageHelper.isNonEmptyFile(f)) return f;
                     }
                 }
             }
@@ -673,21 +617,19 @@ public final class EmotionPanelHelper {
         }
         Object shareData = queryShareDataProviderMarketFace(param);
         if (shareData != null) {
-            Object emoticon = EmotionReflect.readObjectField(shareData, "h");
+            // 按未混淆类型 Emoticon / MarkFaceMessage 直接读取，不写死字段名 h / d
+            Object emoticon = EmotionReflect.findFieldValueByTypeName(shareData, "Emoticon");
             if (emoticon != null) {
                 String epId = EmotionReflect.readStringField(emoticon, "epId");
                 String eId = EmotionReflect.readStringField(emoticon, "eId");
                 File f = EmotionBatchHelper.resolveMarketFaceByEpAndEid(ctx, epId, eId, null, null, null);
                 if (EmotionImageHelper.isNonEmptyFile(f)) return f;
                 boolean isApng = EmotionReflect.readBooleanField(emoticon, "isAPNG");
-                EmotionBatchHelper.tryDownloadAioEmoticon(emoticon, isApng ? 32 : 4);
-                f = EmotionBatchHelper.resolveMarketFaceByEpAndEid(ctx, epId, eId, null, null, null);
-                if (EmotionImageHelper.isNonEmptyFile(f)) return f;
-                EmotionBatchHelper.tryDownloadAioEmoticon(emoticon, isApng ? 4 : 32);
-                f = EmotionBatchHelper.resolveMarketFaceByEpAndEid(ctx, epId, eId, null, null, null);
+                f = EmotionBatchHelper.tryDownloadEmoticonWithRetry(emoticon, isApng,
+                        () -> EmotionBatchHelper.resolveMarketFaceByEpAndEid(ctx, epId, eId, null, null, null));
                 if (EmotionImageHelper.isNonEmptyFile(f)) return f;
             }
-            Object mfMsg = EmotionReflect.readObjectField(shareData, "d");
+            Object mfMsg = EmotionReflect.findFieldValueByTypeName(shareData, "MarkFaceMessage");
             if (mfMsg != null) {
                 Object qInfo = EmotionBatchHelper.queryEmoticonInfoSync(mfMsg);
                 if (qInfo != null) {
@@ -699,6 +641,9 @@ public final class EmotionPanelHelper {
         return null;
     }
 
+    /**
+     * 按泛型参数 Signature 包含 MarketFaceShareData 精准定位回调方法，不写死混淆方法名 g
+     */
     private static Object queryShareDataProviderMarketFace(Object param) {
         try {
             Class<?> cbIface = Class.forName("com.tencent.mobileqq.sharepanel.share.provider.c");
@@ -712,22 +657,36 @@ public final class EmotionPanelHelper {
                         }
                         return EmotionReflect.defaultValueForType(m.getReturnType());
                     });
-            Object emptyBundle = new Bundle();
+            Bundle emptyBundle = new Bundle();
             for (Object node : EmotionReflect.collectGraphObjects(param, 3)) {
                 if (!EmotionReflect.isSubclassOfName(node.getClass(), "com.tencent.mobileqq.sharepanel.share.provider.a")) {
                     continue;
                 }
                 for (Method m : node.getClass().getMethods()) {
                     Class<?>[] pts = m.getParameterTypes();
-                    if (pts.length == 2 && pts[0] == cbIface && pts[1] == Bundle.class && "g".equals(m.getName())) {
-                        m.setAccessible(true);
-                        m.invoke(node, cbProxy, emptyBundle);
-                        if (holder[0] != null) return holder[0];
-                    }
+                    if (pts.length != 2 || pts[0] != cbIface || pts[1] != Bundle.class) continue;
+                    if (!isMarketFaceProviderMethod(m)) continue;
+                    m.setAccessible(true);
+                    m.invoke(node, cbProxy, emptyBundle);
+                    if (holder[0] != null) return holder[0];
                 }
             }
         } catch (Throwable ignored) {}
         return null;
+    }
+
+    private static boolean isMarketFaceProviderMethod(Method m) {
+        try {
+            Type[] gTypes = m.getGenericParameterTypes();
+            if (gTypes.length > 0 && gTypes[0] instanceof ParameterizedType) {
+                for (Type arg : ((ParameterizedType) gTypes[0]).getActualTypeArguments()) {
+                    if (arg != null && arg.toString().contains("MarketFaceShareData")) {
+                        return true;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+        return false;
     }
 
     private static Object resolveEsPreviewItem(Object hostOrSharePanel) {
@@ -738,9 +697,7 @@ public final class EmotionPanelHelper {
             }
             List<Object> graph = EmotionReflect.collectGraphObjects(hostOrSharePanel, 6);
             for (Object node : graph) {
-                if (EmotionBatchHelper.extractEsExtObject(node) != null) {
-                    return node;
-                }
+                if (EmotionBatchHelper.extractEsExtObject(node) != null) return node;
             }
             for (Object node : graph) {
                 if (!node.getClass().getName().startsWith("com.tencent.mobileqq.esemoticonservice.")) {
@@ -756,9 +713,7 @@ public final class EmotionPanelHelper {
                                         || ret.getSimpleName().contains("PreviewItem")) {
                                     m.setAccessible(true);
                                     Object v = m.invoke(node);
-                                    if (v != null && EmotionBatchHelper.extractEsExtObject(v) != null) {
-                                        return v;
-                                    }
+                                    if (v != null && EmotionBatchHelper.extractEsExtObject(v) != null) return v;
                                 }
                             } catch (Throwable ignored) {}
                         }
@@ -790,20 +745,15 @@ public final class EmotionPanelHelper {
             Activity act = EmotionReflect.resolveActivity(host);
             if (act != null && act.getIntent() != null) {
                 Intent intent = act.getIntent();
-                if (!intent.getBooleanExtra("need_more_btn", true)) {
-                    return false;
-                }
-                if (intent.getBooleanExtra("key_atom_msg", false)) {
-                    return false;
-                }
+                if (!intent.getBooleanExtra("need_more_btn", true)) return false;
+                if (intent.getBooleanExtra("key_atom_msg", false)) return false;
             }
         } catch (Throwable ignored) {}
         return true;
     }
 
     private static boolean isLegacyFavPreviewStaticState(Object host) {
-        boolean isOldFragment = host != null
-                && host.getClass().getName().endsWith("AIOEmotionFragment");
+        boolean isOldFragment = host != null && host.getClass().getName().endsWith("AIOEmotionFragment");
         String[] candidates = isOldFragment
                 ? new String[]{
                         "com.tencent.mobileqq.emotionintegrate.AIOEmotionFragment",
@@ -816,9 +766,7 @@ public final class EmotionPanelHelper {
 
         for (String clsName : candidates) {
             Boolean res = checkStaticFavState(clsName);
-            if (res != null) {
-                return res;
-            }
+            if (res != null) return res;
         }
         return false;
     }
@@ -833,18 +781,12 @@ public final class EmotionPanelHelper {
                 f.setAccessible(true);
                 if ("com.tencent.mobileqq.emotionintegrate.ac".equals(f.getType().getName())) {
                     Object curAc = f.get(null);
-                    if (curAc != null) {
-                        return !hasMessageRecordField(curAc);
-                    }
+                    if (curAc != null) return !hasMessageRecordField(curAc);
                 } else if (f.getType() == int.class && !Modifier.isFinal(mods)) {
-                    if (f.getInt(null) == 1) {
-                        matchedNonFinalIntOne = true;
-                    }
+                    if (f.getInt(null) == 1) matchedNonFinalIntOne = true;
                 }
             }
-            if (matchedNonFinalIntOne) {
-                return Boolean.TRUE;
-            }
+            if (matchedNonFinalIntOne) return Boolean.TRUE;
         } catch (Throwable ignored) {}
         return null;
     }
@@ -857,9 +799,7 @@ public final class EmotionPanelHelper {
                 try {
                     f.setAccessible(true);
                     Object v = f.get(param);
-                    if (v != null && interceptorIface.isInstance(v)) {
-                        return v;
-                    }
+                    if (v != null && interceptorIface.isInstance(v)) return v;
                 } catch (Throwable ignored) {}
             }
         }
@@ -885,17 +825,15 @@ public final class EmotionPanelHelper {
                     break;
                 } catch (NoSuchMethodException ignored) {}
             }
-            if (setter == null || interceptorIface == null) {
-                return;
-            }
+            if (setter == null || interceptorIface == null) return;
+
             Object existingCandidate = findExistingInterceptor(param, interceptorIface);
             if (existingCandidate == null) {
                 existingCandidate = findExistingInterceptor(sharePanel, interceptorIface);
             }
             final Object existing = existingCandidate;
-            if (existing != null && "EmotionSavePanelInterceptor".equals(existing.toString())) {
-                return;
-            }
+            if (existing != null && "EmotionSavePanelInterceptor".equals(existing.toString())) return;
+
             ClassLoader cl = sharePanel.getClass().getClassLoader();
             Object proxy = Proxy.newProxyInstance(
                     cl,
@@ -926,10 +864,7 @@ public final class EmotionPanelHelper {
                                 }
                                 return true;
                             }
-                            if (existing != null) {
-                                return method.invoke(existing, args);
-                            }
-                            return false;
+                            return existing != null ? method.invoke(existing, args) : false;
                         }
                         if ("hashCode".equals(mName) && (args == null || args.length == 0)) {
                             return System.identityHashCode(p);
@@ -940,10 +875,9 @@ public final class EmotionPanelHelper {
                         if ("toString".equals(mName) && (args == null || args.length == 0)) {
                             return "EmotionSavePanelInterceptor";
                         }
-                        if (existing != null) {
-                            return method.invoke(existing, args);
-                        }
-                        return EmotionReflect.defaultValueForType(method.getReturnType());
+                        return existing != null
+                                ? method.invoke(existing, args)
+                                : EmotionReflect.defaultValueForType(method.getReturnType());
                     });
             setter.setAccessible(true);
             setter.invoke(sharePanel, proxy);

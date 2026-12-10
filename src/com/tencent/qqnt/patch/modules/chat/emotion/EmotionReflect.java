@@ -12,16 +12,21 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
- * 表情保存模块公共反射与运行时查询辅助类
+ * 表情保存模块公共反射、Kotlin data class 解析与运行时查询辅助类
  */
 public final class EmotionReflect {
 
     private static final String TAG = EmotionSaveModule.TAG;
+    private static final Pattern KV_BOUNDARY = Pattern.compile(",\\s+[a-zA-Z_][a-zA-Z0-9_]*=");
 
     private EmotionReflect() {}
 
@@ -97,15 +102,21 @@ public final class EmotionReflect {
         }
     }
 
-    public static boolean invokeBooleanNoArg(Object target, String methodName) {
-        if (target == null || methodName == null) return false;
-        try {
-            Method m = target.getClass().getMethod(methodName);
-            Object res = m.invoke(target);
-            return res instanceof Boolean && (Boolean) res;
-        } catch (Throwable ignored) {
-            return false;
+    /**
+     * 按类型自动定位 Kotlin object / Java 单例静态字段
+     */
+    public static Object findStaticSelfInstance(Class<?> cls) {
+        if (cls == null) return null;
+        for (Field f : cls.getDeclaredFields()) {
+            if (Modifier.isStatic(f.getModifiers()) && f.getType() == cls) {
+                try {
+                    f.setAccessible(true);
+                    Object v = f.get(null);
+                    if (v != null) return v;
+                } catch (Throwable ignored) {}
+            }
         }
+        return null;
     }
 
     public static Object findFieldValueByTypeName(Object obj, String simpleTypeName) {
@@ -117,7 +128,8 @@ public final class EmotionReflect {
                         if (Modifier.isStatic(f.getModifiers())) continue;
                         if (f.getType().getSimpleName().equals(simpleTypeName)) {
                             f.setAccessible(true);
-                            return f.get(obj);
+                            Object v = f.get(obj);
+                            if (v != null) return v;
                         }
                     } catch (Throwable ignored) {}
                 }
@@ -287,27 +299,65 @@ public final class EmotionReflect {
         return collected;
     }
 
+    /**
+     * 解析 Kotlin data class 顶层 toString() 中的未混淆属性键值对 (自动跳过嵌套括号/方括号)
+     */
+    public static Map<String, String> parseDataClassFields(String text) {
+        Map<String, String> map = new HashMap<>();
+        if (TextUtils.isEmpty(text)) return map;
+        int open = text.indexOf('(');
+        int close = text.lastIndexOf(')');
+        if (open < 0 || close <= open) return map;
+
+        String body = text.substring(open + 1, close);
+        int len = body.length();
+        int i = 0;
+        while (i < len) {
+            while (i < len && (body.charAt(i) == ' ' || body.charAt(i) == ',')) i++;
+            int eq = body.indexOf('=', i);
+            if (eq < 0) break;
+            String key = body.substring(i, eq).trim();
+            int valStart = eq + 1;
+            int valEnd = findTopLevelValueEnd(body, valStart);
+            String val = body.substring(valStart, valEnd).trim();
+            if (!key.isEmpty() && !val.isEmpty() && !"null".equals(val)) {
+                map.put(key, val);
+            }
+            i = valEnd + 1;
+        }
+        return map;
+    }
+
+    private static int findTopLevelValueEnd(String body, int start) {
+        int len = body.length();
+        int parenDepth = 0;
+        int bracketDepth = 0;
+        for (int p = start; p < len; p++) {
+            char ch = body.charAt(p);
+            if (ch == '(') {
+                parenDepth++;
+            } else if (ch == ')' && parenDepth > 0) {
+                parenDepth--;
+            } else if (ch == '[') {
+                bracketDepth++;
+            } else if (ch == ']' && bracketDepth > 0) {
+                bracketDepth--;
+            } else if (ch == ',' && parenDepth == 0 && bracketDepth == 0) {
+                Matcher m = KV_BOUNDARY.matcher(body);
+                if (m.find(p) && m.start() == p) {
+                    return p;
+                }
+            }
+        }
+        return len;
+    }
+
     public static String firstNonEmpty(String... values) {
         if (values == null) return null;
         for (String v : values) {
             if (!TextUtils.isEmpty(v)) return v;
         }
         return null;
-    }
-
-    public static String extractKvToken(String text, String prefix) {
-        if (TextUtils.isEmpty(text)) return null;
-        int idx = text.indexOf(prefix);
-        if (idx < 0) return null;
-        int start = idx + prefix.length();
-        int end = text.indexOf(',', start);
-        int close = text.indexOf(')', start);
-        if (end < 0 || (close >= 0 && close < end)) {
-            end = close;
-        }
-        if (end < 0) end = text.length();
-        String val = text.substring(start, end).trim();
-        return "null".equals(val) || val.isEmpty() ? null : val;
     }
 
     public static byte[] hexStringToBytes(String hex) {

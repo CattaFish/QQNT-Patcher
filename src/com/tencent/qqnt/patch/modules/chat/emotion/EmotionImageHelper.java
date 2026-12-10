@@ -71,18 +71,10 @@ public final class EmotionImageHelper {
     }
 
     public static String detectImageExtension(byte[] header) {
-        if (header == null || header.length < 12) {
-            return null;
-        }
-        if (header[0] == 'G' && header[1] == 'I' && header[2] == 'F' && header[3] == '8') {
-            return "gif";
-        }
-        if ((header[0] & 0xFF) == 0x89 && header[1] == 'P' && header[2] == 'N' && header[3] == 'G') {
-            return "png";
-        }
-        if ((header[0] & 0xFF) == 0xFF && (header[1] & 0xFF) == 0xD8 && (header[2] & 0xFF) == 0xFF) {
-            return "jpg";
-        }
+        if (header == null || header.length < 12) return null;
+        if (header[0] == 'G' && header[1] == 'I' && header[2] == 'F' && header[3] == '8') return "gif";
+        if ((header[0] & 0xFF) == 0x89 && header[1] == 'P' && header[2] == 'N' && header[3] == 'G') return "png";
+        if ((header[0] & 0xFF) == 0xFF && (header[1] & 0xFF) == 0xD8 && (header[2] & 0xFF) == 0xFF) return "jpg";
         if (header[0] == 'R' && header[1] == 'I' && header[2] == 'F' && header[3] == 'F'
                 && header[8] == 'W' && header[9] == 'E' && header[10] == 'B' && header[11] == 'P') {
             return "webp";
@@ -94,9 +86,7 @@ public final class EmotionImageHelper {
         if (TextUtils.isEmpty(path)) return null;
         File f = new File(path);
         if (!isNonEmptyFile(f)) return null;
-        if (hasValidImageMagic(f)) {
-            return f;
-        }
+        if (hasValidImageMagic(f)) return f;
         File dec = decryptMarketFaceToTempFile(context, path);
         return isNonEmptyFile(dec) ? dec : null;
     }
@@ -104,17 +94,11 @@ public final class EmotionImageHelper {
     public static File decryptMarketFaceToTempFile(Context context, String encPath) {
         try {
             File encFile = new File(encPath);
-            if (!isNonEmptyFile(encFile)) {
-                return null;
-            }
+            if (!isNonEmptyFile(encFile)) return null;
             byte[] rawBytes = invokeDecryptBytes(encPath);
-            if (rawBytes == null || rawBytes.length < 12) {
-                return null;
-            }
+            if (rawBytes == null || rawBytes.length < 12) return null;
             String ext = detectImageExtension(rawBytes);
-            if (ext == null) {
-                return null;
-            }
+            if (ext == null) return null;
             return writeTempCacheFile(context, rawBytes, ext);
         } catch (Throwable t) {
             PLog.w(TAG, "解密商城表情原图异常: " + t.getMessage());
@@ -132,9 +116,7 @@ public final class EmotionImageHelper {
             conn.setReadTimeout(10000);
             conn.setInstanceFollowRedirects(true);
             int code = conn.getResponseCode();
-            if (code < 200 || code >= 300) {
-                return null;
-            }
+            if (code < 200 || code >= 300) return null;
             ByteArrayOutputStream baos = new ByteArrayOutputStream();
             try (InputStream is = conn.getInputStream()) {
                 byte[] buf = new byte[8192];
@@ -145,17 +127,12 @@ public final class EmotionImageHelper {
             }
             byte[] data = baos.toByteArray();
             String ext = detectImageExtension(data);
-            if (ext == null) {
-                return null;
-            }
-            return writeTempCacheFile(context, data, ext);
+            return ext != null ? writeTempCacheFile(context, data, ext) : null;
         } catch (Throwable t) {
             PLog.w(TAG, "下载收藏表情失败: " + t.getMessage());
             return null;
         } finally {
-            if (conn != null) {
-                conn.disconnect();
-            }
+            if (conn != null) conn.disconnect();
         }
     }
 
@@ -179,22 +156,9 @@ public final class EmotionImageHelper {
                         + ", magic=" + toHex(header, 4)
                         + ", ext=" + ext
                         + ", size=" + srcFile.length());
-                final File finalFile = srcFile;
-                final String finalExt = ext != null ? ext : "png";
-                boolean ok = saveViaMediaStore(activity, finalFile);
-                if (ok) {
-                    AppContext.runOnUIThread(() -> ToastHelper.show(activity, "已保存到手机相册"));
-                    return;
-                }
-                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-                    AppContext.runOnUIThread(() -> {
-                        if (!tryInvokeNativeGallerySave(activity, finalFile, finalExt)) {
-                            ToastHelper.show(activity, "保存表情失败");
-                        }
-                    });
-                    return;
-                }
-                AppContext.runOnUIThread(() -> ToastHelper.show(activity, "保存表情失败"));
+                boolean ok = saveViaMediaStore(activity, srcFile);
+                AppContext.runOnUIThread(() ->
+                        ToastHelper.show(activity, ok ? "已保存到手机相册" : "保存表情失败"));
             } catch (Throwable t) {
                 PLog.e(TAG, errLogPrefix, t);
                 AppContext.runOnUIThread(() -> ToastHelper.show(activity, "保存表情失败"));
@@ -205,13 +169,9 @@ public final class EmotionImageHelper {
     public static boolean convertAndSaveToGallery(Context ctx, File srcFile) {
         if (!isNonEmptyFile(srcFile)) return false;
         File processed = maybeConvertSingleFrameGifFile(ctx, srcFile);
-        File target = isNonEmptyFile(processed) ? processed : srcFile;
-        return saveViaMediaStore(ctx, target);
+        return saveViaMediaStore(ctx, isNonEmptyFile(processed) ? processed : srcFile);
     }
 
-    /**
-     * 对已有本地文件检测：若为单帧静态 GIF，则转为临时 PNG 文件返回，否则原样返回
-     */
     public static File maybeConvertSingleFrameGifFile(Context context, File srcFile) {
         try {
             if (!isNonEmptyFile(srcFile) || srcFile.length() < 14
@@ -294,31 +254,6 @@ public final class EmotionImageHelper {
         } catch (Throwable ignored) {}
     }
 
-    private static boolean tryInvokeNativeGallerySave(Activity activity, File srcFile, String detectedExt) {
-        try {
-            Class<?> galleryUtilsCls = Class.forName("com.tencent.mobileqq.richmediabrowser.utils.AIOGalleryUtils");
-            for (Method m : galleryUtilsCls.getDeclaredMethods()) {
-                if (!Modifier.isStatic(m.getModifiers()) || m.getReturnType() != void.class) {
-                    continue;
-                }
-                Class<?>[] pts = m.getParameterTypes();
-                if (pts.length == 4
-                        && pts[0] == Activity.class
-                        && pts[1] == File.class
-                        && pts[2] == String.class
-                        && pts[3].isInterface()) {
-                    m.setAccessible(true);
-                    String fileName = buildQqImageFileName(detectedExt);
-                    m.invoke(null, activity, srcFile, fileName, null);
-                    return true;
-                }
-            }
-        } catch (Throwable t) {
-            PLog.w(TAG, "调用原生 AIOGalleryUtils 保存失败: " + t.getMessage());
-        }
-        return false;
-    }
-
     private static byte[] invokeDecryptBytes(String filePath) {
         String[] helperClasses = new String[]{
                 "com.tencent.qqnt.emotion.utils.a",
@@ -344,9 +279,6 @@ public final class EmotionImageHelper {
         return null;
     }
 
-    /**
-     * 按 GIF87a/GIF89a 规范统计图像帧数 (最多计数到 2 即提前返回；解析异常返回 -1)
-     */
     private static int countGifFrames(byte[] data) {
         if (data == null || data.length < 14) return -1;
         if (data[0] != 'G' || data[1] != 'I' || data[2] != 'F' || data[3] != '8') return -1;
@@ -433,9 +365,7 @@ public final class EmotionImageHelper {
 
     private static File writeTempCacheFile(Context context, byte[] data, String ext) throws Exception {
         File cacheDir = new File(context.getCacheDir(), "zzz_emo_save");
-        if (!cacheDir.exists()) {
-            cacheDir.mkdirs();
-        }
+        if (!cacheDir.exists()) cacheDir.mkdirs();
         File outFile = new File(cacheDir, buildQqImageFileName(ext));
         try (FileOutputStream fos = new FileOutputStream(outFile)) {
             fos.write(data);
