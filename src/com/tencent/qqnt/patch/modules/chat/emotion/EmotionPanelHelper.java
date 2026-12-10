@@ -19,6 +19,7 @@ import java.lang.reflect.Modifier;
 import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Proxy;
 import java.lang.reflect.Type;
+import java.lang.reflect.WildcardType;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
@@ -38,6 +39,11 @@ public final class EmotionPanelHelper {
 
     private static final Set<String> KNOWN_EMOTE_ACTION_KEYS = new HashSet<>(Arrays.asList(
             "add_emote", "check_emoji", "locate_chat", "report_abuse", "favorite"
+    ));
+    private static final Set<String> KNOWN_CHANNEL_KEYS = new HashSet<>(Arrays.asList(
+            "qqfriend", "qqchannel", "weixin", "weixincircle",
+            "qzoneshuoshuo", "qzonealbum", "mypc", "weiyun",
+            "otherapp", "redbook", "browser"
     ));
 
     private static volatile int sCachedDownloadIconResId = -1;
@@ -123,6 +129,10 @@ public final class EmotionPanelHelper {
     }
 
     private static String extractActionId(Object actionItem) {
+        for (String getter : new String[]{"getActionId", "a"}) {
+            String val = EmotionReflect.invokeNoArgString(actionItem, getter);
+            if (val != null && !val.isEmpty()) return val;
+        }
         for (Class<?> c = actionItem.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
             for (Field f : c.getDeclaredFields()) {
                 if (f.getType() == String.class && !Modifier.isStatic(f.getModifiers())) {
@@ -276,29 +286,45 @@ public final class EmotionPanelHelper {
 
             List<Map<Object, Object>> statusMaps = new ArrayList<>();
             Map<Object, Object> matchedActionMap = null;
+            Map<Object, Object> preferredActionMap = null;
 
             for (Field f : modifier.getClass().getDeclaredFields()) {
                 try {
                     if (Modifier.isStatic(f.getModifiers()) || !Map.class.isAssignableFrom(f.getType())) continue;
+                    // 优先按泛型签名剔除 Map<String, CharSequence> 等非 Integer 状态表（即使当前为空）
+                    if (!isEligibleIntStatusMapField(f)) continue;
                     f.setAccessible(true);
                     Object val = f.get(modifier);
                     if (!(val instanceof Map)) continue;
                     Map<Object, Object> map = (Map<Object, Object>) val;
-                    boolean isActionLabelMap = false;
+
+                    boolean invalidValue = false;
                     boolean hitKnownAction = false;
+                    boolean hitKnownChannel = false;
                     for (Map.Entry<Object, Object> entry : map.entrySet()) {
-                        if (entry.getValue() instanceof CharSequence) {
-                            isActionLabelMap = true;
+                        Object ev = entry.getValue();
+                        if (ev != null && !(ev instanceof Integer)) {
+                            invalidValue = true;
                             break;
                         }
-                        if (entry.getKey() instanceof String && KNOWN_EMOTE_ACTION_KEYS.contains(entry.getKey())) {
-                            hitKnownAction = true;
+                        if (entry.getKey() instanceof String) {
+                            String key = (String) entry.getKey();
+                            if (KNOWN_EMOTE_ACTION_KEYS.contains(key)) {
+                                hitKnownAction = true;
+                            } else if (KNOWN_CHANNEL_KEYS.contains(key)) {
+                                hitKnownChannel = true;
+                            }
                         }
                     }
-                    if (isActionLabelMap) continue;
+                    if (invalidValue || hitKnownChannel) continue;
                     if (hitKnownAction) {
                         matchedActionMap = map;
                         break;
+                    }
+                    String fName = f.getName();
+                    if (preferredActionMap == null
+                            && ("actionStatusMap".equals(fName) || "statusMap".equals(fName) || "d".equals(fName))) {
+                        preferredActionMap = map;
                     }
                     statusMaps.add(map);
                 } catch (Throwable ignored) {}
@@ -306,14 +332,37 @@ public final class EmotionPanelHelper {
 
             if (matchedActionMap != null) {
                 matchedActionMap.put(ACTION_SAVE_TO_PHONE, 0);
-            } else {
-                // 渠道 ID 不可能为 save_to_phone，写入状态 Map 安全无副作用
-                for (Map<Object, Object> map : statusMaps) {
-                    map.put(ACTION_SAVE_TO_PHONE, 0);
-                }
+            } else if (preferredActionMap != null) {
+                preferredActionMap.put(ACTION_SAVE_TO_PHONE, 0);
+            } else if (!statusMaps.isEmpty()) {
+                // 仅写入第一个候选 action 状态表，绝不污染 channel 状态表与 label 表
+                statusMaps.get(0).put(ACTION_SAVE_TO_PHONE, 0);
             }
         } catch (Throwable t) {
             PLog.w(TAG, "unhideSaveActionOnParam 异常: " + t.getMessage());
+        }
+    }
+
+    private static boolean isEligibleIntStatusMapField(Field f) {
+        try {
+            Type gType = f.getGenericType();
+            if (!(gType instanceof ParameterizedType)) {
+                return true;
+            }
+            Type[] args = ((ParameterizedType) gType).getActualTypeArguments();
+            if (args.length != 2) return true;
+            Type valType = args[1];
+            if (valType instanceof WildcardType) {
+                Type[] upper = ((WildcardType) valType).getUpperBounds();
+                valType = (upper.length > 0) ? upper[0] : Object.class;
+            }
+            if (valType instanceof Class<?>) {
+                Class<?> vc = (Class<?>) valType;
+                return vc == Integer.class || vc == int.class || vc == Object.class;
+            }
+            return true;
+        } catch (Throwable ignored) {
+            return true;
         }
     }
 
@@ -617,7 +666,6 @@ public final class EmotionPanelHelper {
         }
         Object shareData = queryShareDataProviderMarketFace(param);
         if (shareData != null) {
-            // 按未混淆类型 Emoticon / MarkFaceMessage 直接读取，不写死字段名 h / d
             Object emoticon = EmotionReflect.findFieldValueByTypeName(shareData, "Emoticon");
             if (emoticon != null) {
                 String epId = EmotionReflect.readStringField(emoticon, "epId");
@@ -641,9 +689,6 @@ public final class EmotionPanelHelper {
         return null;
     }
 
-    /**
-     * 按泛型参数 Signature 包含 MarketFaceShareData 精准定位回调方法，不写死混淆方法名 g
-     */
     private static Object queryShareDataProviderMarketFace(Object param) {
         try {
             Class<?> cbIface = Class.forName("com.tencent.mobileqq.sharepanel.share.provider.c");

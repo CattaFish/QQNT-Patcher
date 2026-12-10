@@ -212,7 +212,6 @@ public final class EmotionBatchHelper {
      */
     public static Object extractEsExtObject(Object item) {
         if (item == null || EmotionReflect.isFrameworkObject(item)) return null;
-        if (isEsFavExtInstance(item)) return item;
         for (Class<?> c = item.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
             try {
                 for (Field f : c.getDeclaredFields()) {
