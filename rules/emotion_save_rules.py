@@ -200,26 +200,120 @@ def build_emotion_save_rules(dex_data_dict):
 """
         })
 
-    more_cls, more_method = _find_first_method_by_str(
-        dex_data_dict,
-        "moreIcon",
-        pkg_filter="com/tencent/mobileqq/emotionintegrate/",
-        required_proto="(Landroid/view/View;)V",
-    )
-    if more_cls and more_method:
-        more_cls_esc = re.escape(more_cls)
+    # 4a. 恢复新 Part 架构 (bg) 收藏单图预览右上角菜单按钮：直接插桩 ka()Z，避免跨行正则受 .line 干扰
+    part_more_cls = None
+    part_more_method = None
+    for _, dex_bytes in dex_data_dict.items():
+        if b"moreIcon" not in dex_bytes or b"com/tencent/mobileqq/emotionintegrate/aioemotionpart/" not in dex_bytes:
+            continue
+        p = FastDexParser(dex_bytes)
+        if not p.valid:
+            continue
+        for cls_name, cls_idx in p.find_classes_referencing_string_strictly("moreIcon", exclude=()):
+            if "com/tencent/mobileqq/emotionintegrate/aioemotionpart/" not in cls_name or "$" in cls_name:
+                continue
+            if not p.find_method_referencing_string(cls_idx, "moreIcon", required_proto="(Landroid/view/View;)V"):
+                continue
+            bool_methods = [
+                f"{m_name}{proto_desc}"
+                for m_name, proto_desc, _, _, access_flags in p.get_class_methods(cls_idx)
+                if proto_desc == "()Z" and (access_flags & 0x8) == 0
+            ]
+            if len(bool_methods) == 1:
+                part_more_cls = cls_name
+                part_more_method = bool_methods[0]
+                break
+        if part_more_cls:
+            break
+
+    if part_more_cls and part_more_method:
         rules.append({
-            "name": f"恢复旧版收藏单图预览右上角菜单按钮 ({more_cls}->{more_method.split('(')[0]})",
-            "target_class": more_cls,
-            "target_method": more_method,
-            "type": "REGEX_REPLACE",
-            "regex": rf"invoke-direct\s+\{{([vp]\d+)\}},\s*{more_cls_esc}->([a-zA-Z0-9_$]+)\(\)Z\s+move-result\s+([vp]\d+)",
-            "smali": (
-                r"    invoke-direct {\1}, " + more_cls + r"->\2()Z" + "\n"
-                r"    move-result \3" + "\n"
-                f"    invoke-static {{\\1, \\3}}, {_MODULE_CLASS}->shouldShowPreviewMoreBtn(Ljava/lang/Object;Z)Z\n"
-                r"    move-result \3"
-            )
+            "name": f"恢复收藏单图预览右上角菜单按钮 ({part_more_cls}->{part_more_method.split('(')[0]})",
+            "target_class": part_more_cls,
+            "target_method": part_more_method,
+            "type": "INSERT_BEFORE",
+            "smali": f"""
+    move-object/16 v0, p0
+    const/4 v1, 0x0
+    invoke-static {{v0, v1}}, {_MODULE_CLASS}->shouldShowPreviewMoreBtn(Ljava/lang/Object;Z)Z
+    move-result v0
+    if-eqz v0, :cond_pass_orig_part_more
+    const/4 v0, 0x1
+    return v0
+    :cond_pass_orig_part_more
+"""
+        })
+
+    # 4b. 恢复老 Fragment 架构 (AIOEmotionFragment) 收藏单图预览右上角菜单按钮 (Zc()Z)
+    #     必须限定类名以 /AIOEmotionFragment; 结尾，防止误命中 aioemotionpart/g->D9()Z (反向语义)
+    frag_more_cls, frag_more_method = _find_first_method_by_str(
+        dex_data_dict,
+        "key_source",
+        pkg_filter="com/tencent/mobileqq/emotionintegrate/",
+        required_proto="()Z",
+        use_exclude=False,
+        cls_filter=lambda c: c.endswith("/AIOEmotionFragment;"),
+    )
+    if frag_more_cls and frag_more_method:
+        rules.append({
+            "name": f"恢复老版收藏单图预览右上角菜单按钮 ({frag_more_cls}->{frag_more_method.split('(')[0]})",
+            "target_class": frag_more_cls,
+            "target_method": frag_more_method,
+            "type": "INSERT_BEFORE",
+            "smali": f"""
+    move-object/16 v0, p0
+    const/4 v1, 0x0
+    invoke-static {{v0, v1}}, {_MODULE_CLASS}->shouldShowPreviewMoreBtn(Ljava/lang/Object;Z)Z
+    move-result v0
+    if-eqz v0, :cond_pass_orig_frag_more
+    const/4 v0, 0x1
+    return v0
+    :cond_pass_orig_frag_more
+"""
+        })
+
+    # 4c. 放行收藏数据源 (FavEmotionDataSource / ai->b()Z)，支持收藏预览页长按弹出菜单
+    fav_ds_cls = None
+    fav_ds_method = None
+    fav_db_iface = "Lcom/tencent/mobileqq/emosm/api/IFavroamingDBManagerService;"
+    for _, dex_bytes in dex_data_dict.items():
+        if b"IFavroamingDBManagerService" not in dex_bytes or b"com/tencent/mobileqq/emotionintegrate/" not in dex_bytes:
+            continue
+        p = FastDexParser(dex_bytes)
+        if not p.valid:
+            continue
+        for cls_name, cls_idx in p.find_classes_referencing_type_strictly(fav_db_iface):
+            if "com/tencent/mobileqq/emotionintegrate/" not in cls_name or "$" in cls_name:
+                continue
+            methods = p.get_class_methods(cls_idx)
+            has_load_list = any(proto_desc == "(Z)Ljava/util/List;" for _, proto_desc, _, _, _ in methods)
+            bool_methods = [
+                f"{m_name}{proto_desc}"
+                for m_name, proto_desc, _, _, access_flags in methods
+                if proto_desc == "()Z" and (access_flags & 0x8) == 0
+            ]
+            if has_load_list and len(bool_methods) == 1:
+                fav_ds_cls = cls_name
+                fav_ds_method = bool_methods[0]
+                break
+        if fav_ds_cls:
+            break
+
+    if fav_ds_cls and fav_ds_method:
+        rules.append({
+            "name": f"放行收藏表情预览长按菜单 ({fav_ds_cls}->{fav_ds_method.split('(')[0]})",
+            "target_class": fav_ds_cls,
+            "target_method": fav_ds_method,
+            "type": "INSERT_BEFORE",
+            "smali": f"""
+    const-string v0, "{RULE_ID}"
+    invoke-static {{v0}}, Lcom/tencent/qqnt/patch/PatchBridge;->isEnabled(Ljava/lang/String;)Z
+    move-result v0
+    if-eqz v0, :cond_pass_orig_fav_ds_more
+    const/4 v0, 0x1
+    return v0
+    :cond_pass_orig_fav_ds_more
+"""
         })
 
     # =========================================================================
