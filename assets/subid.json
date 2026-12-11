@@ -6708,6 +6708,14 @@
     "date": "2026-12-03",
     "channel": "官方"
   },
+  "537409636": {
+    "summary": "QQ 9.3.95.44050",
+    "platform": "Android",
+    "version": "9.3.95.44050",
+    "arch": "Phone",
+    "date": "2026-12-10",
+    "channel": "官方"
+  },
   "537409637": {
     "summary": "QQ 9.3.95.44050",
     "platform": "Android",
@@ -6723,6 +6731,14 @@
       "应用宝",
       "三星"
     ]
+  },
+  "537409675": {
+    "summary": "QQ(Pad) 9.3.95.44050",
+    "platform": "Android",
+    "version": "9.3.95.44050",
+    "arch": "Pad",
+    "date": "2026-12-10",
+    "channel": "官方"
   },
   "537409676": {
     "summary": "QQ(Pad) 9.3.95.44050",
