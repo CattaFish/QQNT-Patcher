@@ -4,8 +4,8 @@
 核心架构：
 1. 底栏入口与平板兼容：放行 QZoneApiProxyImpl->needShowQzoneFrame 与底栏业务开关中的平板分栏拦截
 2. 启用新版 FeedPro：放行 QzoneFeedProABManager，避免在 Tab 模式/平板模式下回退到旧版 FeedX，完整支持“空友爱看”等新卡片
-3. 内嵌 FeedPro 挂载与生命周期适配：在 QzoneFrame 中挂载 QzoneFriendFeedProFragment，补齐移除清理、点底栏回顶刷新、返回键分发与切出防强转
-4. 内嵌 UI 适配：仅对内嵌实例隐藏左上角返回键、增加底栏 53dp 避让边距、屏蔽换肤自动退出宿主 Activity
+3. 内嵌 FeedPro 挂载与生命周期适配：在 QzoneFrame 中挂载 QzoneFriendFeedProFragment，补齐移除清理、点底栏回顶刷新、返回键分发与切出/内部广播防强转
+4. 内嵌 UI 与主题适配：仅对内嵌实例隐藏左上角返回键、补全当前主题实色顶栏防透字、增加底栏 53dp 避让边距、修正深色冷启动链接色发深、放行换肤父类刷新并屏蔽退出宿主 Activity
 5. 红点净化与热切换：过滤普通模式动态天书红点，并支持在 Zzz 设置中免重启即时生效
 """
 
@@ -13,7 +13,7 @@ from .parser import FastDexParser
 
 RULE_ID = "direct_qzone"
 RULE_NAME = "动态页直达空间"
-RULE_DESC = "点击底部动态直接显示新版 QQ 空间，跳过动态二级页"
+RULE_DESC = "点击底部动态直接显示新版 QQ 空间页"
 RULE_ALIASES = [
     "direct_qzone",
     "qzone_tab",
@@ -24,12 +24,6 @@ RULE_ALIASES = [
     "动态页直达空间",
 ]
 RULE_ENABLED = True
-
-
-def _dex_desc_to_java_name(dex_desc: str) -> str:
-    if dex_desc.startswith("L") and dex_desc.endswith(";"):
-        return dex_desc[1:-1].replace("/", ".")
-    return dex_desc.replace("/", ".")
 
 
 def build_direct_qzone_rules(dex_data_dict):
@@ -73,11 +67,10 @@ def build_direct_qzone_rules(dex_data_dict):
     style_api_cls = "Lcom/tencent/mobileqq/leba/impl/LebaUIStyleSettingApiImpl;"
     set_ff_method = None
     set_need_show_method = None
-    open_style_method = None
 
-    qzone_setting_marker = "QzoneSettingMainPage"
-    qzone_setting_cls = None
-    qzone_setting_method = None
+    feedpro_color_markers = ("#CC06205A", "qzone_full_cover_link_color_day_and_night")
+    feedpro_color_cls = None
+    feedpro_color_method = None
 
     for _, dex_bytes in dex_data_dict.items():
         # 1. 嗅探 QZoneApiProxyImpl->needShowQzoneFrame
@@ -107,7 +100,7 @@ def build_direct_qzone_rules(dex_data_dict):
                             tab_switch_method = f"{m_name}{proto_desc}"
                             break
 
-        # 3. 动态嗅探 QzoneFeedProABManager (不硬编码混淆类名 g 与方法名 b)
+        # 3. 动态嗅探 QzoneFeedProABManager
         if not feedpro_ab_cls and feedpro_ab_marker.encode("utf-8") in dex_bytes:
             p = FastDexParser(dex_bytes)
             if p.valid:
@@ -136,6 +129,7 @@ def build_direct_qzone_rules(dex_data_dict):
             or not tab_click_method
             or not back_pressed_method
             or not switch_out_method
+            or not bridge_frag_method
         ) and b"com/tencent/mobileqq/activity/leba/QzoneFrame" in dex_bytes:
             p = FastDexParser(dex_bytes)
             if p.valid:
@@ -221,7 +215,7 @@ def build_direct_qzone_rules(dex_data_dict):
                             break
 
         # 7. 嗅探 LebaUIStyleSettingApiImpl 相关方法
-        if (not set_ff_method or not set_need_show_method or not open_style_method) and b"LebaUIStyleSettingApiImpl" in dex_bytes:
+        if (not set_ff_method or not set_need_show_method) and b"LebaUIStyleSettingApiImpl" in dex_bytes:
             p = FastDexParser(dex_bytes)
             if p.valid:
                 c_idx = p.find_class_index(style_api_cls)
@@ -231,28 +225,31 @@ def build_direct_qzone_rules(dex_data_dict):
                             set_ff_method = f"{m_name}{proto_desc}"
                         elif m_name == "setNeedShowQZoneFrame" and proto_desc == "(Z)V":
                             set_need_show_method = f"{m_name}{proto_desc}"
-                        elif m_name == "openStyleSetting" and proto_desc == "(Lcom/tencent/mobileqq/app/QBaseActivity;)V":
-                            open_style_method = f"{m_name}{proto_desc}"
 
-        # 8. 动态嗅探 QQ 空间设置路由类与方法（兼容兜底）
-        if not qzone_setting_cls and qzone_setting_marker.encode("utf-8") in dex_bytes:
-            p = FastDexParser(dex_bytes)
-            if p.valid:
-                candidates = p.find_classes_referencing_string_strictly(qzone_setting_marker)
+        # 8. 动态嗅探 FeedPro 链接/昵称颜色解析类与方法 (兼容新旧版本 y->c 与 aw->d)
+        if not feedpro_color_cls:
+            for marker in feedpro_color_markers:
+                if marker.encode("utf-8") not in dex_bytes:
+                    continue
+                p = FastDexParser(dex_bytes)
+                if not p.valid:
+                    continue
+                candidates = p.find_classes_referencing_string_strictly(marker, exclude=())
                 for cls_name, cls_idx in candidates:
                     if "$" in cls_name:
                         continue
                     info = p.find_method_info_referencing_string(
                         cls_idx,
-                        qzone_setting_marker,
-                        required_proto="(Landroid/content/Context;J)V",
-                        skip_static=True,
+                        marker,
+                        required_proto="(Landroid/content/Context;Landroid/view/View;)Lkotlin/Pair;",
                     )
                     if info:
-                        m_name, _, _, _ = info
-                        qzone_setting_cls = cls_name
-                        qzone_setting_method = m_name
+                        m_name, proto_desc, _, _ = info
+                        feedpro_color_cls = cls_name
+                        feedpro_color_method = f"{m_name}{proto_desc}"
                         break
+                if feedpro_color_cls:
+                    break
 
         if (
             need_show_method
@@ -265,14 +262,14 @@ def build_direct_qzone_rules(dex_data_dict):
             and tab_click_method
             and back_pressed_method
             and switch_out_method
+            and bridge_frag_method
             and title_init_method
             and after_part_init_method
             and post_theme_method
             and red_dot_cls
             and set_ff_method
             and set_need_show_method
-            and open_style_method
-            and qzone_setting_cls
+            and feedpro_color_cls
         ):
             break
 
@@ -301,6 +298,8 @@ def build_direct_qzone_rules(dex_data_dict):
         back_pressed_method = "notifyBackPressed()Z"
     if not switch_out_method:
         switch_out_method = "onSwitchOutofQzone()V"
+    if not bridge_frag_method:
+        bridge_frag_method = "d(Lcom/tencent/mobileqq/activity/leba/QzoneFrame;)Landroidx/fragment/app/Fragment;"
     if not title_init_method:
         title_init_method = "onInitView(Landroid/view/View;)V"
     if not after_part_init_method:
@@ -315,16 +314,6 @@ def build_direct_qzone_rules(dex_data_dict):
         set_ff_method = "setFrameFragment(Lcom/tencent/mobileqq/app/FrameFragment;)V"
     if not set_need_show_method:
         set_need_show_method = "setNeedShowQZoneFrame(Z)V"
-    if not open_style_method:
-        open_style_method = "openStyleSetting(Lcom/tencent/mobileqq/app/QBaseActivity;)V"
-    if not bridge_frag_method:
-        bridge_frag_method = "d(Lcom/tencent/mobileqq/activity/leba/QzoneFrame;)Landroidx/fragment/app/Fragment;"
-    if not qzone_setting_cls:
-        qzone_setting_cls = "Lcom/qzone/reborn/route/a;"
-    if not qzone_setting_method:
-        qzone_setting_method = "s"
-
-    qzone_setting_java_cls = _dex_desc_to_java_name(qzone_setting_cls)
 
     # 规则 1：放行 QZoneApiProxyImpl->needShowQzoneFrame
     rules.append({
@@ -484,8 +473,8 @@ def build_direct_qzone_rules(dex_data_dict):
         "regex": r"check-cast\s+([vp]\d+),\s*Lcooperation/qzone/api/QzoneFragmentImpl;\s+(?:\.line\s+\d+\s+)?invoke-interface\s+\{\1\},\s*Lcooperation/qzone/api/QzoneFragmentImpl;->onSwitchOutofQzone\(\)V",
         "smali": r"    invoke-static {\1}, Lcom/tencent/qqnt/patch/modules/purify/DirectQzoneModule;->safeSwitchOutofQzone(Ljava/lang/Object;)V",
     })
-    
-    # 规则 10b：防护 QzoneFrame$a 等内部类通过桥接方法读取 mFragment 后强转 QzoneFragmentImpl
+
+    # 规则 11：防护 QzoneFrame$a 等内部类通过桥接方法读取 mFragment 后强转 QzoneFragmentImpl
     rules.append({
         "name": f"防护内部广播接收器强转异常 ({qzone_frame_cls}->{bridge_frag_method.split('(')[0]})",
         "target_class": qzone_frame_cls,
@@ -501,8 +490,8 @@ def build_direct_qzone_rules(dex_data_dict):
     :cond_pass_direct_qzone_bridge_frag
 """,
     })
-    
-    # 规则 11：仅对内嵌 FeedPro 实例隐藏左上角返回按钮
+
+    # 规则 12：仅对内嵌 FeedPro 实例隐藏左上角返回按钮并补全实色主题顶栏
     rules.append({
         "name": f"隐藏内嵌 FeedPro 左上角返回键 ({feedpro_title_part_cls}->{title_init_method.split('(')[0]})",
         "target_class": feedpro_title_part_cls,
@@ -513,7 +502,7 @@ def build_direct_qzone_rules(dex_data_dict):
     invoke-static {p0, \2}, Lcom/tencent/qqnt/patch/modules/purify/DirectQzoneModule;->onFeedProTitleInitialized(Ljava/lang/Object;Ljava/lang/Object;)V""",
     })
 
-    # 规则 12：仅对内嵌 FeedPro 实例增加底部 53dp 边距避让导航栏
+    # 规则 13：仅对内嵌 FeedPro 实例增加底部 53dp 边距避让导航栏
     rules.append({
         "name": f"内嵌 FeedPro 底部导航栏避让 ({feedpro_base_frag_cls}->{after_part_init_method.split('(')[0]})",
         "target_class": feedpro_base_frag_cls,
@@ -526,23 +515,23 @@ def build_direct_qzone_rules(dex_data_dict):
 """,
     })
 
-    # 规则 13：拦截内嵌 FeedPro 换肤时调用 Activity.onBackPressed 退出主界面
+    # 规则 14：放行父类 onPostThemeChanged() 刷新缓存，仅拦截内嵌 FeedPro 换肤时调用 Activity.onBackPressed 退出主界面
     rules.append({
         "name": f"防护内嵌 FeedPro 换肤误退主界面 ({feedpro_friend_frag_cls}->{post_theme_method.split('(')[0]})",
         "target_class": feedpro_friend_frag_cls,
         "target_method": post_theme_method,
-        "type": "INSERT_BEFORE",
-        "smali": """
-    move-object/16 v0, p0
+        "type": "REGEX_REPLACE",
+        "regex": r"(invoke-super\s+\{([vp]\d+)\},\s*Lcom/qzone/reborn/feedpro/fragment/QzoneBaseFeedProFragment;->onPostThemeChanged\(\)V)",
+        "smali": r"""\1
+    move-object/16 v0, \2
     invoke-static {v0}, Lcom/tencent/qqnt/patch/modules/purify/DirectQzoneModule;->isEmbeddedFeedProFragment(Ljava/lang/Object;)Z
     move-result v0
     if-eqz v0, :cond_pass_direct_qzone_pro_theme
     return-void
-    :cond_pass_direct_qzone_pro_theme
-""",
+    :cond_pass_direct_qzone_pro_theme""",
     })
 
-    # 规则 14：底栏红点纯净过滤
+    # 规则 15：底栏红点纯净过滤
     rules.append({
         "name": f"过滤普通模式动态天书红点 ({red_dot_cls}->{red_dot_method.split('(')[0]})",
         "target_class": red_dot_cls,
@@ -554,7 +543,7 @@ def build_direct_qzone_rules(dex_data_dict):
     invoke-interface {\1, \2}, Lcom/tencent/mobileqq/leba/ILebaPlugin;->setIsOnlyShowQZone(Z)V""",
     })
 
-    # 规则 15：捕获主界面 FrameFragment 弱引用用于免重启热刷新
+    # 规则 16：捕获主界面 FrameFragment 弱引用用于免重启热刷新
     rules.append({
         "name": f"捕获主界面 FrameFragment ({style_api_cls}->{set_ff_method.split('(')[0]})",
         "target_class": style_api_cls,
@@ -566,7 +555,7 @@ def build_direct_qzone_rules(dex_data_dict):
 """,
     })
 
-    # 规则 16：同步底栏空间 Frame 实际挂载状态
+    # 规则 17：同步底栏空间 Frame 实际挂载状态
     rules.append({
         "name": f"同步空间底栏挂载状态 ({style_api_cls}->{set_need_show_method.split('(')[0]})",
         "target_class": style_api_cls,
@@ -578,23 +567,16 @@ def build_direct_qzone_rules(dex_data_dict):
 """,
     })
 
-    # 规则 17：兜底重定向旧版样式设置入口至 QQ 空间设置页
-    rules.append({
-        "name": f"兜底重定向空间设置入口 ({style_api_cls}->{open_style_method.split('(')[0]} -> {qzone_setting_cls}->{qzone_setting_method})",
-        "target_class": style_api_cls,
-        "target_method": open_style_method,
-        "type": "INSERT_BEFORE",
-        "smali": f"""
-    move-object/16 v0, p1
-    const-string v1, "{qzone_setting_java_cls}"
-    const-string v2, "{qzone_setting_method}"
-    invoke-static {{v0, v1, v2}}, Lcom/tencent/qqnt/patch/modules/purify/DirectQzoneModule;->handleOpenStyleSetting(Ljava/lang/Object;Ljava/lang/String;Ljava/lang/String;)Z
-    move-result v0
-    if-eqz v0, :cond_pass_direct_qzone_setting
-    return-void
-    :cond_pass_direct_qzone_setting
-""",
-    })
+    # 规则 18：修正深色模式冷启动下 FeedPro 昵称/链接色发深异常（仅在动态嗅探命中时生成）
+    if feedpro_color_cls and feedpro_color_method:
+        rules.append({
+            "name": f"修正 FeedPro 深色冷启动链接色 ({feedpro_color_cls}->{feedpro_color_method.split('(')[0]})",
+            "target_class": feedpro_color_cls,
+            "target_method": feedpro_color_method,
+            "type": "REGEX_REPLACE",
+            "regex": r"invoke-static\s+\{([vp]\d+),\s*([vp]\d+),\s*([vp]\d+)\},\s*Landroidx/core/content/res/ResourcesCompat;->getColor\(Landroid/content/res/Resources;ILandroid/content/res/Resources\$Theme;\)I",
+            "smali": r"    invoke-static {\1, \2, \3}, Lcom/tencent/qqnt/patch/modules/purify/DirectQzoneModule;->getFeedProLinkColor(Landroid/content/res/Resources;ILjava/lang/Object;)I",
+        })
 
     return rules
 

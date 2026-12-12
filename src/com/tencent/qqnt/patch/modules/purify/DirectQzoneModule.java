@@ -2,8 +2,21 @@ package com.tencent.qqnt.patch.modules.purify;
 
 import android.app.Activity;
 import android.content.Context;
+import android.content.res.Configuration;
+import android.content.res.Resources;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.PixelFormat;
+import android.graphics.Rect;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.LayerDrawable;
+import android.os.Build;
+import android.util.TypedValue;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewParent;
 
 import com.tencent.mobileqq.qroute.QRoute;
 import com.tencent.mobileqq.qroute.QRouteApi;
@@ -33,12 +46,13 @@ public class DirectQzoneModule implements IPatchModule {
     private static final float TAB_BAR_HEIGHT_DP = 53.0f;
 
     private static final String CLS_SIMPLE_UI_UTIL = "com.tencent.mobileqq.simpleui.SimpleUIUtil";
+    private static final String CLS_QQ_THEME = "com.tencent.mobileqq.utils.QQTheme";
+    private static final String CLS_QUI_TOKEN_MGR = "gf0.a";
     private static final String CLS_FRAME_FRAGMENT = "com.tencent.mobileqq.app.FrameFragment";
     private static final String CLS_TAB_FRAME_CONTROLLER = "com.tencent.mobileqq.activity.home.ITabFrameController";
     private static final String CLS_QZONE_PAGE_API = "com.tencent.qzonehub.api.IQZonePageApi";
     private static final String CLS_QZONE_API_PROXY = "cooperation.qzone.api.QZoneApiProxy";
     private static final String CLS_QZONE_FRAGMENT_IMPL = "cooperation.qzone.api.QzoneFragmentImpl";
-    private static final String CLS_QZONE_LOGIN_DATA = "com.qzone.common.account.LoginData";
     private static final String CLS_APP_RUNTIME = "mqq.app.AppRuntime";
     private static final String CLS_ANDROIDX_FRAGMENT = "androidx.fragment.app.Fragment";
     private static final String CLS_FEED_PRO_FRIEND_FRAGMENT = "com.qzone.reborn.feedpro.fragment.QzoneFriendFeedProFragment";
@@ -49,17 +63,35 @@ public class DirectQzoneModule implements IPatchModule {
     private static final String CLS_FEED_PRO_REFRESH_EVENT = "com.qzone.reborn.feedpro.event.QzoneFeedProRefreshEvent";
     private static final String CLS_FEEDX_REFRESH_EVENT = "com.qzone.reborn.event.QZoneFeedxRefreshEvent";
 
+    private static final int QUI_THEME_NIGHT = 1002;
+    private static final int FALLBACK_NIGHT_LINK_COLOR = 0xFF8CAEFF;
+
+    private static final String[] TITLE_BG_COLOR_TOKENS = new String[]{
+            "qui_common_bg_nav_secondary",
+            "qui_common_bg_nav_primary",
+            "qui_common_bg_bottom_standard",
+            "qui_common_bg_bottom_light",
+            "qui_common_fill_light_primary"
+    };
+
     private static final Set<Object> sEmbeddedFeedProFragments =
             Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<Object, Boolean>()));
 
     private static volatile WeakReference<Object> sFrameFragmentRef = null;
     private static volatile boolean sShowingQzoneFrame = false;
+    private static volatile Boolean sLastEnabledState = null;
 
     private static volatile boolean sElderModeLookedUp = false;
     private static volatile Method sElderModeMethod = null;
 
     private static volatile boolean sFeedProFlagFieldLookedUp = false;
     private static volatile Field sFeedProFlagField = null;
+
+    private static final class OpaqueTitleLayerDrawable extends LayerDrawable {
+        OpaqueTitleLayerDrawable(Drawable[] layers) {
+            super(layers);
+        }
+    }
 
     @Override
     public String getId() {
@@ -92,14 +124,26 @@ public class DirectQzoneModule implements IPatchModule {
     }
 
     @Override
+    public void onInit(Context context) {
+        sLastEnabledState = Boolean.valueOf(isEnabled());
+    }
+
+    @Override
     public void setEnabled(boolean enabled) {
         IPatchModule.super.setEnabled(enabled);
+        sLastEnabledState = Boolean.valueOf(enabled);
         triggerHotRefresh(enabled, true);
     }
 
     @Override
     public void onConfigReload() {
-        triggerHotRefresh(isEnabled(), false);
+        boolean curEnabled = isEnabled();
+        Boolean prev = sLastEnabledState;
+        sLastEnabledState = Boolean.valueOf(curEnabled);
+        if (prev != null && prev.booleanValue() == curEnabled) {
+            return;
+        }
+        triggerHotRefresh(curEnabled, false);
     }
 
     public static boolean isModuleActive() {
@@ -157,8 +201,61 @@ public class DirectQzoneModule implements IPatchModule {
     }
 
     /**
+     * 接管 FeedPro 链接/昵称颜色工具类中的 ResourcesCompat.getColor 调用。
+     * 当页面处于深色视觉状态，而原生链接色因系统浅色冷启动读到暗色时，
+     * 优先选用当前主题的 qui_common_text_link，其次回退到 QUI 夜间色板或高可读亮蓝。
+     */
+    public static int getFeedProLinkColor(Resources res, int resId, Object themeObj) {
+        Resources.Theme theme = (themeObj instanceof Resources.Theme) ? (Resources.Theme) themeObj : null;
+        int origColor = readColorCompat(res, resId, theme);
+        if (!isModuleActive() || res == null) {
+            return origColor;
+        }
+
+        try {
+            Context ctx = AppContext.get();
+            String pkg = (ctx != null) ? ctx.getPackageName() : null;
+
+            Integer textPrimary = readNamedColor(res, theme, pkg, "qui_common_text_primary");
+            Integer bgLight = readNamedColor(res, theme, pkg, "qui_common_bg_bottom_light");
+            Integer bgStd = readNamedColor(res, theme, pkg, "qui_common_bg_bottom_standard");
+
+            boolean isDarkScreen = (textPrimary != null && computeLuminance(textPrimary.intValue()) > 0.55)
+                    || (bgLight != null && Color.alpha(bgLight.intValue()) >= 200 && computeLuminance(bgLight.intValue()) < 0.42)
+                    || (bgStd != null && Color.alpha(bgStd.intValue()) >= 200 && computeLuminance(bgStd.intValue()) < 0.42)
+                    || invokeQQThemeBool("isNowThemeIsNight");
+
+            if (isDarkScreen && computeLuminance(origColor) < 0.42) {
+                Integer themeLink = readNamedColor(res, theme, pkg, "qui_common_text_link");
+                if (themeLink != null && Color.alpha(themeLink.intValue()) >= 160
+                        && computeLuminance(themeLink.intValue()) >= 0.42) {
+                    return themeLink.intValue();
+                }
+
+                Integer nightColor = queryQuiNightColor(ctx, resId);
+                if (nightColor != null && computeLuminance(nightColor.intValue()) >= 0.42) {
+                    return nightColor.intValue();
+                }
+
+                if (pkg != null) {
+                    int linkId = res.getIdentifier("qui_common_text_link", "color", pkg);
+                    if (linkId != 0 && linkId != resId) {
+                        Integer linkNight = queryQuiNightColor(ctx, linkId);
+                        if (linkNight != null && computeLuminance(linkNight.intValue()) >= 0.42) {
+                            return linkNight.intValue();
+                        }
+                    }
+                }
+                return FALLBACK_NIGHT_LINK_COLOR;
+            }
+        } catch (Throwable t) {
+            PLog.d(TAG, "修正 FeedPro 链接色异常: " + t.getMessage());
+        }
+        return origColor;
+    }
+
+    /**
      * 在 QzoneFrame->initQzoneFrameFragment 中尝试挂载新版 QzoneFriendFeedProFragment。
-     * 返回 true 表示挂载成功并跳过原 FeedX 分支；失败时自动清理并返回 false，安全降级回原逻辑。
      */
     public static boolean tryInitFeedProInQzoneFrame(Object qzoneFrameObj) {
         if (!isModuleActive() || qzoneFrameObj == null) {
@@ -185,7 +282,6 @@ public class DirectQzoneModule implements IPatchModule {
                 return false;
             }
 
-            // 必须在 commitNowAllowingStateLoss 之前登记，确保初始化期间 TitlePart 和 ViewCreated 均识别为内嵌态
             sEmbeddedFeedProFragments.add(fragment);
 
             cleanupEmbeddedFeedProFragment(qzoneFrameObj);
@@ -363,7 +459,7 @@ public class DirectQzoneModule implements IPatchModule {
             PLog.d(TAG, "调用 onSwitchOutofQzone 跳过: " + t.getMessage());
         }
     }
-    
+
     /**
      * 防护 QzoneFrame 内部类（如 QzoneFrame$a 广播接收器）通过桥接方法读取 mFragment 后强转 QzoneFragmentImpl。
      */
@@ -376,7 +472,7 @@ public class DirectQzoneModule implements IPatchModule {
     }
 
     /**
-     * 仅对内嵌 FeedPro 实例隐藏顶部标题栏左上角返回按钮。
+     * 仅对内嵌 FeedPro 实例隐藏顶部标题栏左上角返回按钮，并确保滑动渐变后标题栏背景按当前主题呈实色防透字。
      */
     public static void onFeedProTitleInitialized(Object titlePartObj, Object titleViewObj) {
         if (titlePartObj == null || titleViewObj == null) {
@@ -389,26 +485,373 @@ public class DirectQzoneModule implements IPatchModule {
             }
 
             Class<?> btnCls = loadHostClass(CLS_FEED_PRO_TITLE_BTN, titleViewObj.getClass().getClassLoader());
-            if (btnCls == null) {
+            if (btnCls != null) {
+                for (Class<?> cur = titleViewObj.getClass(); cur != null && cur != Object.class; cur = cur.getSuperclass()) {
+                    boolean hidden = false;
+                    for (Field f : cur.getDeclaredFields()) {
+                        if (btnCls.isAssignableFrom(f.getType())) {
+                            f.setAccessible(true);
+                            Object btnObj = f.get(titleViewObj);
+                            if (btnObj instanceof View) {
+                                View btn = (View) btnObj;
+                                btn.setVisibility(View.GONE);
+                                btn.setOnClickListener(null);
+                                hidden = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (hidden) {
+                        break;
+                    }
+                }
+            }
+
+            if (titleViewObj instanceof View) {
+                scheduleOpaqueTitleBackground((View) titleViewObj);
+            }
+        } catch (Throwable t) {
+            PLog.w(TAG, "初始化内嵌 FeedPro 标题栏异常: " + t.getMessage());
+        }
+    }
+
+    private static void scheduleOpaqueTitleBackground(final View titleView) {
+        final View bgView = findTitleBackgroundView(titleView);
+        if (bgView == null) {
+            return;
+        }
+        titleView.post(new Runnable() {
+            @Override
+            public void run() {
+                applyOpaqueTitleBackground(titleView, bgView);
+            }
+        });
+    }
+
+    private static View findTitleBackgroundView(View titleView) {
+        for (Class<?> cur = titleView.getClass(); cur != null && cur != Object.class; cur = cur.getSuperclass()) {
+            for (Field f : cur.getDeclaredFields()) {
+                if (f.getType() != View.class) {
+                    continue;
+                }
+                try {
+                    f.setAccessible(true);
+                    Object val = f.get(titleView);
+                    if (val instanceof View && !(val instanceof ViewGroup)) {
+                        View v = (View) val;
+                        if (v.getBackground() != null) {
+                            return v;
+                        }
+                    }
+                } catch (Throwable ignored) {}
+            }
+        }
+        return null;
+    }
+
+    private static void applyOpaqueTitleBackground(View titleView, View bgView) {
+        try {
+            Drawable origBg = bgView.getBackground();
+            if (origBg == null || origBg instanceof OpaqueTitleLayerDrawable) {
+                return;
+            }
+            Resources res = titleView.getResources();
+            if (isDrawableOpaque(origBg, res)) {
                 return;
             }
 
-            for (Class<?> cur = titleViewObj.getClass(); cur != null && cur != Object.class; cur = cur.getSuperclass()) {
-                for (Field f : cur.getDeclaredFields()) {
-                    if (btnCls.isAssignableFrom(f.getType())) {
-                        f.setAccessible(true);
-                        Object btnObj = f.get(titleViewObj);
-                        if (btnObj instanceof View) {
-                            View btn = (View) btnObj;
-                            btn.setVisibility(View.GONE);
-                            btn.setOnClickListener(null);
-                            return;
+            int themeBgColor = resolveThemeOpaqueTopColor(titleView, res);
+            Drawable wrapped = new OpaqueTitleLayerDrawable(new Drawable[]{
+                    new ColorDrawable(themeBgColor),
+                    origBg
+            });
+            bgView.setBackground(wrapped);
+            PLog.d(TAG, "内嵌 FeedPro 标题栏已补全主题实色底图: #" + Integer.toHexString(themeBgColor));
+        } catch (Throwable t) {
+            PLog.w(TAG, "设置标题栏主题实色背景失败: " + t.getMessage());
+        }
+    }
+
+    private static boolean isDrawableOpaque(Drawable d, Resources res) {
+        if (d.getOpacity() == PixelFormat.OPAQUE) {
+            return true;
+        }
+        if (d instanceof ColorDrawable) {
+            return Color.alpha(((ColorDrawable) d).getColor()) >= 250;
+        }
+        Bitmap bmp = renderDrawableSample(d, res, 16, 16);
+        if (bmp == null) {
+            return false;
+        }
+        try {
+            for (int y = 2; y <= 11; y += 3) {
+                for (int x = 2; x <= 13; x += 3) {
+                    if (Color.alpha(bmp.getPixel(x, y)) < 250) {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        } finally {
+            bmp.recycle();
+        }
+    }
+
+    private static int resolveThemeOpaqueTopColor(View titleView, Resources res) {
+        Context ctx = titleView.getContext();
+        Resources.Theme theme = (ctx != null) ? ctx.getTheme() : null;
+        String pkg = (ctx != null) ? ctx.getPackageName() : null;
+
+        // 1. 优先从宿主当前主题的 QUI 导航与底部背景 Token 中取值
+        Integer firstOpaqueToken = null;
+        if (res != null && pkg != null) {
+            for (String token : TITLE_BG_COLOR_TOKENS) {
+                Integer val = readNamedColor(res, theme, pkg, token);
+                if (val == null) {
+                    continue;
+                }
+                int c = val.intValue();
+                if (Color.alpha(c) >= 245) {
+                    int opaque = c | 0xFF000000;
+                    if (firstOpaqueToken == null) {
+                        firstOpaqueToken = Integer.valueOf(opaque);
+                    }
+                    if (!isPureBlack(opaque)) {
+                        return opaque;
+                    }
+                }
+            }
+        }
+
+        // 2. 次选沿窗口内父容器及底层皮肤视图采样非纯黑背景（避开 DecorView 的纯黑兜底底色）
+        ViewParent parent = titleView.getParent();
+        while (parent instanceof View) {
+            View pv = (View) parent;
+            ViewParent grandParent = pv.getParent();
+            if (!(grandParent instanceof View)) {
+                break;
+            }
+            Integer color = extractTopOpaqueColorFromDrawable(pv.getBackground(), res);
+            if (color != null && !isPureBlack(color.intValue())) {
+                return color.intValue();
+            }
+            if (pv instanceof ViewGroup) {
+                ViewGroup vg = (ViewGroup) pv;
+                if (vg.getChildCount() > 0) {
+                    View firstChild = vg.getChildAt(0);
+                    if (firstChild != null && firstChild != titleView && !isAncestorOf(firstChild, titleView)) {
+                        Integer childColor = extractTopOpaqueColorFromDrawable(firstChild.getBackground(), res);
+                        if (childColor != null && !isPureBlack(childColor.intValue())) {
+                            return childColor.intValue();
                         }
                     }
                 }
             }
+            parent = grandParent;
+        }
+
+        if (firstOpaqueToken != null) {
+            return firstOpaqueToken.intValue();
+        }
+
+        if (ctx != null && theme != null) {
+            TypedValue tv = new TypedValue();
+            if (theme.resolveAttribute(android.R.attr.windowBackground, tv, true)) {
+                if (tv.type >= TypedValue.TYPE_FIRST_COLOR_INT && tv.type <= TypedValue.TYPE_LAST_COLOR_INT) {
+                    if (Color.alpha(tv.data) >= 250 && !isPureBlack(tv.data)) {
+                        return tv.data;
+                    }
+                } else if (tv.resourceId != 0 && res != null) {
+                    try {
+                        Drawable winBg = res.getDrawable(tv.resourceId, theme);
+                        Integer color = extractTopOpaqueColorFromDrawable(winBg, res);
+                        if (color != null && !isPureBlack(color.intValue())) {
+                            return color.intValue();
+                        }
+                    } catch (Throwable ignored) {}
+                }
+            }
+        }
+
+        boolean isNight = invokeQQThemeBool("isNowThemeIsNight")
+                || (res != null && (res.getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES);
+        return isNight ? Color.parseColor("#141416") : Color.WHITE;
+    }
+
+    private static boolean isAncestorOf(View candidate, View target) {
+        ViewParent p = target.getParent();
+        while (p instanceof View) {
+            if (p == candidate) {
+                return true;
+            }
+            p = p.getParent();
+        }
+        return false;
+    }
+
+    private static boolean isPureBlack(int color) {
+        return (color & 0x00FFFFFF) == 0;
+    }
+
+    private static Integer readNamedColor(Resources res, Resources.Theme theme, String pkg, String entryName) {
+        if (res == null || pkg == null || entryName == null) {
+            return null;
+        }
+        try {
+            int id = res.getIdentifier(entryName, "color", pkg);
+            if (id == 0) {
+                return null;
+            }
+            return Integer.valueOf(readColorCompat(res, id, theme));
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static int readColorCompat(Resources res, int resId, Resources.Theme theme) {
+        if (res == null || resId == 0) {
+            return 0;
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= 23) {
+                return res.getColor(resId, theme);
+            }
+            return res.getColor(resId);
         } catch (Throwable t) {
-            PLog.w(TAG, "隐藏内嵌 FeedPro 返回键异常: " + t.getMessage());
+            try {
+                return res.getColor(resId);
+            } catch (Throwable ignored) {
+                return 0;
+            }
+        }
+    }
+
+    private static Integer queryQuiNightColor(Context ctx, int resId) {
+        if (ctx == null || resId == 0) {
+            return null;
+        }
+        try {
+            Class<?> mgrCls = loadHostClass(CLS_QUI_TOKEN_MGR, ctx.getClassLoader());
+            if (mgrCls == null) {
+                return null;
+            }
+            Method getInstance = mgrCls.getMethod("c");
+            Object mgr = getInstance.invoke(null);
+            if (mgr == null) {
+                return null;
+            }
+            Method getColor = mgrCls.getMethod("d", Context.class, int.class, int.class);
+            Object val = getColor.invoke(mgr, ctx, Integer.valueOf(resId), Integer.valueOf(QUI_THEME_NIGHT));
+            if (val instanceof Integer) {
+                int c = ((Integer) val).intValue();
+                if (c != 0xFFFF0000 && c != 0) {
+                    return Integer.valueOf(c);
+                }
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    private static boolean invokeQQThemeBool(String methodName) {
+        try {
+            Class<?> cls = loadHostClass(CLS_QQ_THEME, null);
+            if (cls == null) {
+                return false;
+            }
+            Method m = cls.getMethod(methodName);
+            Object val = m.invoke(null);
+            return (val instanceof Boolean) && ((Boolean) val).booleanValue();
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static double computeLuminance(int color) {
+        return (0.299 * Color.red(color) + 0.587 * Color.green(color) + 0.114 * Color.blue(color)) / 255.0;
+    }
+
+    private static Integer extractTopOpaqueColorFromDrawable(Drawable d, Resources res) {
+        if (d == null) {
+            return null;
+        }
+        if (d instanceof ColorDrawable) {
+            int c = ((ColorDrawable) d).getColor();
+            return (Color.alpha(c) >= 245) ? Integer.valueOf(c | 0xFF000000) : null;
+        }
+
+        final int w = 64;
+        final int h = 128;
+        Bitmap bmp = renderDrawableSample(d, res, w, h);
+        if (bmp == null) {
+            return null;
+        }
+        try {
+            long rSum = 0L;
+            long gSum = 0L;
+            long bSum = 0L;
+            int count = 0;
+            for (int y = 2; y <= 10; y += 2) {
+                for (int x = 4; x < w - 4; x += 6) {
+                    int px = bmp.getPixel(x, y);
+                    if (Color.alpha(px) >= 245) {
+                        rSum += Color.red(px);
+                        gSum += Color.green(px);
+                        bSum += Color.blue(px);
+                        count++;
+                    }
+                }
+            }
+            if (count == 0) {
+                return null;
+            }
+            return Integer.valueOf(Color.rgb(
+                    (int) (rSum / count),
+                    (int) (gSum / count),
+                    (int) (bSum / count)
+            ));
+        } finally {
+            bmp.recycle();
+        }
+    }
+
+    private static Bitmap renderDrawableSample(Drawable d, Resources res, int width, int height) {
+        if (d == null) {
+            return null;
+        }
+        Drawable target = null;
+        boolean usingOriginal = false;
+        Rect savedBounds = null;
+        try {
+            Drawable.ConstantState cs = d.getConstantState();
+            if (cs != null) {
+                target = (res != null) ? cs.newDrawable(res) : cs.newDrawable();
+            }
+        } catch (Throwable ignored) {}
+
+        if (target == null) {
+            target = d;
+            usingOriginal = true;
+            savedBounds = new Rect(d.getBounds());
+        }
+
+        Bitmap bmp = null;
+        try {
+            bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+            Canvas canvas = new Canvas(bmp);
+            target.setBounds(0, 0, width, height);
+            target.draw(canvas);
+            return bmp;
+        } catch (Throwable t) {
+            if (bmp != null) {
+                bmp.recycle();
+            }
+            return null;
+        } finally {
+            if (usingOriginal && savedBounds != null) {
+                try {
+                    d.setBounds(savedBounds);
+                } catch (Throwable ignored) {}
+            }
         }
     }
 
@@ -469,47 +912,6 @@ public class DirectQzoneModule implements IPatchModule {
      */
     public static void onQzoneFrameStateChanged(boolean showing) {
         sShowingQzoneFrame = showing;
-    }
-
-    /**
-     * 兜底拦截 LebaUIStyleSettingApiImpl->openStyleSetting，路由至真正的 QQ 空间设置页。
-     */
-    public static boolean handleOpenStyleSetting(Object activityObj, String routeClassName, String routeMethodName) {
-        if (!isModuleActive() || !(activityObj instanceof Context)) {
-            return false;
-        }
-        if (routeClassName == null || routeClassName.isEmpty()
-                || routeMethodName == null || routeMethodName.isEmpty()) {
-            return false;
-        }
-
-        Context context = (Context) activityObj;
-        ClassLoader cl = context.getClassLoader();
-        long uin = resolveCurrentUin(cl);
-        if (uin <= 0L) {
-            PLog.w(TAG, "未获取到当前账号 UIN，跳过空间设置重定向");
-            return false;
-        }
-
-        try {
-            Class<?> routeCls = loadHostClass(routeClassName, cl);
-            if (routeCls == null) {
-                return false;
-            }
-
-            Constructor<?> ctor = routeCls.getDeclaredConstructor();
-            ctor.setAccessible(true);
-            Object router = ctor.newInstance();
-
-            Method method = routeCls.getMethod(routeMethodName, Context.class, long.class);
-            method.setAccessible(true);
-            method.invoke(router, context, Long.valueOf(uin));
-            PLog.i(TAG, "已将设置入口路由至 QQ 空间设置");
-            return true;
-        } catch (Throwable t) {
-            PLog.w(TAG, "跳转 QQ 空间设置失败: " + t.getMessage());
-            return false;
-        }
     }
 
     private static Object createFeedProFragment(Activity activity, Object app, ClassLoader cl) {
@@ -605,42 +1007,6 @@ public class DirectQzoneModule implements IPatchModule {
             }
         }
         return null;
-    }
-
-    private static long resolveCurrentUin(ClassLoader cl) {
-        try {
-            String uinStr = AppContext.getCurrentUin();
-            if (uinStr != null) {
-                String trimmed = uinStr.trim();
-                if (!trimmed.isEmpty()) {
-                    long parsed = Long.parseLong(trimmed);
-                    if (parsed > 0L) {
-                        return parsed;
-                    }
-                }
-            }
-        } catch (Throwable ignored) {}
-
-        try {
-            Class<?> loginDataCls = loadHostClass(CLS_QZONE_LOGIN_DATA, cl);
-            if (loginDataCls != null) {
-                Method getInstance = loginDataCls.getMethod("getInstance");
-                Object loginData = getInstance.invoke(null);
-                if (loginData != null) {
-                    Method getUin = loginDataCls.getMethod("getUin");
-                    Object val = getUin.invoke(loginData);
-                    if (val instanceof Long) {
-                        long parsed = ((Long) val).longValue();
-                        if (parsed > 0L) {
-                            return parsed;
-                        }
-                    }
-                }
-            }
-        } catch (Throwable t) {
-            PLog.w(TAG, "通过 LoginData 获取 UIN 失败: " + t.getMessage());
-        }
-        return 0L;
     }
 
     private static void triggerHotRefresh(final boolean enabled, final boolean showToast) {
