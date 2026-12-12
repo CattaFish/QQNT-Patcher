@@ -13,6 +13,7 @@ def build_tg_sticker_rules(dex_data_dict):
     adapter_cls = "Lcom/tencent/mobileqq/emoticonview/EmotionPanelViewPagerAdapter;"
     tab_adapter_cls = "Lcom/tencent/mobileqq/emoticonview/EmoticonTabAdapter;"
     fav_info_cls = "Lcom/tencent/mobileqq/emoticonview/FavoriteEmoticonInfo;"
+    vas_dl_cls = "Lcom/tencent/mobileqq/transfile/VasExtensionDownloader;"
 
     rules.append({
         "name": "挂载 TG 贴纸 Tab (EmoticonPanelController->getPanelDataList)",
@@ -88,6 +89,37 @@ def build_tg_sticker_rules(dex_data_dict):
     move-result-object v0
     return-object v0
     :cond_tg_fav_drawable_pass
+"""
+    })
+
+    rules.append({
+        "name": "按需转码本地 WebM 贴纸为动图 GIF (VasExtensionDownloader->downloadImage)",
+        "target_class": vas_dl_cls,
+        "target_method": "downloadImage(Ljava/io/OutputStream;Lcom/tencent/image/DownloadParams;Lcom/tencent/image/URLDrawableHandler;)Ljava/io/File;",
+        "type": "INSERT_BEFORE",
+        "smali": """
+    move-object/16 v0, p2
+    invoke-static {v0}, Lcom/tencent/qqnt/patch/modules/chat/TgStickerModule;->resolveStickerFile(Ljava/lang/Object;)Ljava/io/File;
+    move-result-object v0
+    if-eqz v0, :cond_tg_vas_dl_pass
+    return-object v0
+    :cond_tg_vas_dl_pass
+"""
+    })
+
+    rules.append({
+        "name": "未完成转码的 WebM 跳过 Libra 本地直读防长按裂图 (FavoriteEmoticonInfo->getOption)",
+        "target_class": fav_info_cls,
+        "target_method": "getOption()Lcom/tencent/libra/request/Option;",
+        "type": "INSERT_BEFORE",
+        "smali": """
+    move-object/16 v0, p0
+    invoke-static {v0}, Lcom/tencent/qqnt/patch/modules/chat/TgStickerModule;->shouldSkipLibraOption(Ljava/lang/Object;)Z
+    move-result v0
+    if-eqz v0, :cond_tg_fav_option_pass
+    const/4 v0, 0x0
+    return-object v0
+    :cond_tg_fav_option_pass
 """
     })
 
