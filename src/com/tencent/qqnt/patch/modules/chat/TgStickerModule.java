@@ -2,6 +2,9 @@ package com.tencent.qqnt.patch.modules.chat;
 
 import android.app.Activity;
 import android.content.Context;
+import android.graphics.drawable.Drawable;
+import android.os.Handler;
+import android.os.Looper;
 
 import com.tencent.mobileqq.data.EmoticonPackage;
 import com.tencent.mobileqq.emoticonview.EmotionPanelData;
@@ -17,7 +20,10 @@ import com.tencent.qqnt.patch.util.ToastHelper;
 import com.tencent.qqnt.patch.util.UiUtils;
 
 import java.io.File;
+import java.lang.ref.WeakReference;
+import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -26,6 +32,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.LinkedList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -41,6 +48,7 @@ public class TgStickerModule implements IPatchModule {
     private static final String EPID_PREFIX = "zzz:local:";
     private static final String ACTION_PREFIX = "zzz:";
     private static final String CACHE_DIR_NAME = ".cache";
+    private static final int MAX_PENDING_INACTIVE_JOBS = 60;
 
     public static final String KEY_REMOVE_QQ_EMOTICONS = "zzz_tg_remove_qq_emoticons";
     public static final String KEY_REMOVE_QQ_MISC      = "zzz_tg_remove_qq_misc";
@@ -53,18 +61,44 @@ public class TgStickerModule implements IPatchModule {
     private static final Map<String, StickerPanel> sPanelMap = new ConcurrentHashMap<>();
     private static volatile List<StickerPanel> sOrderedPanels = Collections.emptyList();
     private static volatile long sLastScanTime = 0L;
-    private static final long SCAN_INTERVAL_MS = 2000L;
+    private static final long SCAN_INTERVAL_MS = 10000L;
 
-    // 缓存 GIF 绝对路径 -> 原始 .webm 绝对路径
     private static final Map<String, String> sCacheToWebmMap = new ConcurrentHashMap<>();
+    private static final Map<String, String> sCacheToPanelMap = new ConcurrentHashMap<>();
     private static final Map<String, Object> sConvertLocks = new ConcurrentHashMap<>();
-    private static final Set<String> sQueuedCachePaths = ConcurrentHashMap.newKeySet();
-    private static final Semaphore sCodecSemaphore = new Semaphore(2);
-    private static final ExecutorService sPreconvertPool = Executors.newFixedThreadPool(2);
+    private static final Map<String, List<WeakReference<Drawable>>> sPanelDrawables = new ConcurrentHashMap<>();
+    private static final Set<String> sPendingCoverPaths = ConcurrentHashMap.newKeySet();
+    private static final Semaphore sCodecSemaphore = new Semaphore(1);
+    private static final ExecutorService sCoverPool = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "TgSticker-Cover");
+        t.setPriority(Thread.MIN_PRIORITY);
+        t.setDaemon(true);
+        return t;
+    });
+    private static final Handler sUiHandler = new Handler(Looper.getMainLooper());
+
+    private static volatile String sActivePanelId = null;
+    private static volatile Object sTgJobQueue = null;
+    private static volatile boolean sJobQueueInitTried = false;
 
     private static volatile Field sDownloadParamsUrlField;
     private static volatile Field sDownloadParamsExtraField;
     private static volatile boolean sReflectInitTried = false;
+
+    private static volatile Field sJobQueueRunningField;
+    private static volatile Field sJobQueueMaxRunningField;
+    private static volatile Field sJobQueueListField;
+    private static volatile Field sDownloadRunnableUrlField;
+    private static volatile Field sDownloadRunnableStateField;
+    private static volatile Method sDownloadRunnableCancelMethod;
+    private static volatile Method sUrlStateOnCancelledMethod;
+    private static volatile boolean sQueueReflectTried = false;
+
+    private static volatile Class<?> sUrlDrawableClass;
+    private static volatile Method sUrlDrawableSetIgnorePause;
+    private static volatile Method sUrlDrawableGetStatus;
+    private static volatile Method sUrlDrawableRestartDownload;
+    private static volatile boolean sDrawableReflectTried = false;
 
     @Override public String getId() { return "tg_stickers"; }
     @Override public String getName() { return "Telegram 表情包集"; }
@@ -217,6 +251,23 @@ public class TgStickerModule implements IPatchModule {
     @Override
     public void onInit(Context context) {
         ensureStickerDir();
+        if (ConfigManager.isModuleEnabled("tg_stickers", false)) {
+            sCoverPool.execute(() -> {
+                try {
+                    List<StickerPanel> panels = getPanels();
+                    for (StickerPanel p : panels) {
+                        if (!ConfigManager.isModuleEnabled("tg_stickers", false)) break;
+                        p.prewarmCoverSync();
+                    }
+                } catch (Throwable ignored) {}
+            });
+        }
+    }
+
+    @Override
+    public void onAIOHide() {
+        sActivePanelId = null;
+        clearPendingJobs(0);
     }
 
     public static File getStickerBaseDir() {
@@ -284,7 +335,6 @@ public class TgStickerModule implements IPatchModule {
 
         sPanelMap.keySet().retainAll(currentKeys);
 
-        // 清理已被整体删除的表情包目录对应的缓存子目录
         File cacheBase = getCacheBaseDir();
         File[] cacheSubs = cacheBase.listFiles();
         if (cacheSubs != null) {
@@ -418,7 +468,7 @@ public class TgStickerModule implements IPatchModule {
                     String panelId = epId.substring(EPID_PREFIX.length());
                     StickerPanel panel = sPanelMap.get(panelId);
                     if (panel != null) {
-                        panel.schedulePreconvert();
+                        panel.refreshIfSignatureChanged();
                         List<FavoriteEmoticonInfo> emos = panel.getEmoticons();
                         return new ArrayList<>(emos);
                     }
@@ -426,6 +476,401 @@ public class TgStickerModule implements IPatchModule {
             }
         }
         return null;
+    }
+
+    public static void onPanelPageSelected(Object emotionPanelInfoObj) {
+        if (!ConfigManager.isModuleEnabled("tg_stickers", false)) {
+            sActivePanelId = null;
+            return;
+        }
+        String newPanelId = null;
+        if (emotionPanelInfoObj instanceof EmotionPanelInfo) {
+            EmotionPanelInfo info = (EmotionPanelInfo) emotionPanelInfoObj;
+            if (info.emotionPkg != null && info.emotionPkg.epId != null
+                    && info.emotionPkg.epId.startsWith(EPID_PREFIX)) {
+                newPanelId = info.emotionPkg.epId.substring(EPID_PREFIX.length());
+            }
+        }
+        sActivePanelId = newPanelId;
+        if (newPanelId != null) {
+            promoteActivePanelInQueue(newPanelId);
+            restartPanelFailedDrawables(newPanelId);
+        }
+    }
+
+    public static Drawable onStickerDrawableCreated(Object favInfoObj, Drawable drawable) {
+        if (drawable == null || !ConfigManager.isModuleEnabled("tg_stickers", false)) {
+            return drawable;
+        }
+        try {
+            if (!ensureDrawableReflect(drawable)) {
+                return drawable;
+            }
+            if (sUrlDrawableSetIgnorePause != null) {
+                sUrlDrawableSetIgnorePause.invoke(drawable, true);
+            }
+            if (sUrlDrawableGetStatus != null && sUrlDrawableRestartDownload != null) {
+                int status = ((Integer) sUrlDrawableGetStatus.invoke(drawable)).intValue();
+                if (status == 2 || status == 3) {
+                    sUrlDrawableRestartDownload.invoke(drawable);
+                }
+            }
+            if (favInfoObj instanceof FavoriteEmoticonInfo) {
+                String panelId = extractPanelIdFromActionData(((FavoriteEmoticonInfo) favInfoObj).actionData);
+                if (panelId != null) {
+                    trackPanelDrawable(panelId, drawable);
+                }
+            }
+        } catch (Throwable ignored) {}
+        return drawable;
+    }
+
+    private static void trackPanelDrawable(String panelId, Drawable drawable) {
+        List<WeakReference<Drawable>> list = sPanelDrawables.get(panelId);
+        if (list == null) {
+            List<WeakReference<Drawable>> created = Collections.synchronizedList(new ArrayList<>());
+            List<WeakReference<Drawable>> prev = sPanelDrawables.putIfAbsent(panelId, created);
+            list = (prev != null) ? prev : created;
+        }
+        synchronized (list) {
+            boolean already = false;
+            Iterator<WeakReference<Drawable>> it = list.iterator();
+            while (it.hasNext()) {
+                Drawable d = it.next().get();
+                if (d == null) {
+                    it.remove();
+                } else if (d == drawable) {
+                    already = true;
+                }
+            }
+            if (!already) {
+                if (list.size() > 200) {
+                    list.subList(0, list.size() - 150).clear();
+                }
+                list.add(new WeakReference<>(drawable));
+            }
+        }
+    }
+
+    private static void restartPanelFailedDrawables(String panelId) {
+        List<WeakReference<Drawable>> list = sPanelDrawables.get(panelId);
+        if (list == null || list.isEmpty()) return;
+        try {
+            synchronized (list) {
+                Iterator<WeakReference<Drawable>> it = list.iterator();
+                while (it.hasNext()) {
+                    Drawable d = it.next().get();
+                    if (d == null) {
+                        it.remove();
+                        continue;
+                    }
+                    if (!ensureDrawableReflect(d)) continue;
+                    if (sUrlDrawableGetStatus != null && sUrlDrawableRestartDownload != null) {
+                        int st = ((Integer) sUrlDrawableGetStatus.invoke(d)).intValue();
+                        if (st == 2 || st == 3) {
+                            sUrlDrawableRestartDownload.invoke(d);
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    public static Object getStickerJobQueue(URL url) {
+        if (url == null || !ConfigManager.isModuleEnabled("tg_stickers", false)) {
+            return null;
+        }
+        String host = url.getHost();
+        if (!"FAVORITE_PANEL_THUMB_NEW".equals(host)
+                && !"FAVORITE_PANEL_THUMB".equals(host)
+                && !"FAVOROTE_PANEL_DYNAMIC".equals(host)) {
+            return null;
+        }
+        String path = url.getFile();
+        if (path == null || !sCacheToWebmMap.containsKey(path)) {
+            return null;
+        }
+        return getOrCreateTgJobQueue();
+    }
+
+    private static Object getOrCreateTgJobQueue() {
+        if (sTgJobQueue != null) return sTgJobQueue;
+        if (sJobQueueInitTried) return null;
+        synchronized (TgStickerModule.class) {
+            if (sTgJobQueue != null) return sTgJobQueue;
+            if (sJobQueueInitTried) return null;
+            sJobQueueInitTried = true;
+            try {
+                Class<?> cls = Class.forName("com.tencent.image.JobQueue");
+                Constructor<?> ctor = cls.getConstructor(int.class);
+                sTgJobQueue = ctor.newInstance(2);
+            } catch (Throwable t) {
+                PLog.w(TAG, "初始化独立 TG 队列失败: " + t.getMessage());
+            }
+            return sTgJobQueue;
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    public static boolean handleJobQueueEnqueue(Object queueObj, Runnable r) {
+        if (queueObj == null || queueObj != sTgJobQueue || r == null) {
+            return false;
+        }
+        ensureQueueReflect(queueObj, r);
+        if (sJobQueueRunningField == null || sJobQueueMaxRunningField == null || sJobQueueListField == null) {
+            return false;
+        }
+        List<Runnable> dropped = null;
+        try {
+            synchronized (queueObj) {
+                int running = sJobQueueRunningField.getInt(queueObj);
+                int maxRunning = sJobQueueMaxRunningField.getInt(queueObj);
+                if (running < maxRunning) {
+                    return false;
+                }
+
+                LinkedList<Runnable> list = (LinkedList<Runnable>) sJobQueueListField.get(queueObj);
+                if (list == null) {
+                    return false;
+                }
+
+                int prio = getJobPriority(r);
+                if (prio >= 2) {
+                    list.addFirst(r);
+                } else if (prio == 1) {
+                    int insertIdx = 0;
+                    for (Runnable item : list) {
+                        if (getJobPriority(item) >= 1) {
+                            insertIdx++;
+                        } else {
+                            break;
+                        }
+                    }
+                    list.add(insertIdx, r);
+                } else {
+                    list.addLast(r);
+                    while (list.size() > MAX_PENDING_INACTIVE_JOBS) {
+                        int dropIdx = -1;
+                        for (int i = list.size() - 1; i >= 0; i--) {
+                            if (getJobPriority(list.get(i)) == 0) {
+                                dropIdx = i;
+                                break;
+                            }
+                        }
+                        if (dropIdx < 0) break;
+                        Runnable removed = list.remove(dropIdx);
+                        if (removed != null) {
+                            if (dropped == null) dropped = new ArrayList<>();
+                            dropped.add(removed);
+                        }
+                    }
+                }
+            }
+            if (dropped != null) {
+                for (Runnable dr : dropped) {
+                    cancelRunnableAndState(dr);
+                }
+            }
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void promoteActivePanelInQueue(String activePanelId) {
+        Object queueObj = sTgJobQueue;
+        if (queueObj == null || activePanelId == null) return;
+        if (sJobQueueListField == null) return;
+
+        List<Runnable> dropped = null;
+        try {
+            synchronized (queueObj) {
+                LinkedList<Runnable> list = (LinkedList<Runnable>) sJobQueueListField.get(queueObj);
+                if (list == null || list.isEmpty()) return;
+
+                List<Runnable> cached = new ArrayList<>();
+                List<Runnable> active = new ArrayList<>();
+                List<Runnable> others = new ArrayList<>();
+
+                for (Runnable item : list) {
+                    int prio = getJobPriorityForPanel(item, activePanelId);
+                    if (prio >= 2) {
+                        cached.add(item);
+                    } else if (prio == 1) {
+                        active.add(item);
+                    } else {
+                        others.add(item);
+                    }
+                }
+
+                while (cached.size() + active.size() + others.size() > MAX_PENDING_INACTIVE_JOBS
+                        && !others.isEmpty()) {
+                    Runnable removed = others.remove(others.size() - 1);
+                    if (dropped == null) dropped = new ArrayList<>();
+                    dropped.add(removed);
+                }
+
+                list.clear();
+                list.addAll(cached);
+                list.addAll(active);
+                list.addAll(others);
+            }
+            if (dropped != null) {
+                for (Runnable dr : dropped) {
+                    cancelRunnableAndState(dr);
+                }
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void clearPendingJobs(int keepMax) {
+        Object queueObj = sTgJobQueue;
+        if (queueObj == null || sJobQueueListField == null) return;
+        List<Runnable> dropped = null;
+        try {
+            synchronized (queueObj) {
+                LinkedList<Runnable> list = (LinkedList<Runnable>) sJobQueueListField.get(queueObj);
+                if (list == null || list.size() <= keepMax) return;
+                dropped = new ArrayList<>(list.size() - keepMax);
+                while (list.size() > keepMax) {
+                    Runnable removed = list.removeLast();
+                    if (removed != null) dropped.add(removed);
+                }
+            }
+            if (dropped != null) {
+                for (Runnable dr : dropped) {
+                    cancelRunnableAndState(dr);
+                }
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private static int getJobPriority(Runnable r) {
+        return getJobPriorityForPanel(r, sActivePanelId);
+    }
+
+    private static int getJobPriorityForPanel(Runnable r, String activePanelId) {
+        if (r == null) return 0;
+        ensureQueueReflect(sTgJobQueue, r);
+        if (sDownloadRunnableUrlField == null) return 1;
+        try {
+            Object urlObj = sDownloadRunnableUrlField.get(r);
+            if (!(urlObj instanceof URL)) return 0;
+            String path = ((URL) urlObj).getFile();
+            if (path == null || path.isEmpty()) return 0;
+            File f = new File(path);
+            if (f.exists() && f.length() > 0) {
+                return 2;
+            }
+            if (activePanelId == null) {
+                return 1;
+            }
+            String panelId = sCacheToPanelMap.get(path);
+            return activePanelId.equals(panelId) ? 1 : 0;
+        } catch (Throwable ignored) {
+            return 0;
+        }
+    }
+
+    private static void cancelRunnableAndState(Runnable r) {
+        if (r == null) return;
+        try {
+            if (sDownloadRunnableCancelMethod != null) {
+                sDownloadRunnableCancelMethod.invoke(r);
+            }
+            if (sDownloadRunnableStateField != null && sUrlStateOnCancelledMethod != null) {
+                final Object state = sDownloadRunnableStateField.get(r);
+                if (state != null) {
+                    if (Looper.myLooper() == Looper.getMainLooper()) {
+                        sUrlStateOnCancelledMethod.invoke(state);
+                    } else {
+                        sUiHandler.post(() -> {
+                            try {
+                                sUrlStateOnCancelledMethod.invoke(state);
+                            } catch (Throwable ignored) {}
+                        });
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private static void ensureQueueReflect(Object queueObj, Runnable runnableObj) {
+        if (sQueueReflectTried) return;
+        synchronized (TgStickerModule.class) {
+            if (sQueueReflectTried) return;
+            try {
+                if (queueObj != null) {
+                    Class<?> qCls = queueObj.getClass();
+                    Field fRun = qCls.getDeclaredField("running");
+                    fRun.setAccessible(true);
+                    sJobQueueRunningField = fRun;
+
+                    Field fMax = qCls.getDeclaredField("maxRunning");
+                    fMax.setAccessible(true);
+                    sJobQueueMaxRunningField = fMax;
+
+                    Field fList = qCls.getDeclaredField("queue");
+                    fList.setAccessible(true);
+                    sJobQueueListField = fList;
+                }
+                if (runnableObj != null) {
+                    Class<?> rCls = runnableObj.getClass();
+                    Field fUrl = rCls.getDeclaredField("mUrl");
+                    fUrl.setAccessible(true);
+                    sDownloadRunnableUrlField = fUrl;
+
+                    Method mCancel = rCls.getDeclaredMethod("cancel");
+                    mCancel.setAccessible(true);
+                    sDownloadRunnableCancelMethod = mCancel;
+
+                    Field fState = rCls.getDeclaredField("this$0");
+                    fState.setAccessible(true);
+                    sDownloadRunnableStateField = fState;
+
+                    Object stateObj = fState.get(runnableObj);
+                    Class<?> sCls = (stateObj != null) ? stateObj.getClass() : Class.forName("com.tencent.image.URLState");
+                    Method mCancelled = sCls.getDeclaredMethod("onLoadCancelled");
+                    mCancelled.setAccessible(true);
+                    sUrlStateOnCancelledMethod = mCancelled;
+                }
+            } catch (Throwable t) {
+                PLog.w(TAG, "初始化队列反射失败: " + t.getMessage());
+            }
+            if (queueObj != null && runnableObj != null) {
+                sQueueReflectTried = true;
+            }
+        }
+    }
+
+    private static boolean ensureDrawableReflect(Drawable drawable) {
+        if (drawable == null) return false;
+        try {
+            if (sUrlDrawableClass == null) {
+                sUrlDrawableClass = Class.forName("com.tencent.image.URLDrawable");
+            }
+            if (!sUrlDrawableClass.isInstance(drawable)) {
+                return false;
+            }
+            if (sDrawableReflectTried) {
+                return sUrlDrawableSetIgnorePause != null;
+            }
+            synchronized (TgStickerModule.class) {
+                if (sDrawableReflectTried) {
+                    return sUrlDrawableSetIgnorePause != null;
+                }
+                sUrlDrawableSetIgnorePause = sUrlDrawableClass.getMethod("setIgnorePause", boolean.class);
+                sUrlDrawableGetStatus = sUrlDrawableClass.getMethod("getStatus");
+                sUrlDrawableRestartDownload = sUrlDrawableClass.getMethod("restartDownload");
+                sDrawableReflectTried = true;
+                return true;
+            }
+        } catch (Throwable ignored) {
+            sDrawableReflectTried = true;
+            return false;
+        }
     }
 
     public static boolean isTgEmoticonPackage(Object pkgObj) {
@@ -444,7 +889,7 @@ public class TgStickerModule implements IPatchModule {
             String panelId = epId.substring(EPID_PREFIX.length());
             StickerPanel panel = sPanelMap.get(panelId);
             if (panel != null) {
-                String cover = panel.resolveCoverFilePath();
+                String cover = panel.resolveCoverFilePathNonBlocking();
                 if (cover != null && !cover.isEmpty()) {
                     try {
                         if (cover.indexOf('#') >= 0 || cover.indexOf('?') >= 0) {
@@ -627,6 +1072,13 @@ public class TgStickerModule implements IPatchModule {
         }
     }
 
+    private static String extractPanelIdFromActionData(String actionData) {
+        if (actionData == null || !actionData.startsWith(ACTION_PREFIX)) return null;
+        int secondColon = actionData.indexOf(':', ACTION_PREFIX.length());
+        if (secondColon == -1) return null;
+        return actionData.substring(ACTION_PREFIX.length(), secondColon);
+    }
+
     private static String extractOrigPathFromActionData(String actionData) {
         if (actionData == null || !actionData.startsWith(ACTION_PREFIX)) return null;
         int secondColon = actionData.indexOf(':', ACTION_PREFIX.length());
@@ -726,23 +1178,13 @@ public class TgStickerModule implements IPatchModule {
         private final String panelId;
         private final String epId;
         private final EmoticonPackage pkg;
-        private String coverPath = null;
-        private File coverWebmSource = null;
-        private File coverWebmGifTarget = null;
-        private File coverWebmPngTarget = null;
-        private long lastModified = 0L;
-        private long dirSignature = 0L;
-        private List<FavoriteEmoticonInfo> emoticons = new ArrayList<>();
-        private final List<WebmTask> webmTasks = new ArrayList<>();
-
-        private static final class WebmTask {
-            final File webmFile;
-            final File gifFile;
-            WebmTask(File webmFile, File gifFile) {
-                this.webmFile = webmFile;
-                this.gifFile = gifFile;
-            }
-        }
+        private volatile String coverPath = null;
+        private volatile File coverWebmSource = null;
+        private volatile File coverWebmGifTarget = null;
+        private volatile File coverWebmPngTarget = null;
+        private volatile long lastModified = 0L;
+        private volatile long dirSignature = 0L;
+        private volatile List<FavoriteEmoticonInfo> emoticons = Collections.emptyList();
 
         public StickerPanel(File dir, String panelId) {
             this.dir = dir;
@@ -762,63 +1204,68 @@ public class TgStickerModule implements IPatchModule {
         }
 
         public boolean isExpired() {
-            if (!dir.exists()) return false;
-            return dir.lastModified() != this.lastModified
-                    || computeDirSignature(dir) != this.dirSignature;
+            return dir.exists() && dir.lastModified() != this.lastModified;
+        }
+
+        public synchronized void refreshIfSignatureChanged() {
+            if (!dir.exists()) return;
+            if (dir.lastModified() != this.lastModified || computeDirSignature(dir) != this.dirSignature) {
+                refreshFiles();
+            }
         }
 
         public String getEpId() { return epId; }
-        public String getCoverPath() { return resolveCoverFilePath(); }
+        public String getCoverPath() { return resolveCoverFilePathNonBlocking(); }
         public EmoticonPackage getEmoticonPackage() { return pkg; }
         public List<FavoriteEmoticonInfo> getEmoticons() { return emoticons; }
 
-        public String resolveCoverFilePath() {
-            if (coverWebmSource != null) {
-                if (coverWebmGifTarget != null && coverWebmGifTarget.exists() && coverWebmGifTarget.length() > 0) {
-                    return coverWebmGifTarget.getAbsolutePath();
+        public void prewarmCoverSync() {
+            final File src = coverWebmSource;
+            final File png = coverWebmPngTarget;
+            if (src == null || png == null) return;
+            if (coverWebmGifTarget != null && coverWebmGifTarget.exists() && coverWebmGifTarget.length() > 0) return;
+            if (!png.exists() || png.length() <= 0) {
+                ensureCoverPngExtracted(src, png);
+            }
+        }
+
+        public String resolveCoverFilePathNonBlocking() {
+            final File gif = coverWebmGifTarget;
+            if (gif != null && gif.exists() && gif.length() > 0) {
+                return gif.getAbsolutePath();
+            }
+            final File src = coverWebmSource;
+            final File png = coverWebmPngTarget;
+            if (src != null && png != null) {
+                if (png.exists() && png.length() > 0) {
+                    return png.getAbsolutePath();
                 }
-                if (coverWebmPngTarget != null) {
-                    if (coverWebmPngTarget.exists() && coverWebmPngTarget.length() > 0) {
-                        return coverWebmPngTarget.getAbsolutePath();
-                    }
-                    if (ensureCoverPngExtracted(coverWebmSource, coverWebmPngTarget)) {
-                        return coverWebmPngTarget.getAbsolutePath();
-                    }
+                final String key = png.getAbsolutePath();
+                if (sPendingCoverPaths.add(key)) {
+                    sCoverPool.execute(() -> {
+                        try {
+                            ensureCoverPngExtracted(src, png);
+                        } finally {
+                            sPendingCoverPaths.remove(key);
+                        }
+                    });
                 }
+                return null;
             }
             return coverPath;
         }
 
-        public void schedulePreconvert() {
-            if (webmTasks.isEmpty()) return;
-            for (final WebmTask task : webmTasks) {
-                if (task.gifFile.exists() && task.gifFile.length() > 0) continue;
-                final String key = task.gifFile.getAbsolutePath();
-                if (!sQueuedCachePaths.add(key)) continue;
-                sPreconvertPool.execute(() -> {
-                    try {
-                        if (ConfigManager.isModuleEnabled("tg_stickers", false)) {
-                            ensureWebmConverted(task.webmFile, task.gifFile);
-                        }
-                    } finally {
-                        sQueuedCachePaths.remove(key);
-                    }
-                });
-            }
-        }
-
-        private void refreshFiles() {
+        private synchronized void refreshFiles() {
             if (!dir.exists() || !dir.isDirectory()) return;
             this.lastModified = dir.lastModified();
             this.dirSignature = computeDirSignature(dir);
 
             File[] files = dir.listFiles();
             List<FavoriteEmoticonInfo> list = new ArrayList<>();
-            webmTasks.clear();
-            coverPath = null;
-            coverWebmSource = null;
-            coverWebmGifTarget = null;
-            coverWebmPngTarget = null;
+            String newCoverPath = null;
+            File newCoverWebmSrc = null;
+            File newCoverWebmGif = null;
+            File newCoverWebmPng = null;
 
             String panelHash = md5Hex(panelId);
             File panelCacheDir = new File(getCacheBaseDir(), panelHash);
@@ -846,12 +1293,12 @@ public class TgStickerModule implements IPatchModule {
                             String covKey = md5Hex("cover|" + name + "|" + f.length() + "|" + f.lastModified());
                             File covPng = new File(panelCacheDir, "cov_" + covKey + ".png");
                             activeCacheFileNames.add(covPng.getName());
-                            coverWebmSource = f;
-                            coverWebmPngTarget = covPng;
-                            coverWebmGifTarget = null;
+                            newCoverWebmSrc = f;
+                            newCoverWebmPng = covPng;
+                            newCoverWebmGif = null;
                         } else {
-                            coverPath = f.getAbsolutePath();
-                            coverWebmSource = null;
+                            newCoverPath = f.getAbsolutePath();
+                            newCoverWebmSrc = null;
                         }
                         continue;
                     }
@@ -864,10 +1311,9 @@ public class TgStickerModule implements IPatchModule {
                         File cacheGif = new File(panelCacheDir, itemKey + ".gif");
                         activeCacheFileNames.add(cacheGif.getName());
                         sCacheToWebmMap.put(cacheGif.getAbsolutePath(), f.getAbsolutePath());
+                        sCacheToPanelMap.put(cacheGif.getAbsolutePath(), panelId);
 
                         emo.path = cacheGif.getAbsolutePath();
-                        webmTasks.add(new WebmTask(f, cacheGif));
-
                         if (firstNonCoverWebmSrc == null) {
                             firstNonCoverWebmSrc = f;
                             firstNonCoverWebmGif = cacheGif;
@@ -879,7 +1325,7 @@ public class TgStickerModule implements IPatchModule {
                     list.add(emo);
                 }
 
-                if (coverPath == null && coverWebmSource == null && !list.isEmpty()) {
+                if (newCoverPath == null && newCoverWebmSrc == null && !list.isEmpty()) {
                     FavoriteEmoticonInfo first = list.get(0);
                     String firstOrig = extractOrigPathFromActionData(first.actionData);
                     if (isWebmPath(firstOrig) && firstNonCoverWebmSrc != null) {
@@ -887,16 +1333,34 @@ public class TgStickerModule implements IPatchModule {
                                 + firstNonCoverWebmSrc.length() + "|" + firstNonCoverWebmSrc.lastModified());
                         File covPng = new File(panelCacheDir, "cov_" + covKey + ".png");
                         activeCacheFileNames.add(covPng.getName());
-                        coverWebmSource = firstNonCoverWebmSrc;
-                        coverWebmGifTarget = firstNonCoverWebmGif;
-                        coverWebmPngTarget = covPng;
+                        newCoverWebmSrc = firstNonCoverWebmSrc;
+                        newCoverWebmGif = firstNonCoverWebmGif;
+                        newCoverWebmPng = covPng;
                     } else {
-                        coverPath = first.path;
+                        newCoverPath = first.path;
                     }
                 }
             }
 
-            this.emoticons = list;
+            // 清理已被删除或替换图片的旧缓存文件
+            if (panelCacheDir.exists() && panelCacheDir.isDirectory()) {
+                File[] cached = panelCacheDir.listFiles();
+                if (cached != null) {
+                    for (File cf : cached) {
+                        if (!activeCacheFileNames.contains(cf.getName())) {
+                            sCacheToWebmMap.remove(cf.getAbsolutePath());
+                            sCacheToPanelMap.remove(cf.getAbsolutePath());
+                            cf.delete();
+                        }
+                    }
+                }
+            }
+
+            this.coverPath = newCoverPath;
+            this.coverWebmSource = newCoverWebmSrc;
+            this.coverWebmGifTarget = newCoverWebmGif;
+            this.coverWebmPngTarget = newCoverWebmPng;
+            this.emoticons = Collections.unmodifiableList(list);
         }
     }
 }

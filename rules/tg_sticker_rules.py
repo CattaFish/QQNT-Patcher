@@ -14,6 +14,7 @@ def build_tg_sticker_rules(dex_data_dict):
     tab_adapter_cls = "Lcom/tencent/mobileqq/emoticonview/EmoticonTabAdapter;"
     fav_info_cls = "Lcom/tencent/mobileqq/emoticonview/FavoriteEmoticonInfo;"
     vas_dl_cls = "Lcom/tencent/mobileqq/transfile/VasExtensionDownloader;"
+    job_queue_cls = "Lcom/tencent/image/JobQueue;"
 
     rules.append({
         "name": "挂载 TG 贴纸 Tab (EmoticonPanelController->getPanelDataList)",
@@ -40,6 +41,17 @@ def build_tg_sticker_rules(dex_data_dict):
     if-eqz v0, :cond_tg_panel_data_pass
     return-object v0
     :cond_tg_panel_data_pass
+"""
+    })
+
+    rules.append({
+        "name": "跟踪当前选中 TG 贴纸包优先调度 (EmotionPanelViewPagerAdapter->onPageSelected)",
+        "target_class": adapter_cls,
+        "target_method": "onPageSelected(Lcom/tencent/mobileqq/emoticonview/EmotionPanelInfo;)V",
+        "type": "INSERT_BEFORE",
+        "smali": """
+    move-object/16 v0, p1
+    invoke-static {v0}, Lcom/tencent/qqnt/patch/modules/chat/TgStickerModule;->onPanelPageSelected(Ljava/lang/Object;)V
 """
     })
 
@@ -74,7 +86,7 @@ def build_tg_sticker_rules(dex_data_dict):
     })
 
     rules.append({
-        "name": "贴纸缩略图极速加载防 OOM (FavoriteEmoticonInfo->getDrawable)",
+        "name": "贴纸缩略图加载与切页防暂停丢帧 (FavoriteEmoticonInfo->getDrawable)",
         "target_class": fav_info_cls,
         "target_method": "getDrawable(Landroid/content/Context;F)Landroid/graphics/drawable/Drawable;",
         "type": "INSERT_BEFORE",
@@ -87,8 +99,43 @@ def build_tg_sticker_rules(dex_data_dict):
     const/16 v1, 0x12c
     invoke-virtual {p0, p1, p2, v0, v1}, Lcom/tencent/mobileqq/emoticonview/FavoriteEmoticonInfo;->getZoomDrawable(Landroid/content/Context;FII)Landroid/graphics/drawable/Drawable;
     move-result-object v0
+    move-object/16 v1, p0
+    invoke-static {v1, v0}, Lcom/tencent/qqnt/patch/modules/chat/TgStickerModule;->onStickerDrawableCreated(Ljava/lang/Object;Landroid/graphics/drawable/Drawable;)Landroid/graphics/drawable/Drawable;
+    move-result-object v0
     return-object v0
     :cond_tg_fav_drawable_pass
+"""
+    })
+
+    rules.append({
+        "name": "TG WebM 独立队列隔离 (VasExtensionDownloader->getQueue)",
+        "target_class": vas_dl_cls,
+        "target_method": "getQueue(Ljava/net/URL;)Lcom/tencent/image/JobQueue;",
+        "type": "INSERT_BEFORE",
+        "smali": """
+    move-object/16 v0, p1
+    invoke-static {v0}, Lcom/tencent/qqnt/patch/modules/chat/TgStickerModule;->getStickerJobQueue(Ljava/net/URL;)Ljava/lang/Object;
+    move-result-object v0
+    if-eqz v0, :cond_tg_get_queue_pass
+    check-cast v0, Lcom/tencent/image/JobQueue;
+    return-object v0
+    :cond_tg_get_queue_pass
+"""
+    })
+
+    rules.append({
+        "name": "TG 独立队列当前 Tab 优先插队 (JobQueue->excuteOnNetThread)",
+        "target_class": job_queue_cls,
+        "target_method": "excuteOnNetThread(Ljava/lang/Runnable;Z)V",
+        "type": "INSERT_BEFORE",
+        "smali": """
+    move-object/16 v0, p0
+    move-object/16 v1, p1
+    invoke-static {v0, v1}, Lcom/tencent/qqnt/patch/modules/chat/TgStickerModule;->handleJobQueueEnqueue(Ljava/lang/Object;Ljava/lang/Runnable;)Z
+    move-result v0
+    if-eqz v0, :cond_tg_jq_pass
+    return-void
+    :cond_tg_jq_pass
 """
     })
 

@@ -8,6 +8,7 @@ import android.media.MediaCodecInfo;
 import android.media.MediaCodecList;
 import android.media.MediaFormat;
 import android.media.MediaMetadataRetriever;
+import android.os.SystemClock;
 
 import com.tencent.qqnt.patch.util.PLog;
 
@@ -28,15 +29,15 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * 纯 Android SDK / Java 实现的 WebM (VP8/VP9 + BlockAdditions Alpha) 转透明 GIF89a 与首帧工具。
+ * 纯 Android SDK / Java 实现的 WebM (VP8/VP9/AV1 + BlockAdditions Alpha) 转透明 GIF89a 与首帧工具。
  */
 final class TgStickerWebmConverter {
 
     private static final String TAG = "TgStickerWebm";
-    private static final int MAX_OUTPUT_DIM = 240;
-    private static final long MIN_FRAME_INTERVAL_US = 50_000L; // ~20fps 上限
+    private static final int MAX_OUTPUT_DIM = 160;
+    private static final long MIN_FRAME_INTERVAL_US = 80_000L; // ~12.5fps 上限
     private static final long MAX_DURATION_US = 5_000_000L;    // 最长抽取前 5 秒
-    private static final int MAX_FRAMES = 60;
+    private static final int MAX_FRAMES = 32;
     private static final int MAX_WEBM_BYTES = 16 * 1024 * 1024;
     private static final int ALPHA_THRESHOLD = 112;
 
@@ -253,10 +254,10 @@ final class TgStickerWebmConverter {
         }
 
         int feedLimit = firstFrameOnly ? Math.min(allFrames.size(), 4) : allFrames.size();
-
         boolean useAlpha = track.hasAlpha;
         MediaCodec mainCodec = null;
         MediaCodec alphaCodec = null;
+
         try {
             mainCodec = createDecoder(track.mime, srcW, srcH);
             if (mainCodec == null) {
@@ -269,8 +270,9 @@ final class TgStickerWebmConverter {
                 }
             }
 
-            Map<Long, int[]> rgbByPts = new HashMap<>(keptMeta.size() * 2);
-            Map<Long, byte[]> alphaByPts = new HashMap<>(keptMeta.size() * 2);
+            Map<Long, int[]> rgbByPts = new HashMap<>(8);
+            Map<Long, byte[]> alphaByPts = new HashMap<>(8);
+            Map<Long, int[]> mergedByPts = new HashMap<>(keptMeta.size() * 2);
 
             MediaCodec.BufferInfo mainInfo = new MediaCodec.BufferInfo();
             MediaCodec.BufferInfo alphaInfo = new MediaCodec.BufferInfo();
@@ -286,15 +288,17 @@ final class TgStickerWebmConverter {
             byte[] scratchU = null;
             byte[] scratchV = null;
             byte[] scratchA = null;
+            int totalPixels = outW * outH;
 
+            long startMs = SystemClock.elapsedRealtime();
             int spin = 0;
-            final int maxSpin = 4000;
 
-            while ((!mainOutDone || !alphaOutDone) && spin < maxSpin) {
+            while ((!mainOutDone || !alphaOutDone) && spin < 600
+                    && (SystemClock.elapsedRealtime() - startMs) < 8000L) {
                 boolean progressed = false;
 
                 if (!mainInDone) {
-                    int inIdx = mainCodec.dequeueInputBuffer(5000);
+                    int inIdx = mainCodec.dequeueInputBuffer(0);
                     if (inIdx >= 0) {
                         progressed = true;
                         if (mainFeedIdx < feedLimit) {
@@ -316,7 +320,7 @@ final class TgStickerWebmConverter {
                 }
 
                 if (useAlpha && !alphaInDone) {
-                    int inIdx = alphaCodec.dequeueInputBuffer(5000);
+                    int inIdx = alphaCodec.dequeueInputBuffer(0);
                     if (inIdx >= 0) {
                         progressed = true;
                         while (alphaFeedIdx < feedLimit && allFrames.get(alphaFeedIdx).alphaData == null) {
@@ -340,8 +344,9 @@ final class TgStickerWebmConverter {
                     }
                 }
 
+                int outTimeoutUs = (!mainInDone || !alphaInDone) ? 0 : 1000;
                 while (!mainOutDone) {
-                    int outIdx = mainCodec.dequeueOutputBuffer(mainInfo, 2000);
+                    int outIdx = mainCodec.dequeueOutputBuffer(mainInfo, outTimeoutUs);
                     if (outIdx >= 0) {
                         progressed = true;
                         if ((mainInfo.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
@@ -360,7 +365,23 @@ final class TgStickerWebmConverter {
                                         int[] rgb = convertYuvImageToRgb(
                                                 img, planes, scratchY, scratchU, scratchV, outW, outH
                                         );
-                                        rgbByPts.put(mainInfo.presentationTimeUs, rgb);
+                                        long pts = mainInfo.presentationTimeUs;
+                                        if (!useAlpha) {
+                                            for (int p = 0; p < totalPixels; p++) {
+                                                rgb[p] = 0xFF000000 | (rgb[p] & 0x00FFFFFF);
+                                            }
+                                            mergedByPts.put(pts, rgb);
+                                        } else {
+                                            byte[] alpha = alphaByPts.remove(pts);
+                                            if (alpha != null && alpha.length == totalPixels) {
+                                                for (int p = 0; p < totalPixels; p++) {
+                                                    rgb[p] = ((alpha[p] & 0xFF) << 24) | (rgb[p] & 0x00FFFFFF);
+                                                }
+                                                mergedByPts.put(pts, rgb);
+                                            } else {
+                                                rgbByPts.put(pts, rgb);
+                                            }
+                                        }
                                     }
                                 }
                             } finally {
@@ -368,7 +389,7 @@ final class TgStickerWebmConverter {
                             }
                         }
                         mainCodec.releaseOutputBuffer(outIdx, false);
-                        if (firstFrameOnly && !rgbByPts.isEmpty() && (!useAlpha || !alphaByPts.isEmpty())) {
+                        if (firstFrameOnly && (!mergedByPts.isEmpty() || (alphaOutDone && !rgbByPts.isEmpty()))) {
                             mainOutDone = true;
                             alphaOutDone = true;
                             break;
@@ -381,7 +402,7 @@ final class TgStickerWebmConverter {
                 }
 
                 while (useAlpha && !alphaOutDone) {
-                    int outIdx = alphaCodec.dequeueOutputBuffer(alphaInfo, 2000);
+                    int outIdx = alphaCodec.dequeueOutputBuffer(alphaInfo, outTimeoutUs);
                     if (outIdx >= 0) {
                         progressed = true;
                         if ((alphaInfo.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
@@ -395,8 +416,23 @@ final class TgStickerWebmConverter {
                                     Image.Plane[] planes = img.getPlanes();
                                     if (planes.length >= 1) {
                                         scratchA = ensurePlaneBytes(planes[0].getBuffer(), scratchA);
-                                        byte[] alphaPlane = extractAlphaChannel(img, planes[0], scratchA, outW, outH);
-                                        alphaByPts.put(alphaInfo.presentationTimeUs, alphaPlane);
+                                        byte[] alpha = extractAlphaChannel(img, planes[0], scratchA, outW, outH);
+                                        long pts = alphaInfo.presentationTimeUs;
+                                        int[] rgb = rgbByPts.remove(pts);
+                                        if (rgb != null) {
+                                            if (alpha.length == totalPixels) {
+                                                for (int p = 0; p < totalPixels; p++) {
+                                                    rgb[p] = ((alpha[p] & 0xFF) << 24) | (rgb[p] & 0x00FFFFFF);
+                                                }
+                                            } else {
+                                                for (int p = 0; p < totalPixels; p++) {
+                                                    rgb[p] = 0xFF000000 | (rgb[p] & 0x00FFFFFF);
+                                                }
+                                            }
+                                            mergedByPts.put(pts, rgb);
+                                        } else {
+                                            alphaByPts.put(pts, alpha);
+                                        }
                                     }
                                 }
                             } finally {
@@ -404,7 +440,7 @@ final class TgStickerWebmConverter {
                             }
                         }
                         alphaCodec.releaseOutputBuffer(outIdx, false);
-                        if (firstFrameOnly && !rgbByPts.isEmpty() && !alphaByPts.isEmpty()) {
+                        if (firstFrameOnly && !mergedByPts.isEmpty()) {
                             mainOutDone = true;
                             alphaOutDone = true;
                             break;
@@ -416,42 +452,55 @@ final class TgStickerWebmConverter {
                     }
                 }
 
-                if (!progressed) {
-                    spin++;
-                } else {
+                if (mergedByPts.size() >= keptMeta.size()) {
+                    mainOutDone = true;
+                    alphaOutDone = true;
+                    break;
+                }
+
+                if (progressed) {
                     spin = 0;
+                } else {
+                    spin++;
+                    if (outTimeoutUs == 0) {
+                        SystemClock.sleep(1);
+                    }
                 }
             }
 
             List<DecodedFrame> result = new ArrayList<>(keptMeta.size());
-            int totalPixels = outW * outH;
             List<WebmFrame> readyMeta = new ArrayList<>(keptMeta.size());
             List<int[]> readyArgb = new ArrayList<>(keptMeta.size());
 
             for (int i = 0; i < keptMeta.size(); i++) {
                 WebmFrame wf = keptMeta.get(i);
-                int[] rgb = rgbByPts.remove(wf.decodePtsUs);
-                if (rgb == null) continue;
-                byte[] alpha = useAlpha ? alphaByPts.remove(wf.decodePtsUs) : null;
-                if (alpha != null && alpha.length == totalPixels) {
-                    for (int p = 0; p < totalPixels; p++) {
-                        int a = alpha[p] & 0xFF;
-                        rgb[p] = (a << 24) | (rgb[p] & 0x00FFFFFF);
-                    }
-                } else {
-                    for (int p = 0; p < totalPixels; p++) {
-                        rgb[p] = 0xFF000000 | (rgb[p] & 0x00FFFFFF);
+                int[] argb = mergedByPts.remove(wf.decodePtsUs);
+                if (argb == null) {
+                    argb = rgbByPts.remove(wf.decodePtsUs);
+                    if (argb != null) {
+                        byte[] alpha = useAlpha ? alphaByPts.remove(wf.decodePtsUs) : null;
+                        if (alpha != null && alpha.length == totalPixels) {
+                            for (int p = 0; p < totalPixels; p++) {
+                                argb[p] = ((alpha[p] & 0xFF) << 24) | (argb[p] & 0x00FFFFFF);
+                            }
+                        } else {
+                            for (int p = 0; p < totalPixels; p++) {
+                                argb[p] = 0xFF000000 | (argb[p] & 0x00FFFFFF);
+                            }
+                        }
                     }
                 }
-                readyMeta.add(wf);
-                readyArgb.add(rgb);
+                if (argb != null) {
+                    readyMeta.add(wf);
+                    readyArgb.add(argb);
+                }
             }
 
             if (readyArgb.isEmpty()) {
                 return null;
             }
 
-            long avgDeltaUs = 50_000L;
+            long avgDeltaUs = 80_000L;
             if (readyMeta.size() >= 2) {
                 long span = readyMeta.get(readyMeta.size() - 1).origPtsUs - readyMeta.get(0).origPtsUs;
                 if (span > 0) {
@@ -666,14 +715,16 @@ final class TgStickerWebmConverter {
             if (durationMs <= 0) durationMs = 1000L;
             if (durationMs > 5000L) durationMs = 5000L;
 
-            long stepMs = 80L;
+            long stepMs = 120L;
             List<DecodedFrame> frames = new ArrayList<>();
             int outW = 0;
             int outH = 0;
 
             long tMs = 0L;
-            int maxFallbackFrames = firstFrameOnly ? 1 : 40;
+            long mmrStart = SystemClock.elapsedRealtime();
+            int maxFallbackFrames = firstFrameOnly ? 1 : 16;
             for (int i = 0; i < maxFallbackFrames && (i == 0 || tMs < durationMs); i++) {
+                if (i > 0 && (SystemClock.elapsedRealtime() - mmrStart) > 2500L) break;
                 Bitmap raw = mmr.getFrameAtTime(tMs * 1000L, MediaMetadataRetriever.OPTION_CLOSEST);
                 if (raw == null && i == 0) {
                     raw = mmr.getFrameAtTime(0L);
@@ -886,8 +937,10 @@ final class TgStickerWebmConverter {
                 outTrack.width = w;
                 outTrack.height = h;
                 outTrack.hasAlpha = hasAlpha;
-                if ("V_VP8".equals(codecId)) {
+                if (codecId != null && codecId.startsWith("V_VP8")) {
                     outTrack.mime = "video/x-vnd.on2.vp8";
+                } else if (codecId != null && codecId.startsWith("V_AV1")) {
+                    outTrack.mime = "video/av01";
                 } else {
                     outTrack.mime = "video/x-vnd.on2.vp9";
                 }
@@ -1337,10 +1390,10 @@ final class TgStickerWebmConverter {
     private static final class LzwEncoder {
         private static final int HSIZE = 5003;
         private static final int MAX_BITS = 12;
-        private static final int MAX_MAXCODE = 1 << MAX_BITS; // 4096
+        private static final int MAX_MAXCODE = 1 << MAX_BITS;
         private static final int INIT_CODE_SIZE = 8;
-        private static final int CLEAR_CODE = 1 << INIT_CODE_SIZE; // 256
-        private static final int EOF_CODE = CLEAR_CODE + 1;        // 257
+        private static final int CLEAR_CODE = 1 << INIT_CODE_SIZE;
+        private static final int EOF_CODE = CLEAR_CODE + 1;
 
         private static final int[] MASKS = {
             0x0000, 0x0001, 0x0003, 0x0007, 0x000F,
@@ -1417,7 +1470,7 @@ final class TgStickerWebmConverter {
 
             output(ent, out);
             output(EOF_CODE, out);
-            out.write(0); // block terminator
+            out.write(0);
         }
 
         private void clearHash() {
