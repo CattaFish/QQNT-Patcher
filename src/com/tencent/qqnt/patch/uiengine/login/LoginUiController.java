@@ -1,0 +1,262 @@
+package com.tencent.qqnt.patch.uiengine.login;
+
+import android.app.Activity;
+import android.content.Context;
+import android.view.View;
+
+import com.tencent.qqnt.patch.modules.misc.CustomUiModule;
+import com.tencent.qqnt.patch.uiengine.theme.ThemeManager;
+import com.tencent.qqnt.patch.uiengine.theme.UiTheme;
+import com.tencent.qqnt.patch.util.PLog;
+import com.tencent.qqnt.patch.util.ThemeHelper;
+
+import java.lang.ref.WeakReference;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
+import java.util.Collections;
+import java.util.Map;
+import java.util.WeakHashMap;
+
+/**
+ * 登录页 UI 生命周期调度器：
+ * - 支持免重启热切换（开/关/换主题/日夜切换）
+ * - 支持临时切回原版（单页逃生舱）
+ * - 自动暂停/恢复 BaseLoginFragment 的 QUIPolarLightView 极光动画
+ */
+public final class LoginUiController {
+
+    private static final String TAG = "LoginUiCtrl";
+    private static final int MAX_RETRY_FRAMES = 6;
+
+    interface LoginRenderer {
+        boolean attach(Object fragment, View rootView, Activity activity, UiTheme theme, Runnable onSwitchOriginal);
+        void applyTheme(UiTheme theme);
+        void onPause();
+        void detach();
+    }
+
+    private static final class PageState {
+        WeakReference<View> rootViewRef;
+        LoginRenderer renderer;
+        boolean tempOriginalMode = false;
+        int appliedThemeVersion = -1;
+        boolean appliedNight = false;
+        int retryCount = 0;
+    }
+
+    private static final Map<Object, PageState> sStates =
+            Collections.synchronizedMap(new WeakHashMap<Object, PageState>());
+
+    private LoginUiController() {}
+
+    public static void onViewCreated(Object fragment) {
+        if (fragment == null || !isSupportedFragment(fragment)) return;
+        View rootView = resolveFragmentView(fragment);
+        if (rootView == null) return;
+
+        PageState st = getOrCreateState(fragment);
+        st.rootViewRef = new WeakReference<>(rootView);
+        st.retryCount = 0;
+        syncPage(fragment, st, true);
+    }
+
+    public static void onResume(Object fragment) {
+        if (fragment == null || !isSupportedFragment(fragment)) return;
+        PageState st = sStates.get(fragment);
+        if (st == null) {
+            View v = resolveFragmentView(fragment);
+            if (v == null) return;
+            st = getOrCreateState(fragment);
+            st.rootViewRef = new WeakReference<>(v);
+        }
+        syncPage(fragment, st, false);
+    }
+
+    public static void onPause(Object fragment) {
+        if (fragment == null) return;
+        PageState st = sStates.get(fragment);
+        if (st != null && st.renderer != null) {
+            try {
+                st.renderer.onPause();
+            } catch (Throwable ignored) {}
+        }
+    }
+
+    public static void onThemeChanged(Object fragment) {
+        if (fragment == null || !isSupportedFragment(fragment)) return;
+        PageState st = sStates.get(fragment);
+        if (st != null) {
+            syncPage(fragment, st, false);
+        }
+    }
+
+    public static void onDestroy(Object fragment) {
+        if (fragment == null) return;
+        PageState st = sStates.remove(fragment);
+        if (st != null && st.renderer != null) {
+            try {
+                st.renderer.detach();
+            } catch (Throwable ignored) {}
+            st.renderer = null;
+        }
+    }
+
+    private static void syncPage(Object fragment, PageState st, boolean allowPostRetry) {
+        View rootView = (st.rootViewRef != null) ? st.rootViewRef.get() : resolveFragmentView(fragment);
+        if (rootView == null) return;
+
+        boolean shouldEnable = CustomUiModule.isLoginUiActive() && !st.tempOriginalMode;
+
+        if (!shouldEnable) {
+            if (st.renderer != null) {
+                try {
+                    st.renderer.detach();
+                } catch (Throwable t) {
+                    PLog.w(TAG, "恢复原版登录页异常: " + t.getMessage());
+                }
+                st.renderer = null;
+                setPolarLightPaused(fragment, false);
+            }
+            return;
+        }
+
+        Activity activity = resolveFragmentActivity(fragment);
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+
+        Context ctx = rootView.getContext();
+        int curVer = ThemeManager.getVersion();
+        boolean curNight = isNightSafe();
+
+        if (st.renderer != null) {
+            // 已经挂载，确保原生极光动画处于停用态，且主题/日夜变动时即时重绘
+            setPolarLightPaused(fragment, true);
+            if (st.appliedThemeVersion != curVer || st.appliedNight != curNight) {
+                UiTheme theme = ThemeManager.loadActiveTheme(ctx);
+                st.renderer.applyTheme(theme);
+                st.appliedThemeVersion = curVer;
+                st.appliedNight = curNight;
+            }
+            return;
+        }
+
+        LoginRenderer renderer = createRenderer(fragment);
+        if (renderer == null) return;
+
+        UiTheme theme = ThemeManager.loadActiveTheme(ctx);
+        Runnable switchOriginal = () -> {
+            st.tempOriginalMode = true;
+            syncPage(fragment, st, false);
+        };
+
+        boolean ok = false;
+        try {
+            ok = renderer.attach(fragment, rootView, activity, theme, switchOriginal);
+        } catch (Throwable t) {
+            PLog.e(TAG, "挂载实验性登录页异常，自动回退原版", t);
+            try { renderer.detach(); } catch (Throwable ignored) {}
+            ok = false;
+        }
+
+        if (ok) {
+            st.renderer = renderer;
+            st.appliedThemeVersion = curVer;
+            st.appliedNight = curNight;
+            setPolarLightPaused(fragment, true);
+        } else if (allowPostRetry && st.retryCount < MAX_RETRY_FRAMES) {
+            // 兼容 ReLoginFragment 的 Part.onInitView 晚于 BaseLoginFragment.onViewCreated 执行的情况
+            st.retryCount++;
+            rootView.post(() -> {
+                if (sStates.get(fragment) == st && st.renderer == null) {
+                    syncPage(fragment, st, true);
+                }
+            });
+        }
+    }
+
+    private static PageState getOrCreateState(Object fragment) {
+        PageState st = sStates.get(fragment);
+        if (st == null) {
+            st = new PageState();
+            sStates.put(fragment, st);
+        }
+        return st;
+    }
+
+    private static boolean isSupportedFragment(Object fragment) {
+        String name = fragment.getClass().getName();
+        return name.endsWith(".AccountLoginFragment") || name.endsWith(".ReLoginFragment");
+    }
+
+    private static LoginRenderer createRenderer(Object fragment) {
+        String name = fragment.getClass().getName();
+        if (name.endsWith(".AccountLoginFragment")) {
+            return new AccountLoginRenderer();
+        }
+        if (name.endsWith(".ReLoginFragment")) {
+            return new ReLoginRenderer();
+        }
+        return null;
+    }
+
+    private static void setPolarLightPaused(Object fragment, boolean pause) {
+        try {
+            View polarView = null;
+            for (Class<?> cur = fragment.getClass(); cur != null && cur != Object.class; cur = cur.getSuperclass()) {
+                for (Field f : cur.getDeclaredFields()) {
+                    if (Modifier.isStatic(f.getModifiers())) continue;
+                    if (f.getType().getName().endsWith("QUIPolarLightView")) {
+                        f.setAccessible(true);
+                        Object v = f.get(fragment);
+                        if (v instanceof View) {
+                            polarView = (View) v;
+                            break;
+                        }
+                    }
+                }
+                if (polarView != null) break;
+            }
+            if (polarView == null) return;
+
+            if (pause) {
+                polarView.setVisibility(View.GONE);
+                try {
+                    polarView.getClass().getMethod("stopAnimation").invoke(polarView);
+                } catch (Throwable ignored) {}
+            } else {
+                polarView.setVisibility(View.VISIBLE);
+                try {
+                    polarView.getClass().getMethod("r").invoke(polarView);
+                } catch (Throwable ignored) {}
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private static Activity resolveFragmentActivity(Object fragment) {
+        try {
+            Method m = fragment.getClass().getMethod("getActivity");
+            Object res = m.invoke(fragment);
+            return (res instanceof Activity) ? (Activity) res : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static View resolveFragmentView(Object fragment) {
+        try {
+            Method m = fragment.getClass().getMethod("getView");
+            Object res = m.invoke(fragment);
+            return (res instanceof View) ? (View) res : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static boolean isNightSafe() {
+        try {
+            return ThemeHelper.isNightMode();
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+}

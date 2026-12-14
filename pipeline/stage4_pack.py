@@ -206,7 +206,7 @@ def run_stage4(ctx):
             injected_summary["assets"].append("preset_plugins.zip")
 
     # 按特性归属拷贝静态资产，兼容 --only 精简构建模式
-    need_assets_dir = bool(ctx.active_features & {"setting", "script", "qq_version", "floating_ball"})
+    need_assets_dir = bool(ctx.active_features & {"setting", "script", "qq_version", "floating_ball", "custom_ui"})
     if need_assets_dir and os.path.isdir(ctx.assets_src_dir):
         for root, _, files in os.walk(ctx.assets_src_dir):
             for f in files:

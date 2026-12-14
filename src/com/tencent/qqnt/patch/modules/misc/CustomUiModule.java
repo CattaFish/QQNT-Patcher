@@ -1,0 +1,172 @@
+package com.tencent.qqnt.patch.modules.misc;
+
+import android.app.Activity;
+import android.content.Context;
+
+import com.tencent.qqnt.patch.AppContext;
+import com.tencent.qqnt.patch.IPatchModule;
+import com.tencent.qqnt.patch.PatchBootstrap;
+import com.tencent.qqnt.patch.config.ConfigManager;
+import com.tencent.qqnt.patch.ui.NativeSettingHelper;
+import com.tencent.qqnt.patch.ui.SettingDialogBuilder;
+import com.tencent.qqnt.patch.uiengine.login.LoginUiController;
+import com.tencent.qqnt.patch.uiengine.theme.ThemeManager;
+import com.tencent.qqnt.patch.util.ToastHelper;
+import com.tencent.qqnt.patch.util.UiUtils;
+
+import java.io.File;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * 自定义界面 (实验性) 总控模块
+ * 归类于杂项 (CATEGORY_MISC)，默认关闭，支持主题切换与页面子开关。
+ */
+public class CustomUiModule implements IPatchModule {
+
+    public static final String FEATURE_ID = "custom_ui";
+    private static final String KEY_LOGIN_PAGE_OFF = "zzz_custom_ui_login_off";
+
+    @Override
+    public String getId() {
+        return FEATURE_ID;
+    }
+
+    @Override
+    public String getName() {
+        return "自定义界面 (实验性)";
+    }
+
+    @Override
+    public String getCategory() {
+        return CATEGORY_MISC;
+    }
+
+    @Override
+    public String getSubName() {
+        if (!isEnabled()) {
+            return "实验性界面重构，支持自定义主题与登录页新样式";
+        }
+        String themeName = ThemeManager.getCurrentThemeName(AppContext.get());
+        return "实验性 · 当前主题: " + themeName;
+    }
+
+    @Override
+    public boolean defaultEnabled() {
+        return false;
+    }
+
+    @Override
+    public boolean hasConfig() {
+        return true;
+    }
+
+    @Override
+    public void onConfigReload() {
+        ThemeManager.notifyChanged();
+    }
+
+    @Override
+    public List<Object> getSubSettingItems(ClassLoader cl, Activity activity, Runnable onRefresh) {
+        List<Object> items = new ArrayList<>();
+        items.add(NativeSettingHelper.createClickable(
+                cl, "  ↳ 界面与主题配置", "配置", true, false,
+                v -> onConfigClick(activity, onRefresh)
+        ));
+        return items;
+    }
+
+    @Override
+    public void onConfigClick(Activity activity, Runnable onSaved) {
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+
+        Context ctx = activity.getApplicationContext();
+        File themesDir = ThemeManager.getThemesRootDir(ctx, true);
+        String dirPath = themesDir.getAbsolutePath();
+
+        List<ThemeManager.ThemeOption> options = ThemeManager.listAvailableThemes(ctx);
+        String currentId = ThemeManager.getSelectedThemeId();
+        int initialIdx = 0;
+        List<SettingDialogBuilder.OptionCard> cards = new ArrayList<>();
+        for (int i = 0; i < options.size(); i++) {
+            ThemeManager.ThemeOption opt = options.get(i);
+            if (opt.id.equals(currentId)) initialIdx = i;
+            cards.add(new SettingDialogBuilder.OptionCard(opt.name, opt.desc));
+        }
+
+        final int[] selectedIdx = new int[]{ initialIdx };
+        final boolean[] loginEnabled = new boolean[]{ !ConfigManager.hasFlag(KEY_LOGIN_PAGE_OFF) };
+
+        SettingDialogBuilder dlg = SettingDialogBuilder.build(activity, "自定义界面 (实验性)")
+                .setSubTitle("切换主题与页面开关，返回后立即生效");
+
+        dlg.addTip("[外部主题目录] " + dirPath + " (点击复制)\n"
+                + "子目录放 bg_login_portrait.jpg (竖屏) / bg_login_landscape.jpg (横屏)\n"
+                + "可选放 login_logo.png 替换顶部图标，留空则同步当前 Zzz 桌面图标", v -> {
+            if (UiUtils.copyToClipboard(activity, "zzz_themes_dir", dirPath)) {
+                ToastHelper.show(activity, "已复制主题目录路径");
+            }
+        });
+
+        dlg.addSwitch("登录页新样式", "覆盖账号密码登录页与快捷重登页", loginEnabled[0], checked -> loginEnabled[0] = checked);
+        dlg.addRadioCards(cards, initialIdx, idx -> selectedIdx[0] = idx);
+
+        dlg.setNeutralButton("生成示例主题", d -> {
+            boolean created = ThemeManager.createSampleTheme(ctx);
+            ToastHelper.show(activity, created ? "已生成 zzz/themes/示例主题/theme.json" : "生成示例主题失败");
+            d.dismiss();
+            if (created) {
+                onConfigClick(activity, onSaved);
+            }
+        });
+
+        dlg.setNegativeButton("取消", null);
+        dlg.setPositiveButton("保存并应用", d -> {
+            ConfigManager.setFlag(KEY_LOGIN_PAGE_OFF, !loginEnabled[0]);
+            if (selectedIdx[0] >= 0 && selectedIdx[0] < options.size()) {
+                ThemeManager.setSelectedThemeId(options.get(selectedIdx[0]).id);
+            } else {
+                ThemeManager.notifyChanged();
+            }
+            d.dismiss();
+            ToastHelper.show(activity, "已应用主题配置");
+            if (onSaved != null) onSaved.run();
+        });
+
+        dlg.show();
+    }
+
+    public static boolean isModuleActive() {
+        return ConfigManager.isModuleEnabled(FEATURE_ID, false);
+    }
+
+    public static boolean isLoginUiActive() {
+        return isModuleActive() && !ConfigManager.hasFlag(KEY_LOGIN_PAGE_OFF);
+    }
+
+    // =========================================================================
+    // Smali 薄转发入口 (由 BaseLoginFragment 生命周期调用)
+    // =========================================================================
+
+    public static void onLoginFragmentViewCreated(Object fragment) {
+        PatchBootstrap.ensureStarted();
+        LoginUiController.onViewCreated(fragment);
+    }
+
+    public static void onLoginFragmentResume(Object fragment) {
+        PatchBootstrap.ensureStarted();
+        LoginUiController.onResume(fragment);
+    }
+
+    public static void onLoginFragmentPause(Object fragment) {
+        LoginUiController.onPause(fragment);
+    }
+
+    public static void onLoginFragmentDestroy(Object fragment) {
+        LoginUiController.onDestroy(fragment);
+    }
+
+    public static void onLoginFragmentThemeChanged(Object fragment) {
+        LoginUiController.onThemeChanged(fragment);
+    }
+}

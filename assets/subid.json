@@ -6690,6 +6690,61 @@
     "date": "2026-12-01",
     "channel": "豌豆荚"
   },
+  "537408265": {
+    "summary": "QQ(Win-X86) 9.9.38.55539",
+    "platform": "Windows",
+    "version": "9.9.38.55539",
+    "arch": "X86",
+    "date": "2026-12-11",
+    "channel": "官方"
+  },
+  "537408266": {
+    "summary": "QQ(Win-X64) 9.9.38.55539",
+    "platform": "Windows",
+    "version": "9.9.38.55539",
+    "arch": "X64",
+    "date": "2026-12-11",
+    "channel": "官方"
+  },
+  "537408278": {
+    "summary": "QQ(Win-Arm) 9.9.38.55539",
+    "platform": "Windows",
+    "version": "9.9.38.55539",
+    "arch": "Arm",
+    "date": "2026-12-11",
+    "channel": "官方"
+  },
+  "537408290": {
+    "summary": "QQ(Mac) 7.0.6.55539",
+    "platform": "macOS",
+    "version": "7.0.6.55539",
+    "date": "2026-12-11",
+    "channel": "官方"
+  },
+  "537408302": {
+    "summary": "QQ(Linux-X64) 3.2.36.55539",
+    "platform": "Linux",
+    "version": "3.2.36.55539",
+    "arch": "X64",
+    "date": "2026-12-11",
+    "channel": "官方"
+  },
+  "537408303": {
+    "summary": "QQ(Linux-Arm) 3.2.36.55539",
+    "platform": "Linux",
+    "version": "3.2.36.55539",
+    "arch": "Arm",
+    "date": "2026-12-11",
+    "channel": "官方"
+  },
+  "537408304": {
+    "summary": "QQ(Linux-LoongArch) 3.2.36.55539",
+    "platform": "Linux",
+    "version": "3.2.36.55539",
+    "arch": "LoongArch",
+    "date": "2026-12-11",
+    "channel": "官方"
+  },
   "537409174": {
     "summary": "QQ 9.3.95.43945-Beta",
     "platform": "Android",

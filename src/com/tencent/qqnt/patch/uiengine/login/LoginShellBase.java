@@ -1,0 +1,519 @@
+package com.tencent.qqnt.patch.uiengine.login;
+
+import android.app.Activity;
+import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.os.Build;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.ViewParent;
+import android.view.Window;
+import android.view.WindowManager;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+import com.tencent.qqnt.patch.uiengine.theme.UiTheme;
+import com.tencent.qqnt.patch.uiengine.widget.BackdropStageView;
+import com.tencent.qqnt.patch.uiengine.widget.LiquidGlassDrawable;
+import com.tencent.qqnt.patch.uiengine.widget.LoginBottomBarView;
+import com.tencent.qqnt.patch.uiengine.widget.PressMotion;
+import com.tencent.qqnt.patch.uiengine.widget.RoundActionButtonHost;
+import com.tencent.qqnt.patch.uiengine.widget.UiDsl;
+
+/**
+ * 所有登录子页共享的基础骨架：
+ * - 横竖屏液态玻璃模糊舞台
+ * - 底部系统三大金刚全透明沉浸（退出/关闭时无损还原）
+ * - 左上角矢量液态玻璃返回圆按钮 + 居中卡片 + 大圆主按钮 + 底部透明圆操作栏
+ */
+abstract class LoginShellBase implements LoginUiController.LoginRenderer {
+
+    private final String mShellTag;
+    protected final ViewSnapshot mSnapshot = new ViewSnapshot();
+
+    protected Activity mActivity;
+    protected ViewGroup mRootView;
+    protected FrameLayout mShellRoot;
+    protected BackdropStageView mBackdrop;
+    protected LinearLayout mPageColumn;
+    protected View mHeaderView;
+    protected LinearLayout mCardContainer;
+    protected RoundActionButtonHost mRoundBtn;
+    protected LoginBottomBarView mBottomBar;
+
+    private FrameLayout mBackCircleBtn;
+    private BackChevronView mBackIconView;
+
+    // Window 导航栏原始状态快照（供关闭开关时无损还原）
+    private boolean mNavStateSaved = false;
+    private int mOrigNavBarColor = Color.BLACK;
+    private int mOrigStatusBarColor = Color.TRANSPARENT;
+    private int mOrigSysUiFlags = 0;
+    private boolean mOrigNavContrastEnforced = true;
+
+    protected boolean mAttached = false;
+    private boolean mLastLandscape = false;
+    private UiTheme mCurrentTheme;
+
+    private final Runnable mBlurReadyCallback = this::refreshAllGlassViews;
+
+    LoginShellBase(String shellTag) {
+        this.mShellTag = shellTag;
+    }
+
+    protected abstract boolean bindNativeViews(Object fragment, ViewGroup root);
+    protected abstract View getNativeLoginButton();
+    protected abstract View getNativeBottomActions();
+    protected View getNativeBackButton() { return null; }
+    protected View buildHeaderView(Context ctx, UiTheme theme) { return null; }
+    protected abstract void populateCard(Context ctx, LinearLayout card, UiTheme theme);
+    protected abstract void onApplyChildTheme(Context ctx, UiTheme theme);
+    protected void onDetachChild() {}
+
+    @Override
+    public final boolean attach(Object fragment, View rootView, Activity activity, UiTheme theme, Runnable onSwitchOriginal) {
+        if (mAttached || !(rootView instanceof ViewGroup) || activity == null) {
+            return mAttached;
+        }
+        mActivity = activity;
+        mRootView = (ViewGroup) rootView;
+        mCurrentTheme = theme;
+        if (!bindNativeViews(fragment, mRootView)) {
+            return false;
+        }
+
+        for (int i = 0; i < mRootView.getChildCount(); i++) {
+            View child = mRootView.getChildAt(i);
+            if (child == null || mShellTag.equals(child.getTag())) continue;
+            mSnapshot.recordStyleOnly(child);
+            child.setVisibility(View.INVISIBLE);
+        }
+
+        Context ctx = mRootView.getContext();
+        int statusH = UiDsl.getStatusBarHeight(ctx);
+        int navH = UiDsl.getNavigationBarHeight(ctx);
+
+        mShellRoot = new FrameLayout(ctx);
+        mShellRoot.setTag(mShellTag);
+        mShellRoot.setClickable(true);
+        mShellRoot.setFocusable(true);
+        UiDsl.disableClipping(mShellRoot);
+
+        mBackdrop = new BackdropStageView(ctx);
+        mBackdrop.addBlurListener(mBlurReadyCallback);
+        mShellRoot.addView(mBackdrop, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        ScrollView scrollView = new ScrollView(ctx);
+        scrollView.setFillViewport(true);
+        scrollView.setVerticalScrollBarEnabled(false);
+        scrollView.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        UiDsl.disableClipping(scrollView);
+        scrollView.setOnScrollChangeListener((v, sx, sy, osx, osy) -> refreshAllGlassViews());
+
+        mPageColumn = new LinearLayout(ctx);
+        mPageColumn.setOrientation(LinearLayout.VERTICAL);
+        mPageColumn.setGravity(Gravity.CENTER_HORIZONTAL);
+        UiDsl.disableClipping(mPageColumn);
+        mPageColumn.setOnClickListener(v -> hideKeyboard(activity, v));
+
+        mPageColumn.addView(new View(ctx), new LinearLayout.LayoutParams(1, 0, 1.15f));
+
+        mHeaderView = buildHeaderView(ctx, theme);
+        if (mHeaderView != null) {
+            mPageColumn.addView(mHeaderView);
+        }
+
+        mCardContainer = new LinearLayout(ctx);
+        mCardContainer.setOrientation(LinearLayout.VERTICAL);
+        int cardPad = UiDsl.dp(ctx, 18f);
+        mCardContainer.setPadding(cardPad, UiDsl.dp(ctx, 20f), cardPad, UiDsl.dp(ctx, 16f));
+        UiDsl.disableClipping(mCardContainer);
+        mPageColumn.addView(mCardContainer, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        populateCard(ctx, mCardContainer, theme);
+
+        int btnSize = UiDsl.dp(ctx, 64f);
+        mRoundBtn = new RoundActionButtonHost(ctx, theme);
+        mRoundBtn.bindBackdrop(mBackdrop);
+        LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(btnSize, btnSize);
+        btnLp.topMargin = UiDsl.dp(ctx, 24f);
+        btnLp.bottomMargin = UiDsl.dp(ctx, 10f);
+        btnLp.gravity = Gravity.CENTER_HORIZONTAL;
+        mPageColumn.addView(mRoundBtn, btnLp);
+
+        View nativeBtn = getNativeLoginButton();
+        mSnapshot.recordMovedOutside(nativeBtn);
+        mRoundBtn.attachNativeButton(nativeBtn);
+
+        mPageColumn.addView(new View(ctx), new LinearLayout.LayoutParams(1, 0, 0.75f));
+
+        View nativeBottom = getNativeBottomActions();
+        if (nativeBottom != null) {
+            mBottomBar = new LoginBottomBarView(ctx);
+            mBottomBar.bindBackdrop(mBackdrop);
+            mBottomBar.bindNativeActionsView(nativeBottom, theme);
+            mPageColumn.addView(mBottomBar, UiDsl.linearLp(
+                    ctx, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 8f, 0f));
+        }
+
+        scrollView.addView(mPageColumn, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        mShellRoot.addView(scrollView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        View topBar = buildTopBackBar(ctx, activity, statusH);
+        if (topBar != null) {
+            mShellRoot.addView(topBar);
+        }
+
+        mRootView.addView(mShellRoot, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        View.OnLayoutChangeListener layoutListener = (v, l, t, r, b, ol, ot, or, ob) -> {
+            int w = r - l;
+            int h = b - t;
+            if (w > 0 && h > 0) {
+                updateResponsiveLayout(ctx, w, h, statusH, navH);
+                refreshAllGlassViews();
+            }
+        };
+        mShellRoot.addOnLayoutChangeListener(layoutListener);
+        mSnapshot.addCleanup(() -> {
+            if (mShellRoot != null) mShellRoot.removeOnLayoutChangeListener(layoutListener);
+        });
+
+        int initW = ctx.getResources().getDisplayMetrics().widthPixels;
+        int initH = ctx.getResources().getDisplayMetrics().heightPixels;
+        mLastLandscape = !(initW > initH);
+        updateResponsiveLayout(ctx, initW, initH, statusH, navH);
+
+        mAttached = true;
+        applyTheme(theme);
+
+        // 开启底部三大金刚全透明沉浸，并在首帧后再兜底一次防止被 QQ 原生 SystemBarCompact 刷回灰底
+        applyTransparentSystemBars(activity, theme);
+        mShellRoot.post(() -> {
+            if (mAttached && mActivity != null && mCurrentTheme != null) {
+                applyTransparentSystemBars(mActivity, mCurrentTheme);
+            }
+        });
+        return true;
+    }
+
+    @Override
+    public final void applyTheme(UiTheme theme) {
+        if (!mAttached || theme == null || mShellRoot == null) return;
+        mCurrentTheme = theme;
+        Context ctx = mShellRoot.getContext();
+
+        if (mBackdrop != null) mBackdrop.applyTheme(theme);
+
+        if (mCardContainer != null) {
+            mCardContainer.setBackground(new LiquidGlassDrawable(ctx, mBackdrop, mCardContainer, theme.isNight, 22f, false));
+        }
+        if (mRoundBtn != null) mRoundBtn.applyTheme(theme);
+        if (mBottomBar != null) mBottomBar.applyTheme(theme);
+
+        if (mBackCircleBtn != null) {
+            mBackCircleBtn.setBackground(new LiquidGlassDrawable(ctx, mBackdrop, mBackCircleBtn, theme.isNight, 0f, true));
+        }
+        if (mBackIconView != null) {
+            mBackIconView.setColor(theme.textPrimary);
+        }
+
+        if (mActivity != null) {
+            applyTransparentSystemBars(mActivity, theme);
+        }
+
+        onApplyChildTheme(ctx, theme);
+        refreshAllGlassViews();
+    }
+
+    private void refreshAllGlassViews() {
+        if (mCardContainer != null) mCardContainer.invalidate();
+        if (mRoundBtn != null) mRoundBtn.refreshGlass();
+        if (mBottomBar != null) mBottomBar.refreshGlass();
+        if (mBackCircleBtn != null) mBackCircleBtn.invalidate();
+    }
+
+    @Override
+    public final void onPause() {
+        if (mRoundBtn != null) mRoundBtn.pauseAnim();
+    }
+
+    @Override
+    public final void detach() {
+        if (!mAttached) return;
+        mAttached = false;
+        restoreSystemBars();
+        if (mRoundBtn != null) mRoundBtn.pauseAnim();
+        if (mBottomBar != null) mBottomBar.detach();
+        if (mBackdrop != null) {
+            mBackdrop.removeBlurListener(mBlurReadyCallback);
+            mBackdrop.release();
+        }
+        onDetachChild();
+        mSnapshot.restoreAll();
+        if (mShellRoot != null && mShellRoot.getParent() instanceof ViewGroup) {
+            ((ViewGroup) mShellRoot.getParent()).removeView(mShellRoot);
+        }
+        mShellRoot = null;
+        mBackdrop = null;
+        mRoundBtn = null;
+        mBottomBar = null;
+        mBackCircleBtn = null;
+        mBackIconView = null;
+        mActivity = null;
+    }
+
+    /**
+     * 底部系统三大金刚全透明沉浸：让背景壁纸直接延展到底部，消除突兀的灰黑底条
+     */
+    @SuppressWarnings("deprecation")
+    private void applyTransparentSystemBars(Activity activity, UiTheme theme) {
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+        try {
+            Window window = activity.getWindow();
+            if (window == null) return;
+            View decor = window.getDecorView();
+
+            if (!mNavStateSaved) {
+                mOrigNavBarColor = window.getNavigationBarColor();
+                mOrigStatusBarColor = window.getStatusBarColor();
+                mOrigSysUiFlags = decor.getSystemUiVisibility();
+                if (Build.VERSION.SDK_INT >= 29) {
+                    mOrigNavContrastEnforced = window.isNavigationBarContrastEnforced();
+                }
+                mNavStateSaved = true;
+            }
+
+            window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+            window.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION);
+            window.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS);
+            window.setNavigationBarColor(Color.TRANSPARENT);
+            window.setStatusBarColor(Color.TRANSPARENT);
+
+            if (Build.VERSION.SDK_INT >= 29) {
+                window.setNavigationBarContrastEnforced(false);
+                window.setStatusBarContrastEnforced(false);
+            }
+
+            int flags = decor.getSystemUiVisibility()
+                    | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                    | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                    | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
+
+            boolean useDarkIcons = theme != null && !theme.isNight;
+            if (useDarkIcons) {
+                flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            } else {
+                flags &= ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            }
+            decor.setSystemUiVisibility(flags);
+            decor.requestApplyInsets();
+        } catch (Throwable ignored) {}
+    }
+
+    @SuppressWarnings("deprecation")
+    private void restoreSystemBars() {
+        if (!mNavStateSaved || mActivity == null || mActivity.isDestroyed()) return;
+        try {
+            Window window = mActivity.getWindow();
+            if (window == null) return;
+            window.setNavigationBarColor(mOrigNavBarColor);
+            window.setStatusBarColor(mOrigStatusBarColor);
+            if (Build.VERSION.SDK_INT >= 29) {
+                window.setNavigationBarContrastEnforced(mOrigNavContrastEnforced);
+            }
+            window.getDecorView().setSystemUiVisibility(mOrigSysUiFlags);
+            window.getDecorView().requestApplyInsets();
+        } catch (Throwable ignored) {}
+        mNavStateSaved = false;
+    }
+
+    private View buildTopBackBar(Context ctx, Activity activity, int statusH) {
+        View nativeBack = getNativeBackButton();
+        if (nativeBack == null || nativeBack.getVisibility() != View.VISIBLE) {
+            return null;
+        }
+
+        FrameLayout bar = new FrameLayout(ctx);
+        UiDsl.disableClipping(bar);
+        int padH = UiDsl.dp(ctx, 16f);
+        bar.setPadding(padH, statusH + UiDsl.dp(ctx, 10f), padH, UiDsl.dp(ctx, 6f));
+
+        int btnSize = UiDsl.dp(ctx, 40f);
+        mBackCircleBtn = new FrameLayout(ctx);
+        int iconPad = UiDsl.dp(ctx, 9f);
+        mBackCircleBtn.setPadding(iconPad, iconPad, iconPad, iconPad);
+
+        mBackIconView = new BackChevronView(ctx, Color.WHITE);
+        mBackCircleBtn.addView(mBackIconView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        PressMotion.attach(mBackCircleBtn, PressMotion.SCALE_BOTTOM_BTN);
+        mBackCircleBtn.setOnClickListener(v -> {
+            try {
+                nativeBack.performClick();
+            } catch (Throwable ignored) {
+                activity.onBackPressed();
+            }
+        });
+
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(btnSize, btnSize);
+        lp.gravity = Gravity.START | Gravity.CENTER_VERTICAL;
+        bar.addView(mBackCircleBtn, lp);
+
+        FrameLayout.LayoutParams barLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        barLp.gravity = Gravity.TOP;
+        bar.setLayoutParams(barLp);
+        return bar;
+    }
+
+    /**
+     * 精炼圆润 SVG 风格返回左箭头 (24x24 视口: M14.8 6.2 L8.8 12 L14.8 17.8)
+     */
+    private static final class BackChevronView extends View {
+        private final Paint mPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path mPath = new Path();
+
+        BackChevronView(Context context, int color) {
+            super(context);
+            mPaint.setStyle(Paint.Style.STROKE);
+            mPaint.setStrokeCap(Paint.Cap.ROUND);
+            mPaint.setStrokeJoin(Paint.Join.ROUND);
+            mPaint.setColor(color);
+        }
+
+        void setColor(int color) {
+            if (mPaint.getColor() != color) {
+                mPaint.setColor(color);
+                invalidate();
+            }
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            int w = getWidth();
+            int h = getHeight();
+            if (w <= 0 || h <= 0) return;
+
+            float s = Math.min(w, h);
+            float ox = (w - s) * 0.5f;
+            float oy = (h - s) * 0.5f;
+            mPaint.setStrokeWidth(Math.max(2.2f, s * 0.105f));
+
+            // 视觉重心微右偏 0.02s 让圆内箭头看起来严格居中
+            float xRight = ox + s * 0.62f;
+            float xLeft = ox + s * 0.35f;
+            float yTop = oy + s * 0.24f;
+            float yMid = oy + s * 0.50f;
+            float yBot = oy + s * 0.76f;
+
+            mPath.reset();
+            mPath.moveTo(xRight, yTop);
+            mPath.lineTo(xLeft, yMid);
+            mPath.lineTo(xRight, yBot);
+            canvas.drawPath(mPath, mPaint);
+        }
+    }
+
+    private void updateResponsiveLayout(Context ctx, int w, int h, int statusH, int navH) {
+        if (mPageColumn == null || mCardContainer == null) return;
+        boolean landscape = w > h;
+        int sidePad = UiDsl.dp(ctx, 20f);
+        int cardW = landscape
+                ? Math.min((int) (w * 0.44f), UiDsl.dp(ctx, 370f))
+                : Math.min(w - sidePad * 2, UiDsl.dp(ctx, 380f));
+
+        ViewGroup.LayoutParams cardLp = mCardContainer.getLayoutParams();
+        if (cardLp != null && cardLp.width != cardW) {
+            cardLp.width = cardW;
+            mCardContainer.setLayoutParams(cardLp);
+        }
+
+        if (mBottomBar != null && mBottomBar.getLayoutParams() != null) {
+            ViewGroup.LayoutParams blp = mBottomBar.getLayoutParams();
+            int targetBarW = landscape ? cardW : Math.min(w - sidePad * 2, UiDsl.dp(ctx, 380f));
+            if (blp.width != targetBarW) {
+                blp.width = targetBarW;
+                mBottomBar.setLayoutParams(blp);
+            }
+        }
+
+        if (landscape != mLastLandscape) {
+            mLastLandscape = landscape;
+            int bottomPad = navH + UiDsl.dp(ctx, 18f);
+            if (landscape) {
+                int leftPad = Math.max(UiDsl.dp(ctx, 36f), (int) (w * 0.06f));
+                mPageColumn.setGravity(Gravity.START);
+                mPageColumn.setPadding(leftPad, statusH + UiDsl.dp(ctx, 44f), sidePad, bottomPad);
+                alignToCardCenter(mHeaderView, cardW);
+                alignToCardCenter(mRoundBtn, cardW);
+            } else {
+                mPageColumn.setGravity(Gravity.CENTER_HORIZONTAL);
+                mPageColumn.setPadding(sidePad, statusH + UiDsl.dp(ctx, 56f), sidePad, bottomPad);
+                resetCenter(mHeaderView);
+                resetCenter(mRoundBtn);
+            }
+        }
+    }
+
+    protected static boolean isDescendant(ViewGroup parent, View target) {
+        if (parent == null || target == null) return false;
+        ViewParent p = target.getParent();
+        while (p instanceof View) {
+            if (p == parent) return true;
+            p = p.getParent();
+        }
+        return false;
+    }
+
+    protected void tintChildTextViews(View root, int color) {
+        if (root == null) return;
+        if (root instanceof TextView && !(root instanceof android.widget.EditText)) {
+            mSnapshot.recordStyleOnly(root);
+            ((TextView) root).setTextColor(color);
+        } else if (root instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) root;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                tintChildTextViews(vg.getChildAt(i), color);
+            }
+        }
+    }
+
+    private static void alignToCardCenter(View v, int cardW) {
+        if (v == null || !(v.getLayoutParams() instanceof LinearLayout.LayoutParams)) return;
+        LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) v.getLayoutParams();
+        lp.gravity = Gravity.START;
+        lp.leftMargin = (lp.width > 0) ? Math.max(0, (cardW - lp.width) / 2) : 0;
+        v.setLayoutParams(lp);
+    }
+
+    private static void resetCenter(View v) {
+        if (v == null || !(v.getLayoutParams() instanceof LinearLayout.LayoutParams)) return;
+        LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) v.getLayoutParams();
+        lp.gravity = Gravity.CENTER_HORIZONTAL;
+        lp.leftMargin = 0;
+        v.setLayoutParams(lp);
+    }
+
+    private static void hideKeyboard(Activity act, View v) {
+        try {
+            InputMethodManager imm = (InputMethodManager) act.getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm != null && v != null) imm.hideSoftInputFromWindow(v.getWindowToken(), 0);
+            View focused = act.getCurrentFocus();
+            if (focused != null) focused.clearFocus();
+        } catch (Throwable ignored) {}
+    }
+}

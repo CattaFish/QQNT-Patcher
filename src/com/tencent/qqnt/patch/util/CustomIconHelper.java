@@ -156,6 +156,18 @@ public class CustomIconHelper {
         IconOption active = resolveActiveOption(context, cfg);
         return active != null ? active.name : "默认图标";
     }
+    
+    public static Bitmap getCurrentIconBitmap(Context context) {
+        if (context == null) return null;
+        try {
+            IconConfig cfg = loadConfig(context);
+            IconOption active = resolveActiveOption(context, cfg);
+            if (active != null) {
+                return loadOptionBitmap(context, active);
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
 
     private static IconOption resolveActiveOption(Context context, IconConfig cfg) {
         PackageManager pm = context.getPackageManager();
