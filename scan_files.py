@@ -553,7 +553,6 @@ def extract_java_skeleton(code):
                     kind = "ENUM" if re.search(r"\benum\b", core) else "TYPE"
                     scope_stack.append(kind)
             elif "=" in core:
-                # 字段初始化表达式内部出现匿名类 / Lambda / 数组初始化块，保留 decl_buf 直到 ';' 统一收尾
                 if not _is_private_decl(header):
                     decl_buf.append(" { /* ... */ }")
                 skip_depth = 1
@@ -891,6 +890,20 @@ def select_for_target(keywords, text_files, rules_meta, modules_meta, builtin_id
             if any(k in hay for k in kws):
                 matched_rule_ids.add(fid)
 
+    # 1. 核心直连补充：输入包含“主题”/theme，或命中 custom_ui 时，将整个 uiengine 文件夹内文件全量加上
+    if any(k in ("主题", "theme", "custom_ui", "uiengine") for k in kws) or "custom_ui" in matched_rule_ids:
+        for rel_p in text_files:
+            if rel_p.startswith("src/com/tencent/qqnt/patch/uiengine/"):
+                matched_files.add(rel_p)
+            elif "theme" in rel_p.lower() and not rel_p.startswith(STUB_PATH_PREFIXES):
+                matched_files.add(rel_p)
+
+    # 2. 核心直连补充：同理支持表情保存专属子目录
+    if any(k in ("emotion_save", "保存表情", "表情保存") for k in kws) or "emotion_save" in matched_rule_ids:
+        for rel_p in text_files:
+            if rel_p.startswith("src/com/tencent/qqnt/patch/modules/chat/emotion/"):
+                matched_files.add(rel_p)
+
     if not matched_files:
         for rel_p in text_files:
             if any(k in rel_p.lower() for k in kws):
@@ -1134,7 +1147,7 @@ def interactive_choose():
         return "new", []
     if choice == "2":
         try:
-            kw_raw = input("请输入关键词 (空格分隔多个, 如 anti_revoke 撤回 / 语音 / 广告): ").strip()
+            kw_raw = input("请输入关键词 (空格分隔多个, 如 anti_revoke 撤回 / 语音 / 广告 / 主题): ").strip()
         except (EOFError, KeyboardInterrupt):
             sys.exit(0)
         kws = [x for x in re.split(r"[\s,，]+", kw_raw) if x]

@@ -20,7 +20,7 @@ import java.util.List;
 
 /**
  * 自定义界面 (实验性) 总控模块
- * 归类于杂项 (CATEGORY_MISC)，默认关闭，支持主题切换与页面子开关。
+ * 归类于杂项 (CATEGORY_MISC)，默认关闭，支持主题包与页面子开关。
  */
 public class CustomUiModule implements IPatchModule {
 
@@ -101,8 +101,8 @@ public class CustomUiModule implements IPatchModule {
                 .setSubTitle("切换主题与页面开关，返回后立即生效");
 
         dlg.addTip("[外部主题目录] " + dirPath + " (点击复制)\n"
-                + "子目录放 bg_login_portrait.jpg (竖屏) / bg_login_landscape.jpg (横屏)\n"
-                + "可选放 login_logo.png 替换顶部图标，留空则同步当前 Zzz 桌面图标", v -> {
+                + "背景图：bg_login_portrait.jpg / bg_login_landscape.jpg (或 bg_global_*)\n"
+                + "自定义图标：icons/ 下放 ic_back / ic_login_go / ic_phone / ic_register / ic_zzz.png", v -> {
             if (UiUtils.copyToClipboard(activity, "zzz_themes_dir", dirPath)) {
                 ToastHelper.show(activity, "已复制主题目录路径");
             }
@@ -113,7 +113,7 @@ public class CustomUiModule implements IPatchModule {
 
         dlg.setNeutralButton("生成示例主题", d -> {
             boolean created = ThemeManager.createSampleTheme(ctx);
-            ToastHelper.show(activity, created ? "已生成 zzz/themes/示例主题/theme.json" : "生成示例主题失败");
+            ToastHelper.show(activity, created ? "已生成 zzz/themes/示例主题/ (含 icons 目录)" : "生成示例主题失败");
             d.dismiss();
             if (created) {
                 onConfigClick(activity, onSaved);

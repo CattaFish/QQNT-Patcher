@@ -1,15 +1,19 @@
 package com.tencent.qqnt.patch.uiengine.widget;
 
 import android.content.Context;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffColorFilter;
 import android.graphics.RectF;
+import android.graphics.Shader;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -21,11 +25,13 @@ import java.util.List;
 
 /**
  * 真·液态玻璃登录页底部操作栏：
- * 自动镜像原生 LoginPageBottomMoreActionsView 内可见入口，重绘为真实模糊液态玻璃圆 + 矢量图标 + 点到底强回弹。
+ * - 自定义图标按 74% 同心内圆居中裁切，四周保留均匀玻璃呼吸环、消除方形硬角
+ * - 优先加载主题 icons/ic_phone, ic_register, ic_zzz, ic_account, ic_qr, ic_more.*，未配置则画内置矢量
  */
 public class LoginBottomBarView extends LinearLayout {
 
     private static final int ROW_CONTAINER_ID = 0x7f0a47b7;
+    private static final float ICON_INNER_RATIO = 0.74f;
 
     private BackdropStageView mBackdrop;
     private ViewGroup mNativeActionsView;
@@ -121,18 +127,13 @@ public class LoginBottomBarView extends LinearLayout {
             item.setClipToPadding(false);
             item.setPadding(UiDsl.dp(ctx, 4f), UiDsl.dp(ctx, 2f), UiDsl.dp(ctx, 4f), UiDsl.dp(ctx, 2f));
 
-            FrameLayout circle = new FrameLayout(ctx);
-            circle.setBackground(new LiquidGlassDrawable(ctx, mBackdrop, circle, mTheme.isNight, 0f, true));
-            mCircleViews.add(circle);
+            int glyphType = resolveGlyphType(entry.label);
+            Bitmap customIcon = mTheme.resolveIcon(ctx, resolveIconKey(glyphType), circleSize);
 
-            int iconPad = UiDsl.dp(ctx, 12f);
-            circle.setPadding(iconPad, iconPad, iconPad, iconPad);
-
-            GlyphView glyph = new GlyphView(ctx, resolveGlyphType(entry.label), mTheme.bottomIconColor);
-            circle.addView(glyph, new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
-            item.addView(circle, new LinearLayout.LayoutParams(circleSize, circleSize));
+            CircleSlotButtonView circleBtn = new CircleSlotButtonView(
+                    ctx, mBackdrop, mTheme, glyphType, customIcon);
+            mCircleViews.add(circleBtn);
+            item.addView(circleBtn, new LinearLayout.LayoutParams(circleSize, circleSize));
 
             TextView tv = new TextView(ctx);
             tv.setText(entry.label);
@@ -264,22 +265,88 @@ public class LoginBottomBarView extends LinearLayout {
         return GLYPH_MORE;
     }
 
-    private static final class GlyphView extends View {
-        private final int mType;
+    private static String resolveIconKey(int glyphType) {
+        if (glyphType == GLYPH_PHONE) return "ic_phone";
+        if (glyphType == GLYPH_PLUS) return "ic_register";
+        if (glyphType == GLYPH_ZZZ) return "ic_zzz";
+        if (glyphType == GLYPH_ACCOUNT) return "ic_account";
+        if (glyphType == GLYPH_QR) return "ic_qr";
+        return "ic_more";
+    }
+
+    private static final class CircleSlotButtonView extends View {
+        private final BackdropStageView mBackdrop;
+        private final int mGlyphType;
+        private final Bitmap mCustomIcon;
+
+        private final Paint mTintPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint mEdgePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint mSpecularPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint mBitmapPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
         private final Paint mStrokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint mFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        private final Path mClipPath = new Path();
+        private final Path mIconClipPath = new Path();
         private final Path mPath = new Path();
         private final RectF mRect = new RectF();
+        private final RectF mIconDstRect = new RectF();
+        private final int mSpecularColor;
 
-        GlyphView(Context context, int type, int color) {
+        CircleSlotButtonView(
+                Context context,
+                BackdropStageView backdrop,
+                UiTheme theme,
+                int glyphType,
+                Bitmap customIcon
+        ) {
             super(context);
-            this.mType = type;
+            this.mBackdrop = backdrop;
+            this.mGlyphType = glyphType;
+            this.mCustomIcon = customIcon;
+            this.mSpecularColor = theme.glassSpecularColor;
+
+            float edgeW = Math.max(1f, context.getResources().getDisplayMetrics().density * 0.9f);
+            mTintPaint.setStyle(Paint.Style.FILL);
+            mTintPaint.setColor(theme.glassTintColor);
+
+            mEdgePaint.setStyle(Paint.Style.STROKE);
+            mEdgePaint.setStrokeWidth(edgeW);
+            mEdgePaint.setColor(theme.glassEdgeColor);
+
+            mSpecularPaint.setStyle(Paint.Style.STROKE);
+            mSpecularPaint.setStrokeWidth(edgeW * 1.2f);
+
+            if (theme.tintCustomIcons) {
+                mBitmapPaint.setColorFilter(new PorterDuffColorFilter(theme.bottomIconColor, PorterDuff.Mode.SRC_IN));
+            }
+
             mStrokePaint.setStyle(Paint.Style.STROKE);
             mStrokePaint.setStrokeCap(Paint.Cap.ROUND);
             mStrokePaint.setStrokeJoin(Paint.Join.ROUND);
-            mStrokePaint.setColor(color);
+            mStrokePaint.setColor(theme.bottomIconColor);
+
             mFillPaint.setStyle(Paint.Style.FILL);
-            mFillPaint.setColor(color);
+            mFillPaint.setColor(theme.bottomIconColor);
+        }
+
+        @Override
+        protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+            super.onSizeChanged(w, h, oldw, oldh);
+            mClipPath.reset();
+            mIconClipPath.reset();
+            if (w > 0 && h > 0) {
+                float cx = w * 0.5f;
+                float cy = h * 0.5f;
+                float r = Math.min(w, h) * 0.5f;
+                float innerR = Math.max(1f, r - mEdgePaint.getStrokeWidth() * 0.5f);
+                mClipPath.addCircle(cx, cy, r, Path.Direction.CW);
+                mIconClipPath.addCircle(cx, cy, innerR * ICON_INNER_RATIO, Path.Direction.CW);
+                mSpecularPaint.setShader(new LinearGradient(
+                        0f, 0f, 0f, h * 0.36f,
+                        mSpecularColor, 0x00FFFFFF, Shader.TileMode.CLAMP
+                ));
+            }
         }
 
         @Override
@@ -288,23 +355,53 @@ public class LoginBottomBarView extends LinearLayout {
             int h = getHeight();
             if (w <= 0 || h <= 0) return;
 
-            float s = Math.min(w, h);
+            if (mBackdrop != null) {
+                mBackdrop.drawBlurredRegion(canvas, this, mClipPath);
+            }
+
             float cx = w * 0.5f;
             float cy = h * 0.5f;
+            float strokeW = mEdgePaint.getStrokeWidth();
+            float radius = Math.min(w, h) * 0.5f - strokeW * 0.5f;
+
+            canvas.drawCircle(cx, cy, radius, mTintPaint);
+
+            if (mCustomIcon != null && !mCustomIcon.isRecycled()) {
+                float bw = Math.max(1f, mCustomIcon.getWidth());
+                float bh = Math.max(1f, mCustomIcon.getHeight());
+                float box = radius * 2.0f * ICON_INNER_RATIO;
+                float scale = Math.min(box / bw, box / bh);
+                float dw = bw * scale;
+                float dh = bh * scale;
+                mIconDstRect.set(cx - dw * 0.5f, cy - dh * 0.5f, cx + dw * 0.5f, cy + dh * 0.5f);
+
+                int save = canvas.save();
+                canvas.clipPath(mIconClipPath);
+                canvas.drawBitmap(mCustomIcon, null, mIconDstRect, mBitmapPaint);
+                canvas.restoreToCount(save);
+            } else {
+                drawVectorGlyph(canvas, cx, cy, Math.min(w, h) * 0.50f);
+            }
+
+            canvas.drawCircle(cx, cy, radius, mEdgePaint);
+            canvas.drawCircle(cx, cy, radius, mSpecularPaint);
+        }
+
+        private void drawVectorGlyph(Canvas canvas, float cx, float cy, float s) {
             float sw = Math.max(2f, s * 0.085f);
             mStrokePaint.setStrokeWidth(sw);
 
-            if (mType == GLYPH_PHONE) {
+            if (mGlyphType == GLYPH_PHONE) {
                 float rw = s * 0.27f;
                 float rh = s * 0.40f;
                 mRect.set(cx - rw, cy - rh, cx + rw, cy + rh);
                 canvas.drawRoundRect(mRect, s * 0.10f, s * 0.10f, mStrokePaint);
                 canvas.drawCircle(cx, cy + rh * 0.58f, sw * 0.55f, mFillPaint);
-            } else if (mType == GLYPH_PLUS) {
+            } else if (mGlyphType == GLYPH_PLUS) {
                 float r = s * 0.30f;
                 canvas.drawLine(cx - r, cy, cx + r, cy, mStrokePaint);
                 canvas.drawLine(cx, cy - r, cx, cy + r, mStrokePaint);
-            } else if (mType == GLYPH_ZZZ) {
+            } else if (mGlyphType == GLYPH_ZZZ) {
                 float hw = s * 0.25f;
                 float hh = s * 0.30f;
                 mPath.reset();
@@ -313,12 +410,12 @@ public class LoginBottomBarView extends LinearLayout {
                 mPath.lineTo(cx - hw, cy + hh);
                 mPath.lineTo(cx + hw, cy + hh);
                 canvas.drawPath(mPath, mStrokePaint);
-            } else if (mType == GLYPH_ACCOUNT) {
+            } else if (mGlyphType == GLYPH_ACCOUNT) {
                 float headR = s * 0.16f;
                 canvas.drawCircle(cx, cy - s * 0.16f, headR, mStrokePaint);
                 mRect.set(cx - s * 0.30f, cy + s * 0.06f, cx + s * 0.30f, cy + s * 0.48f);
                 canvas.drawArc(mRect, 195f, 150f, false, mStrokePaint);
-            } else if (mType == GLYPH_QR) {
+            } else if (mGlyphType == GLYPH_QR) {
                 float r = s * 0.30f;
                 float leg = s * 0.14f;
                 mPath.reset();

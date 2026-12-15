@@ -2,7 +2,6 @@ package com.tencent.qqnt.patch.uiengine.widget;
 
 import android.content.Context;
 import android.graphics.Canvas;
-import android.graphics.Color;
 import android.graphics.ColorFilter;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
@@ -14,13 +13,13 @@ import android.graphics.Shader;
 import android.graphics.drawable.Drawable;
 import android.view.View;
 
+import com.tencent.qqnt.patch.uiengine.theme.UiTheme;
+
 import java.lang.ref.WeakReference;
 
 /**
  * 真·液态玻璃 Drawable：
- * 1. 裁剪圆角/正圆并绘制正后方经过 blur + saturate(160%) 的实时背景；
- * 2. 叠加 --glass-tint (浅色 14% 白 / 深色 32% 深灰)；
- * 3. 绘制 1px 全周 --glass-edge 与顶部弧面 --glass-specular 镜面高光。
+ * 全部光学参数 (tint / edge / specular) 均从 UiTheme 动态读取，支持主题热换色。
  */
 public class LiquidGlassDrawable extends Drawable {
 
@@ -37,15 +36,13 @@ public class LiquidGlassDrawable extends Drawable {
     private final float mRadiusPx;
     private final boolean mOval;
     private final float mEdgePx;
-    private int mTintColor;
-    private int mEdgeColor;
     private int mSpecularColor;
 
     public LiquidGlassDrawable(
             Context ctx,
             BackdropStageView backdrop,
             View hostView,
-            boolean isNight,
+            UiTheme theme,
             float radiusDp,
             boolean oval
     ) {
@@ -61,31 +58,15 @@ public class LiquidGlassDrawable extends Drawable {
         mSpecularPaint.setStyle(Paint.Style.STROKE);
         mSpecularPaint.setStrokeWidth(Math.max(1.2f, mEdgePx * 1.2f));
 
-        applyCssDefaults(isNight);
+        applyTheme(theme);
     }
 
-    public LiquidGlassDrawable applyCssDefaults(boolean isNight) {
-        if (isNight) {
-            // rgb(20 20 24 / 0.32), edge 0.18, specular 0.30
-            mTintColor = Color.argb(82, 20, 20, 24);
-            mEdgeColor = Color.argb(46, 255, 255, 255);
-            mSpecularColor = Color.argb(77, 255, 255, 255);
-        } else {
-            // rgb(255 255 255 / 0.14), edge 0.35, specular 0.55
-            mTintColor = Color.argb(36, 255, 255, 255);
-            mEdgeColor = Color.argb(90, 255, 255, 255);
-            mSpecularColor = Color.argb(140, 255, 255, 255);
-        }
-        mTintPaint.setColor(mTintColor);
-        mEdgePaint.setColor(mEdgeColor);
+    public LiquidGlassDrawable applyTheme(UiTheme theme) {
+        if (theme == null) return this;
+        mTintPaint.setColor(theme.glassTintColor);
+        mEdgePaint.setColor(theme.glassEdgeColor);
+        mSpecularColor = theme.glassSpecularColor;
         updateSpecularShader(getBounds());
-        invalidateSelf();
-        return this;
-    }
-
-    public LiquidGlassDrawable setTintOverride(int tintColor) {
-        this.mTintColor = tintColor;
-        mTintPaint.setColor(tintColor);
         invalidateSelf();
         return this;
     }
@@ -124,17 +105,14 @@ public class LiquidGlassDrawable extends Drawable {
         Rect b = getBounds();
         if (b.width() <= 0 || b.height() <= 0) return;
 
-        // 1. 真实背景模糊 + 160% 饱和度折射
         BackdropStageView backdrop = mBackdropRef.get();
         View host = mHostRef.get();
         if (backdrop != null && host != null) {
             backdrop.drawBlurredRegion(canvas, host, mClipPath);
         }
 
-        // 2. --glass-tint 染色层
         canvas.drawPath(mClipPath, mTintPaint);
 
-        // 3. inset 1px 全周 --glass-edge + 顶部 --glass-specular 高光
         float half = mEdgePx * 0.5f;
         mStrokeRectF.set(b.left + half, b.top + half, b.right - half, b.bottom - half);
 
@@ -162,6 +140,7 @@ public class LiquidGlassDrawable extends Drawable {
     @Override
     public void setColorFilter(ColorFilter colorFilter) {
         mTintPaint.setColorFilter(colorFilter);
+        mEdgePaint.setColorFilter(colorFilter);
         invalidateSelf();
     }
 

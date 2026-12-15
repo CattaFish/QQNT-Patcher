@@ -2,6 +2,7 @@ package com.tencent.qqnt.patch.uiengine.login;
 
 import android.app.Activity;
 import android.content.Context;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
@@ -15,6 +16,7 @@ import android.view.Window;
 import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -29,9 +31,9 @@ import com.tencent.qqnt.patch.uiengine.widget.UiDsl;
 
 /**
  * 所有登录子页共享的基础骨架：
- * - 横竖屏液态玻璃模糊舞台
+ * - 接入场景背景舞台 (scene="login") + 全局模糊缓存
+ * - 液态玻璃参数、圆角、按钮尺寸与自定义图标全部由 UiTheme 驱动
  * - 底部系统三大金刚全透明沉浸（退出/关闭时无损还原）
- * - 左上角矢量液态玻璃返回圆按钮 + 居中卡片 + 大圆主按钮 + 底部透明圆操作栏
  */
 abstract class LoginShellBase implements LoginUiController.LoginRenderer {
 
@@ -49,9 +51,9 @@ abstract class LoginShellBase implements LoginUiController.LoginRenderer {
     protected LoginBottomBarView mBottomBar;
 
     private FrameLayout mBackCircleBtn;
+    private ImageView mBackCustomIv;
     private BackChevronView mBackIconView;
 
-    // Window 导航栏原始状态快照（供关闭开关时无损还原）
     private boolean mNavStateSaved = false;
     private int mOrigNavBarColor = Color.BLACK;
     private int mOrigStatusBarColor = Color.TRANSPARENT;
@@ -106,7 +108,7 @@ abstract class LoginShellBase implements LoginUiController.LoginRenderer {
         mShellRoot.setFocusable(true);
         UiDsl.disableClipping(mShellRoot);
 
-        mBackdrop = new BackdropStageView(ctx);
+        mBackdrop = new BackdropStageView(ctx, "login");
         mBackdrop.addBlurListener(mBlurReadyCallback);
         mShellRoot.addView(mBackdrop, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -141,7 +143,7 @@ abstract class LoginShellBase implements LoginUiController.LoginRenderer {
 
         populateCard(ctx, mCardContainer, theme);
 
-        int btnSize = UiDsl.dp(ctx, 64f);
+        int btnSize = UiDsl.dp(ctx, theme.actionBtnSizeDp);
         mRoundBtn = new RoundActionButtonHost(ctx, theme);
         mRoundBtn.bindBackdrop(mBackdrop);
         LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(btnSize, btnSize);
@@ -199,7 +201,6 @@ abstract class LoginShellBase implements LoginUiController.LoginRenderer {
         mAttached = true;
         applyTheme(theme);
 
-        // 开启底部三大金刚全透明沉浸，并在首帧后再兜底一次防止被 QQ 原生 SystemBarCompact 刷回灰底
         applyTransparentSystemBars(activity, theme);
         mShellRoot.post(() -> {
             if (mAttached && mActivity != null && mCurrentTheme != null) {
@@ -218,16 +219,25 @@ abstract class LoginShellBase implements LoginUiController.LoginRenderer {
         if (mBackdrop != null) mBackdrop.applyTheme(theme);
 
         if (mCardContainer != null) {
-            mCardContainer.setBackground(new LiquidGlassDrawable(ctx, mBackdrop, mCardContainer, theme.isNight, 22f, false));
+            mCardContainer.setBackground(new LiquidGlassDrawable(ctx, mBackdrop, mCardContainer, theme, theme.cardRadiusDp, false));
         }
-        if (mRoundBtn != null) mRoundBtn.applyTheme(theme);
+
+        if (mRoundBtn != null) {
+            int targetBtnSize = UiDsl.dp(ctx, theme.actionBtnSizeDp);
+            ViewGroup.LayoutParams blp = mRoundBtn.getLayoutParams();
+            if (blp != null && (blp.width != targetBtnSize || blp.height != targetBtnSize)) {
+                blp.width = targetBtnSize;
+                blp.height = targetBtnSize;
+                mRoundBtn.setLayoutParams(blp);
+            }
+            mRoundBtn.applyTheme(theme);
+        }
+
         if (mBottomBar != null) mBottomBar.applyTheme(theme);
 
         if (mBackCircleBtn != null) {
-            mBackCircleBtn.setBackground(new LiquidGlassDrawable(ctx, mBackdrop, mBackCircleBtn, theme.isNight, 0f, true));
-        }
-        if (mBackIconView != null) {
-            mBackIconView.setColor(theme.textPrimary);
+            mBackCircleBtn.setBackground(new LiquidGlassDrawable(ctx, mBackdrop, mBackCircleBtn, theme, 0f, true));
+            refreshBackButtonIcon(ctx, theme);
         }
 
         if (mActivity != null) {
@@ -236,6 +246,30 @@ abstract class LoginShellBase implements LoginUiController.LoginRenderer {
 
         onApplyChildTheme(ctx, theme);
         refreshAllGlassViews();
+    }
+
+    private void refreshBackButtonIcon(Context ctx, UiTheme theme) {
+        if (mBackCircleBtn == null || mBackCustomIv == null || mBackIconView == null) return;
+        Bitmap customBack = theme.resolveIcon(ctx, "ic_back", UiDsl.dp(ctx, 26f));
+        if (customBack != null && !customBack.isRecycled()) {
+            int pad = UiDsl.dp(ctx, 8f);
+            mBackCircleBtn.setPadding(pad, pad, pad, pad);
+            mBackCustomIv.setImageBitmap(customBack);
+            if (theme.tintCustomIcons) {
+                mBackCustomIv.setColorFilter(theme.textPrimary);
+            } else {
+                mBackCustomIv.clearColorFilter();
+            }
+            mBackCustomIv.setVisibility(View.VISIBLE);
+            mBackIconView.setVisibility(View.GONE);
+        } else {
+            int pad = UiDsl.dp(ctx, 9f);
+            mBackCircleBtn.setPadding(pad, pad, pad, pad);
+            mBackCustomIv.setImageDrawable(null);
+            mBackCustomIv.setVisibility(View.GONE);
+            mBackIconView.setColor(theme.textPrimary);
+            mBackIconView.setVisibility(View.VISIBLE);
+        }
     }
 
     private void refreshAllGlassViews() {
@@ -271,13 +305,11 @@ abstract class LoginShellBase implements LoginUiController.LoginRenderer {
         mRoundBtn = null;
         mBottomBar = null;
         mBackCircleBtn = null;
+        mBackCustomIv = null;
         mBackIconView = null;
         mActivity = null;
     }
 
-    /**
-     * 底部系统三大金刚全透明沉浸：让背景壁纸直接延展到底部，消除突兀的灰黑底条
-     */
     @SuppressWarnings("deprecation")
     private void applyTransparentSystemBars(Activity activity, UiTheme theme) {
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
@@ -356,6 +388,12 @@ abstract class LoginShellBase implements LoginUiController.LoginRenderer {
         int iconPad = UiDsl.dp(ctx, 9f);
         mBackCircleBtn.setPadding(iconPad, iconPad, iconPad, iconPad);
 
+        mBackCustomIv = new ImageView(ctx);
+        mBackCustomIv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        mBackCustomIv.setVisibility(View.GONE);
+        mBackCircleBtn.addView(mBackCustomIv, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
         mBackIconView = new BackChevronView(ctx, Color.WHITE);
         mBackCircleBtn.addView(mBackIconView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -380,9 +418,6 @@ abstract class LoginShellBase implements LoginUiController.LoginRenderer {
         return bar;
     }
 
-    /**
-     * 精炼圆润 SVG 风格返回左箭头 (24x24 视口: M14.8 6.2 L8.8 12 L14.8 17.8)
-     */
     private static final class BackChevronView extends View {
         private final Paint mPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Path mPath = new Path();
@@ -413,7 +448,6 @@ abstract class LoginShellBase implements LoginUiController.LoginRenderer {
             float oy = (h - s) * 0.5f;
             mPaint.setStrokeWidth(Math.max(2.2f, s * 0.105f));
 
-            // 视觉重心微右偏 0.02s 让圆内箭头看起来严格居中
             float xRight = ox + s * 0.62f;
             float xLeft = ox + s * 0.35f;
             float yTop = oy + s * 0.24f;

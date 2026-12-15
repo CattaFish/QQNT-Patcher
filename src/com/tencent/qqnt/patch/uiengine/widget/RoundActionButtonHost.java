@@ -2,11 +2,14 @@ package com.tencent.qqnt.patch.uiengine.widget;
 
 import android.animation.ValueAnimator;
 import android.content.Context;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffColorFilter;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.os.Handler;
@@ -22,11 +25,13 @@ import java.lang.reflect.Method;
 
 /**
  * 真·液态玻璃大圆主按钮：
- * - 实时折射正后方模糊高饱和背景 + 极细亮边 + 顶部镜面高光 + 矢量箭头 / 加载转圈
+ * - 全部光学与渐变参数由 UiTheme 驱动
+ * - 自定义图标按 76% 同心内圆居中裁切，四周保留均匀玻璃呼吸环、无方形棱角
  * - 按下必压到底 + 强过冲放大回弹 (PressMotion)
- * - 顶层透明真 QUIButton 保留原厂登录点击与风控触摸
  */
 public class RoundActionButtonHost extends FrameLayout {
+
+    private static final float ICON_INNER_RATIO = 0.76f;
 
     private final CircleVisualView mVisualView;
     private final Handler mHandler = new Handler(Looper.getMainLooper());
@@ -142,12 +147,17 @@ public class RoundActionButtonHost extends FrameLayout {
         private final Paint mEdgePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint mSpecularPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint mIconPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint mBitmapPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
         private final Path mClipPath = new Path();
+        private final Path mIconClipPath = new Path();
         private final Path mArrowPath = new Path();
         private final RectF mArcRect = new RectF();
+        private final RectF mIconDstRect = new RectF();
 
         private BackdropStageView mBackdrop;
-        private boolean mIsNight = false;
+        private Bitmap mCustomIconBmp;
+        private int mGlassTintColor = Color.argb(82, 20, 20, 24);
+        private int mSpecularColor = Color.argb(96, 255, 255, 255);
         private int mActiveStartColor = Color.argb(92, 90, 168, 255);
         private int mActiveEndColor = Color.argb(92, 136, 130, 255);
 
@@ -179,11 +189,21 @@ public class RoundActionButtonHost extends FrameLayout {
 
         void applyTheme(UiTheme theme) {
             if (theme == null) return;
-            mIsNight = theme.isNight;
-            mActiveStartColor = (theme.primaryStartColor & 0x00FFFFFF) | 0x58000000;
-            mActiveEndColor = (theme.primaryEndColor & 0x00FFFFFF) | 0x58000000;
-            mEdgePaint.setColor(mIsNight ? Color.argb(60, 255, 255, 255) : Color.argb(115, 255, 255, 255));
+            mGlassTintColor = theme.glassTintColor;
+            mSpecularColor = theme.glassSpecularColor;
+            mActiveStartColor = theme.primaryStartColor;
+            mActiveEndColor = theme.primaryEndColor;
+            mEdgePaint.setColor(theme.glassEdgeColor);
             mIconPaint.setColor(theme.primaryIconColor);
+
+            int displayPx = UiDsl.dp(getContext(), theme.actionBtnSizeDp);
+            mCustomIconBmp = theme.resolveIcon(getContext(), "ic_login_go", displayPx);
+            if (theme.tintCustomIcons) {
+                mBitmapPaint.setColorFilter(new PorterDuffColorFilter(theme.primaryIconColor, PorterDuff.Mode.SRC_IN));
+            } else {
+                mBitmapPaint.setColorFilter(null);
+            }
+
             updateShaders(getWidth(), getHeight());
             invalidate();
         }
@@ -223,9 +243,14 @@ public class RoundActionButtonHost extends FrameLayout {
         protected void onSizeChanged(int w, int h, int oldw, int oldh) {
             super.onSizeChanged(w, h, oldw, oldh);
             mClipPath.reset();
+            mIconClipPath.reset();
             if (w > 0 && h > 0) {
+                float cx = w * 0.5f;
+                float cy = h * 0.5f;
                 float r = Math.min(w, h) * 0.5f;
-                mClipPath.addCircle(w * 0.5f, h * 0.5f, r, Path.Direction.CW);
+                float innerR = Math.max(1f, r - mEdgePaint.getStrokeWidth() * 0.5f);
+                mClipPath.addCircle(cx, cy, r, Path.Direction.CW);
+                mIconClipPath.addCircle(cx, cy, innerR * ICON_INNER_RATIO, Path.Direction.CW);
             }
             updateShaders(w, h);
         }
@@ -237,10 +262,9 @@ public class RoundActionButtonHost extends FrameLayout {
                 mTintPaint.setColor(mActiveStartColor);
             } else {
                 mTintPaint.setShader(null);
-                mTintPaint.setColor(mIsNight ? Color.argb(82, 20, 20, 24) : Color.argb(42, 255, 255, 255));
+                mTintPaint.setColor(mGlassTintColor);
             }
-            int spec = mIsNight ? Color.argb(100, 255, 255, 255) : Color.argb(175, 255, 255, 255);
-            mSpecularPaint.setShader(new LinearGradient(0f, 0f, 0f, h * 0.38f, spec, 0x00FFFFFF, Shader.TileMode.CLAMP));
+            mSpecularPaint.setShader(new LinearGradient(0f, 0f, 0f, h * 0.36f, mSpecularColor, 0x00FFFFFF, Shader.TileMode.CLAMP));
         }
 
         @Override
@@ -249,7 +273,6 @@ public class RoundActionButtonHost extends FrameLayout {
             int h = getHeight();
             if (w <= 0 || h <= 0) return;
 
-            // 1. 真实背景模糊折射
             if (mBackdrop != null) {
                 mBackdrop.drawBlurredRegion(canvas, this, mClipPath);
             }
@@ -259,18 +282,29 @@ public class RoundActionButtonHost extends FrameLayout {
             float strokeW = mEdgePaint.getStrokeWidth();
             float radius = Math.min(w, h) * 0.5f - strokeW * 0.5f;
 
-            // 2. --glass-tint 与细亮边 + 顶部镜面高光
             canvas.drawCircle(cx, cy, radius, mTintPaint);
-            canvas.drawCircle(cx, cy, radius, mEdgePaint);
-            canvas.drawCircle(cx, cy, radius, mSpecularPaint);
-
-            mIconPaint.setAlpha(mActive ? 255 : 225);
 
             if (mLoading) {
+                mIconPaint.setAlpha(255);
                 float r = radius * 0.35f;
                 mArcRect.set(cx - r, cy - r, cx + r, cy + r);
                 canvas.drawArc(mArcRect, mSpinDeg, 260f, false, mIconPaint);
+            } else if (mCustomIconBmp != null && !mCustomIconBmp.isRecycled()) {
+                mBitmapPaint.setAlpha(mActive ? 255 : 220);
+                float bw = Math.max(1f, mCustomIconBmp.getWidth());
+                float bh = Math.max(1f, mCustomIconBmp.getHeight());
+                float box = radius * 2.0f * ICON_INNER_RATIO;
+                float scale = Math.min(box / bw, box / bh);
+                float dw = bw * scale;
+                float dh = bh * scale;
+                mIconDstRect.set(cx - dw * 0.5f, cy - dh * 0.5f, cx + dw * 0.5f, cy + dh * 0.5f);
+
+                int save = canvas.save();
+                canvas.clipPath(mIconClipPath);
+                canvas.drawBitmap(mCustomIconBmp, null, mIconDstRect, mBitmapPaint);
+                canvas.restoreToCount(save);
             } else {
+                mIconPaint.setAlpha(mActive ? 255 : 225);
                 float halfLine = radius * 0.28f;
                 float head = radius * 0.19f;
                 mArrowPath.reset();
@@ -281,6 +315,9 @@ public class RoundActionButtonHost extends FrameLayout {
                 mArrowPath.lineTo(cx + halfLine - head, cy + head);
                 canvas.drawPath(mArrowPath, mIconPaint);
             }
+
+            canvas.drawCircle(cx, cy, radius, mEdgePaint);
+            canvas.drawCircle(cx, cy, radius, mSpecularPaint);
         }
 
         @Override

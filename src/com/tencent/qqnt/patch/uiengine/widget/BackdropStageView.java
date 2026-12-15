@@ -20,6 +20,9 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 
 import com.tencent.qqnt.patch.AppContext;
+import com.tencent.qqnt.patch.uiengine.theme.ThemeAssetResolver;
+import com.tencent.qqnt.patch.uiengine.theme.ThemeBackdropCache;
+import com.tencent.qqnt.patch.uiengine.theme.ThemeManager;
 import com.tencent.qqnt.patch.uiengine.theme.UiTheme;
 import com.tencent.qqnt.patch.util.PLog;
 import com.tencent.qqnt.patch.util.PatchAssetHelper;
@@ -33,15 +36,15 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * 横竖屏自适应背景舞台 + 真液态玻璃模糊底图引擎：
- * 离屏一次性生成 saturate(160%) + StackBlur 背景小图，供所有前景玻璃组件 60fps 零卡顿实时折射。
+ * 通用场景背景舞台 + 全局缓存液态玻璃模糊引擎：
+ * - 按 sceneKey (login / chat / main / ...) 自动匹配横竖屏背景
+ * - 模糊半径与饱和度直接由 UiTheme 驱动
+ * - 接入 ThemeBackdropCache，跨页面/转屏 0ms 命中秒出不闪烁
  */
 public class BackdropStageView extends FrameLayout {
 
     private static final String TAG = "BackdropStage";
     private static final int BLUR_BUFFER_MAX_SIDE = 240;
-    private static final int BLUR_RADIUS = 5;          // 缩略图半径 5 ≈ 全屏 CSS blur(14px)
-    private static final float BLUR_SATURATION = 1.60f; // 对应 CSS saturate(160%)
 
     private static final ExecutorService sImgPool = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "ZzzUi-Backdrop");
@@ -49,6 +52,7 @@ public class BackdropStageView extends FrameLayout {
         return t;
     });
 
+    private final String mSceneKey;
     private final ImageView mBgImageView;
     private final View mScrimView;
     private final Paint mBlurDrawPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
@@ -66,7 +70,12 @@ public class BackdropStageView extends FrameLayout {
     private volatile Bitmap mBlurredBitmap = null;
 
     public BackdropStageView(Context context) {
+        this(context, "login");
+    }
+
+    public BackdropStageView(Context context, String sceneKey) {
         super(context);
+        this.mSceneKey = (sceneKey == null || sceneKey.trim().isEmpty()) ? "login" : sceneKey.trim();
         mStageW = context.getResources().getDisplayMetrics().widthPixels;
         mStageH = context.getResources().getDisplayMetrics().heightPixels;
         mIsLandscape = mStageW > mStageH;
@@ -118,9 +127,6 @@ public class BackdropStageView extends FrameLayout {
         }
     }
 
-    /**
-     * 将 targetView 正后方对应的模糊高饱和背景绘制到 targetView 的本地 Canvas（已自动对齐 ScrollView 滚动且抗缩放抖动）
-     */
     public boolean drawBlurredRegion(Canvas canvas, View targetView, Path clipPath) {
         Bitmap blurBmp = mBlurredBitmap;
         if (blurBmp == null || blurBmp.isRecycled() || targetView == null) return false;
@@ -178,104 +184,83 @@ public class BackdropStageView extends FrameLayout {
 
         final int targetStageW = Math.max(1, getWidth() > 0 ? getWidth() : mStageW);
         final int targetStageH = Math.max(1, getHeight() > 0 ? getHeight() : mStageH);
+        final Context appCtx = getContext().getApplicationContext();
 
-        final File targetFile;
-        final String targetAsset;
-        if (mIsLandscape) {
-            targetFile = (theme.loginLandscapeFile != null && theme.loginLandscapeFile.isFile())
-                    ? theme.loginLandscapeFile
-                    : theme.loginPortraitFile;
-            targetAsset = (theme.loginLandscapeAsset != null && !theme.loginLandscapeAsset.isEmpty())
-                    ? theme.loginLandscapeAsset
-                    : theme.loginPortraitAsset;
-        } else {
-            targetFile = (theme.loginPortraitFile != null && theme.loginPortraitFile.isFile())
-                    ? theme.loginPortraitFile
-                    : theme.loginLandscapeFile;
-            targetAsset = (theme.loginPortraitAsset != null && !theme.loginPortraitAsset.isEmpty())
-                    ? theme.loginPortraitAsset
-                    : theme.loginLandscapeAsset;
-        }
+        final ThemeAssetResolver.BgSource src = theme.resolveBackground(appCtx, mSceneKey, mIsLandscape);
+        final String srcKey = (src != null)
+                ? src.cacheKey
+                : ("grad:" + theme.bgTopColor + ":" + theme.bgMidColor + ":" + theme.bgBottomColor);
 
-        final String key;
-        if (targetFile != null && targetFile.isFile()) {
-            key = "file:" + targetFile.getAbsolutePath() + "@" + targetFile.lastModified() + "@" + targetStageW + "x" + targetStageH;
-        } else if (targetAsset != null && !targetAsset.isEmpty()) {
-            key = "asset:" + targetAsset + "@" + targetStageW + "x" + targetStageH;
-        } else {
-            key = "grad:" + theme.bgTopColor + ":" + theme.bgMidColor + ":" + theme.bgBottomColor + "@" + targetStageW + "x" + targetStageH;
-        }
+        final String cacheKey = "v" + ThemeManager.getVersion()
+                + "|" + mSceneKey
+                + "|" + srcKey
+                + "|r" + theme.glassBlurRadius
+                + "|s" + Math.round(theme.glassSaturation * 100f)
+                + "|" + targetStageW + "x" + targetStageH;
 
-        if (key.equals(mLoadedKey) && mBlurredBitmap != null && !mBlurredBitmap.isRecycled()) {
+        if (cacheKey.equals(mLoadedKey) && mBlurredBitmap != null && !mBlurredBitmap.isRecycled()) {
             return;
         }
-        mLoadedKey = key;
+        mLoadedKey = cacheKey;
 
-        final boolean hasImg = (targetFile != null && targetFile.isFile())
-                || (targetAsset != null && !targetAsset.isEmpty());
-        mScrimView.setVisibility(hasImg ? View.VISIBLE : View.GONE);
+        // 1. 先查全局缓存，命中则 0ms 秒出，零闪烁
+        ThemeBackdropCache.BackdropPair cached = ThemeBackdropCache.get(cacheKey);
+        if (cached != null) {
+            applyLoadedPair(cached.fullBitmap, cached.blurredBitmap);
+            return;
+        }
 
-        final Context appCtx = getContext().getApplicationContext();
+        // 2. 未命中则异步解码并存入全局缓存
         final UiTheme snapTheme = theme;
         sImgPool.execute(() -> {
             Bitmap fullBmp = null;
-            if (targetFile != null && targetFile.isFile()) {
-                fullBmp = decodeSampledFile(targetFile, 1920);
-            } else if (targetAsset != null && !targetAsset.isEmpty()) {
-                fullBmp = decodeSampledAsset(appCtx, targetAsset, 1920);
+            if (src != null) {
+                if (src.isFile()) {
+                    fullBmp = decodeSampledFile(src.file, 1920);
+                } else if (src.isAsset()) {
+                    fullBmp = decodeSampledAsset(appCtx, src.assetPath, 1920);
+                }
             }
 
             Bitmap blurBmp = buildBlurredBackdrop(fullBmp, snapTheme, targetStageW, targetStageH);
+            if (blurBmp != null) {
+                ThemeBackdropCache.put(cacheKey, fullBmp, blurBmp);
+            }
 
             final Bitmap finalFull = fullBmp;
             final Bitmap finalBlur = blurBmp;
             AppContext.runOnUIThread(() -> {
-                if (!key.equals(mLoadedKey)) {
-                    if (finalFull != null && !finalFull.isRecycled()) finalFull.recycle();
-                    if (finalBlur != null && !finalBlur.isRecycled()) finalBlur.recycle();
-                    return;
-                }
-
-                Bitmap oldFull = mCurrentBitmap;
-                mCurrentBitmap = finalFull;
-                if (finalFull != null) {
-                    mBgImageView.setImageBitmap(finalFull);
-                    mBgImageView.setVisibility(View.VISIBLE);
-                    mScrimView.setVisibility(View.VISIBLE);
-                } else {
-                    mBgImageView.setImageDrawable(null);
-                    mBgImageView.setVisibility(View.GONE);
-                    mScrimView.setVisibility(View.GONE);
-                }
-                if (oldFull != null && oldFull != finalFull && !oldFull.isRecycled()) {
-                    oldFull.recycle();
-                }
-
-                Bitmap oldBlur = mBlurredBitmap;
-                mBlurredBitmap = finalBlur;
-                if (oldBlur != null && oldBlur != finalBlur && !oldBlur.isRecycled()) {
-                    oldBlur.recycle();
-                }
-
-                for (Runnable r : mBlurListeners) {
-                    try { r.run(); } catch (Throwable ignored) {}
-                }
+                if (!cacheKey.equals(mLoadedKey)) return;
+                applyLoadedPair(finalFull, finalBlur);
             });
         });
+    }
+
+    private void applyLoadedPair(Bitmap fullBmp, Bitmap blurBmp) {
+        mCurrentBitmap = fullBmp;
+        if (fullBmp != null && !fullBmp.isRecycled()) {
+            mBgImageView.setImageBitmap(fullBmp);
+            mBgImageView.setVisibility(View.VISIBLE);
+            mScrimView.setVisibility(View.VISIBLE);
+        } else {
+            mBgImageView.setImageDrawable(null);
+            mBgImageView.setVisibility(View.GONE);
+            mScrimView.setVisibility(View.GONE);
+        }
+        mBlurredBitmap = blurBmp;
+
+        for (Runnable r : mBlurListeners) {
+            try { r.run(); } catch (Throwable ignored) {}
+        }
     }
 
     public void release() {
         mLoadedKey = "";
         mBlurListeners.clear();
         mBgImageView.setImageDrawable(null);
-        if (mCurrentBitmap != null && !mCurrentBitmap.isRecycled()) {
-            mCurrentBitmap.recycle();
-            mCurrentBitmap = null;
-        }
-        if (mBlurredBitmap != null && !mBlurredBitmap.isRecycled()) {
-            mBlurredBitmap.recycle();
-            mBlurredBitmap = null;
-        }
+        // Bitmap 由 ThemeBackdropCache 托管共享，这里仅解绑引用，不调用 recycle()
+        mCurrentBitmap = null;
+        mBlurredBitmap = null;
     }
 
     private static Bitmap buildBlurredBackdrop(Bitmap srcBmp, UiTheme theme, int stageW, int stageH) {
@@ -295,7 +280,6 @@ public class BackdropStageView extends FrameLayout {
             Canvas c = new Canvas(out);
 
             if (srcBmp != null && !srcBmp.isRecycled()) {
-                // 按 CENTER_CROP 裁绘到目标画布，同时应用 saturate(160%)
                 float scale = Math.max(bw / (float) srcBmp.getWidth(), bh / (float) srcBmp.getHeight());
                 float drawW = srcBmp.getWidth() * scale;
                 float drawH = srcBmp.getHeight() * scale;
@@ -304,11 +288,10 @@ public class BackdropStageView extends FrameLayout {
 
                 Paint satPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
                 ColorMatrix cm = new ColorMatrix();
-                cm.setSaturation(BLUR_SATURATION);
+                cm.setSaturation(theme.glassSaturation);
                 satPaint.setColorFilter(new ColorMatrixColorFilter(cm));
                 c.drawBitmap(srcBmp, null, new RectF(left, top, left + drawW, top + drawH), satPaint);
 
-                // 同步叠加 scrim 渐变层，让模糊玻璃与背景色调自然衔接
                 Paint scrimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
                 scrimPaint.setShader(new LinearGradient(0f, 0f, 0f, bh, theme.scrimTopColor, theme.scrimBottomColor, Shader.TileMode.CLAMP));
                 c.drawRect(0f, 0f, bw, bh, scrimPaint);
@@ -321,7 +304,9 @@ public class BackdropStageView extends FrameLayout {
                 c.drawRect(0f, 0f, bw, bh, gp);
             }
 
-            stackBlurInPlace(out, BLUR_RADIUS);
+            if (theme.glassBlurRadius > 0) {
+                stackBlurInPlace(out, theme.glassBlurRadius);
+            }
             return out;
         } catch (Throwable t) {
             PLog.w(TAG, "生成液态玻璃模糊底图异常: " + t.getMessage());
@@ -329,9 +314,6 @@ public class BackdropStageView extends FrameLayout {
         }
     }
 
-    /**
-     * 轻量纯 Java StackBlur（Mario Klingemann 经典算法，小图 240px 耗时 < 4ms）
-     */
     private static void stackBlurInPlace(Bitmap bitmap, int radius) {
         if (radius < 1) return;
         int w = bitmap.getWidth();
@@ -352,9 +334,7 @@ public class BackdropStageView extends FrameLayout {
         int divsum = (div + 1) >> 1;
         divsum *= divsum;
         int[] dv = new int[256 * divsum];
-        for (int i = 0; i < dv.length; i++) {
-            dv[i] = i / divsum;
-        }
+        for (int i = 0; i < dv.length; i++) dv[i] = i / divsum;
 
         int[][] stack = new int[div][3];
         int r1 = radius + 1;
@@ -372,33 +352,21 @@ public class BackdropStageView extends FrameLayout {
                 sir[1] = (p >> 8) & 0xFF;
                 sir[2] = p & 0xFF;
                 int rbs = r1 - Math.abs(i);
-                rsum += sir[0] * rbs;
-                gsum += sir[1] * rbs;
-                bsum += sir[2] * rbs;
-                if (i > 0) {
-                    rinsum += sir[0]; ginsum += sir[1]; binsum += sir[2];
-                } else {
-                    routsum += sir[0]; goutsum += sir[1]; boutsum += sir[2];
-                }
+                rsum += sir[0] * rbs; gsum += sir[1] * rbs; bsum += sir[2] * rbs;
+                if (i > 0) { rinsum += sir[0]; ginsum += sir[1]; binsum += sir[2]; }
+                else { routsum += sir[0]; goutsum += sir[1]; boutsum += sir[2]; }
             }
 
             int stackpointer = radius;
             for (int x = 0; x < w; x++) {
-                r[yi] = dv[rsum];
-                g[yi] = dv[gsum];
-                b[yi] = dv[bsum];
-
+                r[yi] = dv[rsum]; g[yi] = dv[gsum]; b[yi] = dv[bsum];
                 rsum -= routsum; gsum -= goutsum; bsum -= boutsum;
-                int stackstart = stackpointer - radius + div;
-                int[] sir = stack[stackstart % div];
+                int[] sir = stack[(stackpointer - radius + div) % div];
                 routsum -= sir[0]; goutsum -= sir[1]; boutsum -= sir[2];
 
                 if (y == 0) vmin[x] = Math.min(x + radius + 1, wm);
                 int p = pix[yw + vmin[x]];
-                sir[0] = (p >> 16) & 0xFF;
-                sir[1] = (p >> 8) & 0xFF;
-                sir[2] = p & 0xFF;
-
+                sir[0] = (p >> 16) & 0xFF; sir[1] = (p >> 8) & 0xFF; sir[2] = p & 0xFF;
                 rinsum += sir[0]; ginsum += sir[1]; binsum += sir[2];
                 rsum += rinsum; gsum += ginsum; bsum += binsum;
 
@@ -423,11 +391,8 @@ public class BackdropStageView extends FrameLayout {
                 sir[0] = r[yi]; sir[1] = g[yi]; sir[2] = b[yi];
                 int rbs = r1 - Math.abs(i);
                 rsum += r[yi] * rbs; gsum += g[yi] * rbs; bsum += b[yi] * rbs;
-                if (i > 0) {
-                    rinsum += sir[0]; ginsum += sir[1]; binsum += sir[2];
-                } else {
-                    routsum += sir[0]; goutsum += sir[1]; boutsum += sir[2];
-                }
+                if (i > 0) { rinsum += sir[0]; ginsum += sir[1]; binsum += sir[2]; }
+                else { routsum += sir[0]; goutsum += sir[1]; boutsum += sir[2]; }
                 if (i < hm) yp += w;
             }
 
@@ -436,15 +401,12 @@ public class BackdropStageView extends FrameLayout {
             for (int y = 0; y < h; y++) {
                 pix[yi] = (0xFF000000) | (dv[rsum] << 16) | (dv[gsum] << 8) | dv[bsum];
                 rsum -= routsum; gsum -= goutsum; bsum -= boutsum;
-
-                int stackstart = stackpointer - radius + div;
-                int[] sir = stack[stackstart % div];
+                int[] sir = stack[(stackpointer - radius + div) % div];
                 routsum -= sir[0]; goutsum -= sir[1]; boutsum -= sir[2];
 
                 if (x == 0) vmin[y] = Math.min(y + r1, hm) * w;
                 int p = x + vmin[y];
                 sir[0] = r[p]; sir[1] = g[p]; sir[2] = b[p];
-
                 rinsum += sir[0]; ginsum += sir[1]; binsum += sir[2];
                 rsum += rinsum; gsum += ginsum; bsum += binsum;
 
@@ -502,9 +464,7 @@ public class BackdropStageView extends FrameLayout {
 
     private static int calcInSampleSize(int w, int h, int maxSide) {
         int inSample = 1;
-        while ((w / inSample) > maxSide || (h / inSample) > maxSide) {
-            inSample *= 2;
-        }
+        while ((w / inSample) > maxSide || (h / inSample) > maxSide) inSample *= 2;
         return inSample;
     }
 }
