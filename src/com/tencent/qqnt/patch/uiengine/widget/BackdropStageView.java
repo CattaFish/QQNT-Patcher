@@ -226,7 +226,7 @@ public class BackdropStageView extends FrameLayout {
 
             Bitmap blurBmp = buildBlurredBackdrop(fullBmp, snapTheme, targetStageW, targetStageH);
             if (blurBmp != null) {
-                ThemeBackdropCache.put(cacheKey, fullBmp, blurBmp);
+                ThemeBackdropCache.put(cacheKey, mSceneKey, targetStageW > targetStageH, fullBmp, blurBmp);
             }
 
             final Bitmap finalFull = fullBmp;

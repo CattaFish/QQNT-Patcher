@@ -2,6 +2,7 @@ package com.tencent.qqnt.patch.modules.misc;
 
 import android.app.Activity;
 import android.content.Context;
+import android.view.View;
 
 import com.tencent.qqnt.patch.AppContext;
 import com.tencent.qqnt.patch.IPatchModule;
@@ -9,6 +10,7 @@ import com.tencent.qqnt.patch.PatchBootstrap;
 import com.tencent.qqnt.patch.config.ConfigManager;
 import com.tencent.qqnt.patch.ui.NativeSettingHelper;
 import com.tencent.qqnt.patch.ui.SettingDialogBuilder;
+import com.tencent.qqnt.patch.uiengine.login.LoginDialogDecorator;
 import com.tencent.qqnt.patch.uiengine.login.LoginUiController;
 import com.tencent.qqnt.patch.uiengine.theme.ThemeManager;
 import com.tencent.qqnt.patch.util.ToastHelper;
@@ -102,13 +104,13 @@ public class CustomUiModule implements IPatchModule {
 
         dlg.addTip("[外部主题目录] " + dirPath + " (点击复制)\n"
                 + "背景图：bg_login_portrait.jpg / bg_login_landscape.jpg (或 bg_global_*)\n"
-                + "自定义图标：icons/ 下放 ic_back / ic_login_go / ic_phone / ic_register / ic_zzz.png", v -> {
+                + "自定义图标：icons/ 下放 ic_back / ic_login_go / ic_phone / ic_account / ic_register / ic_zzz.png", v -> {
             if (UiUtils.copyToClipboard(activity, "zzz_themes_dir", dirPath)) {
                 ToastHelper.show(activity, "已复制主题目录路径");
             }
         });
 
-        dlg.addSwitch("登录页新样式", "覆盖账号密码登录页与快捷重登页", loginEnabled[0], checked -> loginEnabled[0] = checked);
+        dlg.addSwitch("登录页新样式", "覆盖登录、注册页及帮助弹窗", loginEnabled[0], checked -> loginEnabled[0] = checked);
         dlg.addRadioCards(cards, initialIdx, idx -> selectedIdx[0] = idx);
 
         dlg.setNeutralButton("生成示例主题", d -> {
@@ -145,12 +147,17 @@ public class CustomUiModule implements IPatchModule {
     }
 
     // =========================================================================
-    // Smali 薄转发入口 (由 BaseLoginFragment 生命周期调用)
+    // Smali 薄转发入口
     // =========================================================================
 
     public static void onLoginFragmentViewCreated(Object fragment) {
         PatchBootstrap.ensureStarted();
         LoginUiController.onViewCreated(fragment);
+    }
+
+    public static void onFragmentCreateView(Object fragment, View rootView) {
+        PatchBootstrap.ensureStarted();
+        LoginUiController.onFragmentCreateView(fragment, rootView);
     }
 
     public static void onLoginFragmentResume(Object fragment) {
@@ -168,5 +175,10 @@ public class CustomUiModule implements IPatchModule {
 
     public static void onLoginFragmentThemeChanged(Object fragment) {
         LoginUiController.onThemeChanged(fragment);
+    }
+
+    public static void onDialogCreated(Object dialog) {
+        PatchBootstrap.ensureStarted();
+        LoginDialogDecorator.onDialogCreated(dialog);
     }
 }

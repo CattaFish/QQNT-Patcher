@@ -31,15 +31,19 @@ import com.tencent.qqnt.patch.uiengine.widget.LoginBottomBarView;
 import com.tencent.qqnt.patch.uiengine.widget.PressMotion;
 import com.tencent.qqnt.patch.uiengine.widget.RoundActionButtonHost;
 import com.tencent.qqnt.patch.uiengine.widget.UiDsl;
+import com.tencent.qqnt.patch.util.PLog;
 
 /**
- * 所有登录子页共享的基础骨架：
+ * 所有登录与注册子页共享的基础骨架：
  * - 接入场景背景舞台 (scene="login") + 全局模糊缓存
+ * - 自适应 RelativeLayout / FrameLayout / LinearLayout / ScrollView 等各类根容器
  * - 液态玻璃参数、圆角、按钮尺寸与自定义图标全部由 UiTheme 驱动
  * - 顶部栏支持左侧返回圆键与右侧可选辅助胶囊按钮
- * - 底部系统三大金刚全透明沉浸（退出/关闭时无损还原）
+ * - 底部系统三大金刚与状态栏沉浸（退出/关闭时无损还原）
  */
 abstract class LoginShellBase implements LoginUiController.LoginRenderer {
+
+    private static final String TAG = "LoginShellBase";
 
     private final String mShellTag;
     protected final ViewSnapshot mSnapshot = new ViewSnapshot();
@@ -53,6 +57,7 @@ abstract class LoginShellBase implements LoginUiController.LoginRenderer {
     protected LinearLayout mCardContainer;
     protected RoundActionButtonHost mRoundBtn;
     protected LoginBottomBarView mBottomBar;
+    protected View mCustomBottomView;
 
     private FrameLayout mBackCircleBtn;
     private ImageView mBackCustomIv;
@@ -64,6 +69,7 @@ abstract class LoginShellBase implements LoginUiController.LoginRenderer {
     private int mOrigStatusBarColor = Color.TRANSPARENT;
     private int mOrigSysUiFlags = 0;
     private boolean mOrigNavContrastEnforced = true;
+    private Runnable mOnWindowFocusRegained;
 
     protected boolean mAttached = false;
     private boolean mLastLandscape = false;
@@ -85,6 +91,11 @@ abstract class LoginShellBase implements LoginUiController.LoginRenderer {
     protected abstract void onApplyChildTheme(Context ctx, UiTheme theme);
     protected void onResumeChild() {}
     protected void onDetachChild() {}
+    protected View buildCustomBottomView(Context ctx, UiTheme theme) { return null; }
+
+    final void setWindowFocusCallback(Runnable r) {
+        this.mOnWindowFocusRegained = r;
+    }
 
     @Override
     public final boolean attach(Object fragment, View rootView, Activity activity, UiTheme theme, Runnable onSwitchOriginal) {
@@ -98,18 +109,34 @@ abstract class LoginShellBase implements LoginUiController.LoginRenderer {
             return false;
         }
 
+        mSnapshot.recordStyleOnly(mRootView);
+        mRootView.setPadding(0, 0, 0, 0);
+
+        boolean isLinearRoot = mRootView instanceof LinearLayout;
+        boolean isScrollRoot = (mRootView instanceof ScrollView)
+                || mRootView.getClass().getName().endsWith("ScrollView");
+        int hideVis = (isLinearRoot || isScrollRoot) ? View.GONE : View.INVISIBLE;
+
         for (int i = 0; i < mRootView.getChildCount(); i++) {
             View child = mRootView.getChildAt(i);
             if (child == null || mShellTag.equals(child.getTag())) continue;
             mSnapshot.recordStyleOnly(child);
-            child.setVisibility(View.INVISIBLE);
+            child.setVisibility(hideVis);
         }
 
         Context ctx = mRootView.getContext();
         int statusH = UiDsl.getStatusBarHeight(ctx);
         int navH = UiDsl.getNavigationBarHeight(ctx);
 
-        mShellRoot = new FrameLayout(ctx);
+        mShellRoot = new FrameLayout(ctx) {
+            @Override
+            public void onWindowFocusChanged(boolean hasWindowFocus) {
+                super.onWindowFocusChanged(hasWindowFocus);
+                if (hasWindowFocus && mAttached && mOnWindowFocusRegained != null) {
+                    mOnWindowFocusRegained.run();
+                }
+            }
+        };
         mShellRoot.setTag(mShellTag);
         mShellRoot.setClickable(true);
         mShellRoot.setFocusable(true);
@@ -172,6 +199,12 @@ abstract class LoginShellBase implements LoginUiController.LoginRenderer {
             mBottomBar.bindNativeActionsView(nativeBottom, theme);
             mPageColumn.addView(mBottomBar, UiDsl.linearLp(
                     ctx, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 8f, 0f));
+        } else {
+            mCustomBottomView = buildCustomBottomView(ctx, theme);
+            if (mCustomBottomView != null) {
+                mPageColumn.addView(mCustomBottomView, UiDsl.linearLp(
+                        ctx, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 8f, 0f));
+            }
         }
 
         scrollView.addView(mPageColumn, new FrameLayout.LayoutParams(
@@ -184,8 +217,32 @@ abstract class LoginShellBase implements LoginUiController.LoginRenderer {
             mShellRoot.addView(topBar);
         }
 
-        mRootView.addView(mShellRoot, new ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        if (isScrollRoot) {
+            if (mRootView instanceof ScrollView) {
+                final ScrollView sv = (ScrollView) mRootView;
+                final boolean origFill = sv.isFillViewport();
+                sv.setFillViewport(true);
+                mSnapshot.addCleanup(() -> sv.setFillViewport(origFill));
+            }
+            FrameLayout wrapper = new FrameLayout(ctx);
+            for (int i = mRootView.getChildCount() - 1; i >= 0; i--) {
+                View orig = mRootView.getChildAt(i);
+                if (orig != null) {
+                    mSnapshot.moveTo(orig, wrapper, null);
+                }
+            }
+            wrapper.addView(mShellRoot, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            mRootView.addView(wrapper, new ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            mSnapshot.addCleanup(() -> mRootView.removeView(wrapper));
+        } else if (isLinearRoot) {
+            mRootView.addView(mShellRoot, 0, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        } else {
+            mRootView.addView(mShellRoot, new ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        }
 
         View.OnLayoutChangeListener layoutListener = (v, l, t, r, b, ol, ot, or, ob) -> {
             int w = r - l;
@@ -297,6 +354,18 @@ abstract class LoginShellBase implements LoginUiController.LoginRenderer {
         if (mBottomBar != null) mBottomBar.refreshGlass();
         if (mBackCircleBtn != null) mBackCircleBtn.invalidate();
         if (mTopRightGlassBtn != null) mTopRightGlassBtn.invalidate();
+        invalidateViewTree(mCustomBottomView);
+    }
+
+    private static void invalidateViewTree(View v) {
+        if (v == null) return;
+        v.invalidate();
+        if (v instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) v;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                invalidateViewTree(vg.getChildAt(i));
+            }
+        }
     }
 
     @Override
@@ -328,6 +397,8 @@ abstract class LoginShellBase implements LoginUiController.LoginRenderer {
         mBackCustomIv = null;
         mBackIconView = null;
         mTopRightGlassBtn = null;
+        mCustomBottomView = null;
+        mOnWindowFocusRegained = null;
         mActivity = null;
     }
 
@@ -366,6 +437,13 @@ abstract class LoginShellBase implements LoginUiController.LoginRenderer {
                     | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
 
             boolean useDarkIcons = theme != null && !theme.isNight;
+            if (Build.VERSION.SDK_INT >= 23) {
+                if (useDarkIcons) {
+                    flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                } else {
+                    flags &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                }
+            }
             if (useDarkIcons) {
                 flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
             } else {
@@ -432,7 +510,9 @@ abstract class LoginShellBase implements LoginUiController.LoginRenderer {
             mBackCircleBtn.setOnClickListener(v -> {
                 try {
                     nativeBack.performClick();
-                } catch (Throwable ignored) {
+                } catch (Throwable t) {
+                    PLog.e(TAG, "返回按钮透传异常", t);
+                    if (t instanceof Error) throw (Error) t;
                     activity.onBackPressed();
                 }
             });
@@ -455,7 +535,10 @@ abstract class LoginShellBase implements LoginUiController.LoginRenderer {
             mTopRightGlassBtn.setOnClickListener(v -> {
                 try {
                     nativeRight.performClick();
-                } catch (Throwable ignored) {}
+                } catch (Throwable t) {
+                    PLog.e(TAG, "顶部右侧辅助按钮透传异常", t);
+                    if (t instanceof Error) throw (Error) t;
+                }
             });
 
             FrameLayout.LayoutParams rlp = new FrameLayout.LayoutParams(
@@ -535,6 +618,15 @@ abstract class LoginShellBase implements LoginUiController.LoginRenderer {
             if (blp.width != targetBarW) {
                 blp.width = targetBarW;
                 mBottomBar.setLayoutParams(blp);
+            }
+        }
+
+        if (mCustomBottomView != null && mCustomBottomView.getLayoutParams() != null) {
+            ViewGroup.LayoutParams clp = mCustomBottomView.getLayoutParams();
+            int targetBarW = landscape ? cardW : Math.min(w - sidePad * 2, UiDsl.dp(ctx, 380f));
+            if (clp.width != targetBarW) {
+                clp.width = targetBarW;
+                mCustomBottomView.setLayoutParams(clp);
             }
         }
 

@@ -19,7 +19,7 @@ import java.util.Map;
 import java.util.WeakHashMap;
 
 /**
- * 登录页 UI 生命周期调度器：
+ * 登录与注册页 UI 生命周期调度器：
  * - 支持免重启热切换（开/关/换主题/日夜切换）
  * - 支持临时切回原版（单页逃生舱）
  * - 自动暂停/恢复 BaseLoginFragment 的 QUIPolarLightView 极光动画
@@ -56,6 +56,17 @@ public final class LoginUiController {
         View rootView = resolveFragmentView(fragment);
         if (rootView == null) return;
 
+        PageState st = getOrCreateState(fragment);
+        st.rootViewRef = new WeakReference<>(rootView);
+        st.retryCount = 0;
+        syncPage(fragment, st, true);
+    }
+
+    /**
+     * 专供未重写 onViewCreated 的独立 Fragment（如注册流程页）在 onCreateView 返回前直接挂载
+     */
+    public static void onFragmentCreateView(Object fragment, View rootView) {
+        if (fragment == null || rootView == null || !isSupportedFragment(fragment)) return;
         PageState st = getOrCreateState(fragment);
         st.rootViewRef = new WeakReference<>(rootView);
         st.retryCount = 0;
@@ -114,7 +125,7 @@ public final class LoginUiController {
                 try {
                     st.renderer.detach();
                 } catch (Throwable t) {
-                    PLog.w(TAG, "恢复原版登录页异常: " + t.getMessage());
+                    PLog.w(TAG, "恢复原版页面异常: " + t.getMessage());
                 }
                 st.renderer = null;
                 setPolarLightPaused(fragment, false);
@@ -156,7 +167,7 @@ public final class LoginUiController {
         try {
             ok = renderer.attach(fragment, rootView, activity, theme, switchOriginal);
         } catch (Throwable t) {
-            PLog.e(TAG, "挂载实验性登录页异常，自动回退原版", t);
+            PLog.e(TAG, "挂载实验性界面异常，自动回退原版", t);
             try { renderer.detach(); } catch (Throwable ignored) {}
             ok = false;
         }
@@ -165,6 +176,9 @@ public final class LoginUiController {
             st.renderer = renderer;
             st.appliedThemeVersion = curVer;
             st.appliedNight = curNight;
+            if (renderer instanceof LoginShellBase) {
+                ((LoginShellBase) renderer).setWindowFocusCallback(() -> syncPage(fragment, st, false));
+            }
             setPolarLightPaused(fragment, true);
         } else if (allowPostRetry && st.retryCount < MAX_RETRY_FRAMES) {
             st.retryCount++;
@@ -189,7 +203,9 @@ public final class LoginUiController {
         String name = fragment.getClass().getName();
         return name.endsWith(".AccountLoginFragment")
                 || name.endsWith(".ReLoginFragment")
-                || name.endsWith(".PhoneNumLoginFragment");
+                || name.endsWith(".PhoneNumLoginFragment")
+                || name.endsWith(".RegisterPhoneNumFragment")
+                || name.endsWith(".GatewayRegisterFragment");
     }
 
     private static LoginRenderer createRenderer(Object fragment) {
@@ -202,6 +218,12 @@ public final class LoginUiController {
         }
         if (name.endsWith(".PhoneNumLoginFragment")) {
             return new PhoneNumLoginRenderer();
+        }
+        if (name.endsWith(".RegisterPhoneNumFragment")) {
+            return new RegisterPhoneNumRenderer();
+        }
+        if (name.endsWith(".GatewayRegisterFragment")) {
+            return new GatewayRegisterRenderer();
         }
         return null;
     }
