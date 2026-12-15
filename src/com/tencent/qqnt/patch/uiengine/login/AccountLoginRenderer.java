@@ -16,7 +16,6 @@ import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.RelativeLayout;
 import android.widget.TextView;
 
 import com.tencent.qqnt.patch.uiengine.theme.UiTheme;
@@ -147,7 +146,6 @@ final class AccountLoginRenderer extends LoginShellBase {
 
     @Override
     protected void populateCard(Context ctx, LinearLayout card, UiTheme theme) {
-        // 账号输入框
         mAccountBox = new FrameLayout(ctx);
         mAccountBox.setPadding(UiDsl.dp(ctx, 6f), 0, UiDsl.dp(ctx, 6f), 0);
         card.addView(mAccountBox, UiDsl.linearLp(ctx, ViewGroup.LayoutParams.MATCH_PARENT, UiDsl.dp(ctx, 50f), 0f, 12f));
@@ -161,10 +159,8 @@ final class AccountLoginRenderer extends LoginShellBase {
         mNativeAccountEt.setBackground(null);
         normalizeEditTextVerticalCenter(mNativeAccountEt);
 
-        // 彻底隐藏输入框左侧原生小头像（即使原生 f(true, uin) 触发也不会闪现）
         suppressDropdownAvatar();
 
-        // 密码输入框
         mPwdBox = new FrameLayout(ctx);
         mPwdBox.setPadding(UiDsl.dp(ctx, 6f), 0, UiDsl.dp(ctx, 6f), 0);
         card.addView(mPwdBox, UiDsl.linearLp(ctx, ViewGroup.LayoutParams.MATCH_PARENT, UiDsl.dp(ctx, 50f), 0f, 8f));
@@ -185,7 +181,6 @@ final class AccountLoginRenderer extends LoginShellBase {
         mNativePwdEt.setVisibility(View.VISIBLE);
         normalizeEditTextVerticalCenter(mNativePwdEt);
 
-        // 忘记密码
         if (mNativeForgotTv != null && mNativeForgotTv.getVisibility() == View.VISIBLE) {
             LinearLayout forgotRow = new LinearLayout(ctx);
             forgotRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -201,14 +196,12 @@ final class AccountLoginRenderer extends LoginShellBase {
             card.addView(forgotRow, UiDsl.linearLp(ctx, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 2f, 2f));
         }
 
-        // 隐私协议行
         if (mNativePrivacyRow != null) {
             mSnapshot.moveTo(mNativePrivacyRow, card,
                     UiDsl.linearLp(ctx, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 8f, 2f));
             mNativePrivacyRow.setVisibility(View.VISIBLE);
         }
 
-        // 账号框监听：同步登录按钮态 + 自动获取对应 QQ 头像 + 确保左侧小头像持续隐藏
         TextWatcher accountWatcher = new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
@@ -235,10 +228,10 @@ final class AccountLoginRenderer extends LoginShellBase {
             mAvatarRing.setBackground(UiDsl.roundedRect(ctx, Color.TRANSPARENT, 999f, theme.primaryStrokeColor, 1.5f));
         }
         if (mAccountBox != null) {
-            mAccountBox.setBackground(UiDsl.roundedRect(ctx, theme.inputBgColor, 16f, theme.inputStrokeColor, 1f));
+            mAccountBox.setBackground(UiDsl.roundedRect(ctx, theme.inputBgColor, theme.inputRadiusDp, theme.inputStrokeColor, 1f));
         }
         if (mPwdBox != null) {
-            mPwdBox.setBackground(UiDsl.roundedRect(ctx, theme.inputBgColor, 16f, theme.inputStrokeColor, 1f));
+            mPwdBox.setBackground(UiDsl.roundedRect(ctx, theme.inputBgColor, theme.inputRadiusDp, theme.inputStrokeColor, 1f));
         }
         if (mNativeAccountEt != null) {
             mNativeAccountEt.setTextColor(theme.textPrimary);
@@ -254,7 +247,6 @@ final class AccountLoginRenderer extends LoginShellBase {
         tintChildTextViews(mNativePrivacyRow, theme.textSecondary);
         updateRoundBtnActive();
 
-        // 首次挂载或预填了账号时立刻同步头像
         String initText = (mNativeAccountEt != null && mNativeAccountEt.getText() != null)
                 ? mNativeAccountEt.getText().toString().trim() : "";
         if (LogoImageHelper.isValidQqNumber(initText)) {
@@ -295,7 +287,6 @@ final class AccountLoginRenderer extends LoginShellBase {
             return;
         }
 
-        // 命中内存缓存直接秒切，无需等待防抖
         Bitmap cached = LogoImageHelper.getCachedQqAvatar(rawInput);
         if (cached != null) {
             mAvatarReqSeq.incrementAndGet();
@@ -337,9 +328,6 @@ final class AccountLoginRenderer extends LoginShellBase {
         mAvatarIv.animate().alpha(1.0f).setDuration(160L).start();
     }
 
-    /**
-     * 砍掉 NewStyleDropdownView 左侧小头像容器 h（设为 0x0 + alpha=0 + GONE，原版复用调用也不会闪出）
-     */
     private void suppressDropdownAvatar() {
         View box = mNativeDropdownAvatarBox;
         if (box == null) return;
@@ -378,9 +366,6 @@ final class AccountLoginRenderer extends LoginShellBase {
         });
     }
 
-    /**
-     * 精准查找 NewStyleDropdownView 内部承载左侧小头像的 FrameLayout (字段 h，包含 QQProAvatarView)
-     */
     private static View findDropdownAvatarContainer(View dropdownView) {
         if (dropdownView == null) return null;
         for (Class<?> cur = dropdownView.getClass(); cur != null && cur != Object.class; cur = cur.getSuperclass()) {
@@ -410,126 +395,9 @@ final class AccountLoginRenderer extends LoginShellBase {
         return false;
     }
 
-    /**
-     * 修复密码框小眼睛 (R) 与清空叉叉 (S) 被压扁的问题：
-     * 保留原 LayoutParams 水平对齐规则，强制 FIT_CENTER + 38dp 正方热区 + 四边等比 9dp 内边距 + 垂直居中。
-     */
-    private void normalizePwdActionIcons(Context ctx, ViewGroup pwdRow) {
-        if (pwdRow == null) return;
-        int boxSize = UiDsl.dp(ctx, 38f);
-        int pad = UiDsl.dp(ctx, 9f);
-
-        for (int i = 0; i < pwdRow.getChildCount(); i++) {
-            View child = pwdRow.getChildAt(i);
-            if (!(child instanceof ImageView)) continue;
-            final ImageView iv = (ImageView) child;
-            mSnapshot.recordStyleOnly(iv);
-
-            final ImageView.ScaleType origScale = iv.getScaleType();
-            final ViewGroup.LayoutParams lp = iv.getLayoutParams();
-            final int origW = lp != null ? lp.width : ViewGroup.LayoutParams.WRAP_CONTENT;
-            final int origH = lp != null ? lp.height : ViewGroup.LayoutParams.WRAP_CONTENT;
-            final int origTopM = (lp instanceof ViewGroup.MarginLayoutParams) ? ((ViewGroup.MarginLayoutParams) lp).topMargin : 0;
-            final int origBotM = (lp instanceof ViewGroup.MarginLayoutParams) ? ((ViewGroup.MarginLayoutParams) lp).bottomMargin : 0;
-
-            mSnapshot.addCleanup(() -> {
-                try {
-                    iv.setScaleType(origScale);
-                    ViewGroup.LayoutParams curLp = iv.getLayoutParams();
-                    if (curLp != null) {
-                        curLp.width = origW;
-                        curLp.height = origH;
-                        if (curLp instanceof ViewGroup.MarginLayoutParams) {
-                            ((ViewGroup.MarginLayoutParams) curLp).topMargin = origTopM;
-                            ((ViewGroup.MarginLayoutParams) curLp).bottomMargin = origBotM;
-                        }
-                        iv.setLayoutParams(curLp);
-                    }
-                } catch (Throwable ignored) {}
-            });
-
-            iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            iv.setPadding(pad, pad, pad, pad);
-            if (lp != null) {
-                lp.width = boxSize;
-                lp.height = boxSize;
-                if (lp instanceof ViewGroup.MarginLayoutParams) {
-                    ((ViewGroup.MarginLayoutParams) lp).topMargin = 0;
-                    ((ViewGroup.MarginLayoutParams) lp).bottomMargin = 0;
-                }
-                if (lp instanceof RelativeLayout.LayoutParams) {
-                    ((RelativeLayout.LayoutParams) lp).addRule(RelativeLayout.CENTER_VERTICAL);
-                } else if (lp instanceof LinearLayout.LayoutParams) {
-                    ((LinearLayout.LayoutParams) lp).gravity = Gravity.CENTER_VERTICAL;
-                } else if (lp instanceof FrameLayout.LayoutParams) {
-                    ((FrameLayout.LayoutParams) lp).gravity |= Gravity.CENTER_VERTICAL;
-                }
-                iv.setLayoutParams(lp);
-            }
-        }
-    }
-
-    private void normalizeEditTextVerticalCenter(EditText et) {
-        if (et == null) return;
-        final int origGravity = et.getGravity();
-        final ViewGroup.LayoutParams origLp = et.getLayoutParams();
-        final int origTopMargin = (origLp instanceof ViewGroup.MarginLayoutParams)
-                ? ((ViewGroup.MarginLayoutParams) origLp).topMargin : 0;
-        final int origBottomMargin = (origLp instanceof ViewGroup.MarginLayoutParams)
-                ? ((ViewGroup.MarginLayoutParams) origLp).bottomMargin : 0;
-        final int origHeight = origLp != null ? origLp.height : ViewGroup.LayoutParams.WRAP_CONTENT;
-
-        mSnapshot.addCleanup(() -> {
-            try {
-                et.setGravity(origGravity);
-                ViewGroup.LayoutParams lp = et.getLayoutParams();
-                if (lp != null) {
-                    lp.height = origHeight;
-                    if (lp instanceof ViewGroup.MarginLayoutParams) {
-                        ((ViewGroup.MarginLayoutParams) lp).topMargin = origTopMargin;
-                        ((ViewGroup.MarginLayoutParams) lp).bottomMargin = origBottomMargin;
-                    }
-                    et.setLayoutParams(lp);
-                }
-            } catch (Throwable ignored) {}
-        });
-
-        et.setPadding(et.getPaddingLeft(), 0, et.getPaddingRight(), 0);
-        et.setGravity(Gravity.CENTER);
-        if (origLp != null) {
-            origLp.height = ViewGroup.LayoutParams.MATCH_PARENT;
-            if (origLp instanceof ViewGroup.MarginLayoutParams) {
-                ((ViewGroup.MarginLayoutParams) origLp).topMargin = 0;
-                ((ViewGroup.MarginLayoutParams) origLp).bottomMargin = 0;
-            }
-            if (origLp instanceof RelativeLayout.LayoutParams) {
-                ((RelativeLayout.LayoutParams) origLp).addRule(RelativeLayout.CENTER_VERTICAL);
-            } else if (origLp instanceof FrameLayout.LayoutParams) {
-                ((FrameLayout.LayoutParams) origLp).gravity = Gravity.CENTER;
-            } else if (origLp instanceof LinearLayout.LayoutParams) {
-                ((LinearLayout.LayoutParams) origLp).gravity = Gravity.CENTER_VERTICAL;
-            }
-            et.setLayoutParams(origLp);
-        }
-    }
-
     private void updateRoundBtnActive() {
         if (mRoundBtn == null || mNativeAccountEt == null || mNativePwdEt == null) return;
         boolean ready = !TextUtils.isEmpty(mNativeAccountEt.getText()) && !TextUtils.isEmpty(mNativePwdEt.getText());
         mRoundBtn.setActive(ready);
-    }
-
-    private void tintChildImageViews(View root, int color) {
-        if (!(root instanceof ViewGroup)) return;
-        ViewGroup vg = (ViewGroup) root;
-        for (int i = 0; i < vg.getChildCount(); i++) {
-            View c = vg.getChildAt(i);
-            if (c instanceof ImageView) {
-                mSnapshot.recordStyleOnly(c);
-                ((ImageView) c).setColorFilter(color);
-            } else if (c instanceof ViewGroup) {
-                tintChildImageViews(c, color);
-            }
-        }
     }
 }

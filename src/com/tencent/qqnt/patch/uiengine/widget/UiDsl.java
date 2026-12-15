@@ -1,6 +1,7 @@
 package com.tencent.qqnt.patch.uiengine.widget;
 
 import android.content.Context;
+import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
 import android.view.View;
@@ -8,6 +9,7 @@ import android.view.ViewGroup;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import com.tencent.qqnt.patch.uiengine.theme.UiTheme;
 import com.tencent.qqnt.patch.util.UiUtils;
 
 public final class UiDsl {
@@ -33,6 +35,26 @@ public final class UiDsl {
         GradientDrawable gd = new GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
                 new int[]{top, mid, bottom}
+        );
+        gd.setShape(GradientDrawable.RECTANGLE);
+        return gd;
+    }
+    
+    public static int hairlinePx(Context ctx) {
+        if (ctx == null) return 1;
+        return Math.max(1, Math.round(ctx.getResources().getDisplayMetrics().density * 0.65f));
+    }
+
+    /**
+     * 无色极细光学发丝分割线：左右两端透明渐隐，融入液态玻璃材质
+     */
+    public static GradientDrawable hairlineDividerDrawable(UiTheme theme) {
+        boolean isNight = (theme == null || theme.isNight);
+        int edge = isNight ? 0x00FFFFFF : 0x00182234;
+        int mid = isNight ? Color.argb(68, 255, 255, 255) : Color.argb(42, 24, 34, 52);
+        GradientDrawable gd = new GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                new int[]{ edge, mid, edge }
         );
         gd.setShape(GradientDrawable.RECTANGLE);
         return gd;

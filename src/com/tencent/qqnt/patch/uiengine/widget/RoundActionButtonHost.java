@@ -2,6 +2,7 @@ package com.tencent.qqnt.patch.uiengine.widget;
 
 import android.animation.ValueAnimator;
 import android.content.Context;
+import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -12,15 +13,19 @@ import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
 import android.graphics.RectF;
 import android.graphics.Shader;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.StateListDrawable;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.animation.LinearInterpolator;
 import android.widget.FrameLayout;
+import android.widget.TextView;
 
 import com.tencent.qqnt.patch.uiengine.theme.UiTheme;
 
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 
 /**
@@ -28,6 +33,7 @@ import java.lang.reflect.Method;
  * - 全部光学与渐变参数由 UiTheme 驱动
  * - 自定义图标按 76% 同心内圆居中裁切，四周保留均匀玻璃呼吸环、无方形棱角
  * - 按下必压到底 + 强过冲放大回弹 (PressMotion)
+ * - 支持直接同步原生 QUIButton 的激活/禁用态与 Loading 态
  */
 public class RoundActionButtonHost extends FrameLayout {
 
@@ -37,6 +43,7 @@ public class RoundActionButtonHost extends FrameLayout {
     private final Handler mHandler = new Handler(Looper.getMainLooper());
     private View mNativeBtn;
     private Method mIsLoadingMethod;
+    private Field mBgStateField;
     private boolean mPolling = false;
     private int mPollTicks = 0;
 
@@ -71,6 +78,7 @@ public class RoundActionButtonHost extends FrameLayout {
     public void attachNativeButton(View nativeBtn) {
         this.mNativeBtn = nativeBtn;
         this.mIsLoadingMethod = resolveIsLoadingMethod(nativeBtn);
+        this.mBgStateField = resolveBgStateField(nativeBtn);
         if (nativeBtn != null) {
             UiDsl.detachFromParent(nativeBtn);
             nativeBtn.setVisibility(View.VISIBLE);
@@ -85,6 +93,43 @@ public class RoundActionButtonHost extends FrameLayout {
 
     public void setActive(boolean active) {
         mVisualView.setActive(active);
+    }
+
+    /**
+     * 读取原生 QUIButton 当前是否处于可用高亮态（0=normal, 1=pressed, 2=disabled），并同步按钮视觉态。
+     */
+    public void syncActiveFromNativeButton(boolean fallbackActive) {
+        setActive(isNativeButtonActive(fallbackActive));
+    }
+
+    public boolean isNativeButtonActive(boolean fallbackActive) {
+        if (mNativeBtn == null) return fallbackActive;
+        if (queryNativeLoading()) return true;
+
+        try {
+            Drawable bg = mNativeBtn.getBackground();
+            if (bg instanceof StateListDrawable) {
+                return true;
+            }
+        } catch (Throwable ignored) {}
+
+        if (mBgStateField != null) {
+            try {
+                int state = mBgStateField.getInt(mNativeBtn);
+                if (state == 0 || state == 1) return true;
+                if (state == 2) return false;
+            } catch (Throwable ignored) {}
+        }
+
+        if (mNativeBtn instanceof TextView) {
+            try {
+                ColorStateList csl = ((TextView) mNativeBtn).getTextColors();
+                if (csl != null && !csl.isStateful()) {
+                    return false;
+                }
+            } catch (Throwable ignored) {}
+        }
+        return fallbackActive;
     }
 
     public void refreshGlass() {
@@ -137,6 +182,18 @@ public class RoundActionButtonHost extends FrameLayout {
             if (m.getReturnType() == boolean.class) {
                 m.setAccessible(true);
                 return m;
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    private static Field resolveBgStateField(View btn) {
+        if (btn == null || !btn.getClass().getName().endsWith("QUIButton")) return null;
+        try {
+            Field f = btn.getClass().getDeclaredField("f");
+            if (f.getType() == int.class) {
+                f.setAccessible(true);
+                return f;
             }
         } catch (Throwable ignored) {}
         return null;

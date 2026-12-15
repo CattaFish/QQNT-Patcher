@@ -261,7 +261,10 @@ public class LoginBottomBarView extends LinearLayout {
         if (label.contains("手机") || label.contains("短信")) return GLYPH_PHONE;
         if (label.contains("注册") || label.contains("添加")) return GLYPH_PLUS;
         if (label.contains("扫码") || label.contains("二维")) return GLYPH_QR;
-        if (label.contains("QQ") || label.contains("账号") || label.contains("切换")) return GLYPH_ACCOUNT;
+        if (label.contains("QQ") || label.contains("账号") || label.contains("账密")
+                || label.contains("帳密") || label.contains("密码") || label.contains("切换")) {
+            return GLYPH_ACCOUNT;
+        }
         return GLYPH_MORE;
     }
 

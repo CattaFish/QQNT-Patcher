@@ -82,10 +82,12 @@ public class BackdropStageView extends FrameLayout {
 
         mBgImageView = new ImageView(context);
         mBgImageView.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        mBgImageView.setVisibility(View.GONE);
+        mBgImageView.setVisibility(View.VISIBLE);
         addView(mBgImageView, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
         mScrimView = new View(context);
+        mScrimView.setVisibility(View.VISIBLE);
+        mScrimView.setAlpha(0f);
         addView(mScrimView, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
     }
 
@@ -236,16 +238,33 @@ public class BackdropStageView extends FrameLayout {
         });
     }
 
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        if (mCurrentBitmap != null && !mCurrentBitmap.isRecycled() && mBgImageView.getDrawable() == null) {
+            mBgImageView.setImageBitmap(mCurrentBitmap);
+            mBgImageView.invalidate();
+        }
+    }
+
     private void applyLoadedPair(Bitmap fullBmp, Bitmap blurBmp) {
         mCurrentBitmap = fullBmp;
         if (fullBmp != null && !fullBmp.isRecycled()) {
             mBgImageView.setImageBitmap(fullBmp);
-            mBgImageView.setVisibility(View.VISIBLE);
-            mScrimView.setVisibility(View.VISIBLE);
+            mBgImageView.setAlpha(1f);
+            mScrimView.setAlpha(1f);
+            mBgImageView.invalidate();
+            if (isInLayout() || mBgImageView.getWidth() <= 0 || mBgImageView.getHeight() <= 0) {
+                mBgImageView.post(() -> {
+                    if (mCurrentBitmap != null && !mCurrentBitmap.isRecycled()) {
+                        mBgImageView.requestLayout();
+                        mBgImageView.invalidate();
+                    }
+                });
+            }
         } else {
             mBgImageView.setImageDrawable(null);
-            mBgImageView.setVisibility(View.GONE);
-            mScrimView.setVisibility(View.GONE);
+            mScrimView.setAlpha(0f);
         }
         mBlurredBitmap = blurBmp;
 
@@ -258,6 +277,7 @@ public class BackdropStageView extends FrameLayout {
         mLoadedKey = "";
         mBlurListeners.clear();
         mBgImageView.setImageDrawable(null);
+        mScrimView.setAlpha(0f);
         // Bitmap 由 ThemeBackdropCache 托管共享，这里仅解绑引用，不调用 recycle()
         mCurrentBitmap = null;
         mBlurredBitmap = null;

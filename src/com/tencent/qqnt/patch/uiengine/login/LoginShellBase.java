@@ -8,6 +8,7 @@ import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.os.Build;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -15,9 +16,11 @@ import android.view.ViewParent;
 import android.view.Window;
 import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.RelativeLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
@@ -33,6 +36,7 @@ import com.tencent.qqnt.patch.uiengine.widget.UiDsl;
  * 所有登录子页共享的基础骨架：
  * - 接入场景背景舞台 (scene="login") + 全局模糊缓存
  * - 液态玻璃参数、圆角、按钮尺寸与自定义图标全部由 UiTheme 驱动
+ * - 顶部栏支持左侧返回圆键与右侧可选辅助胶囊按钮
  * - 底部系统三大金刚全透明沉浸（退出/关闭时无损还原）
  */
 abstract class LoginShellBase implements LoginUiController.LoginRenderer {
@@ -53,6 +57,7 @@ abstract class LoginShellBase implements LoginUiController.LoginRenderer {
     private FrameLayout mBackCircleBtn;
     private ImageView mBackCustomIv;
     private BackChevronView mBackIconView;
+    private TextView mTopRightGlassBtn;
 
     private boolean mNavStateSaved = false;
     private int mOrigNavBarColor = Color.BLACK;
@@ -74,9 +79,11 @@ abstract class LoginShellBase implements LoginUiController.LoginRenderer {
     protected abstract View getNativeLoginButton();
     protected abstract View getNativeBottomActions();
     protected View getNativeBackButton() { return null; }
+    protected TextView getNativeTopRightAction() { return null; }
     protected View buildHeaderView(Context ctx, UiTheme theme) { return null; }
     protected abstract void populateCard(Context ctx, LinearLayout card, UiTheme theme);
     protected abstract void onApplyChildTheme(Context ctx, UiTheme theme);
+    protected void onResumeChild() {}
     protected void onDetachChild() {}
 
     @Override
@@ -172,7 +179,7 @@ abstract class LoginShellBase implements LoginUiController.LoginRenderer {
         mShellRoot.addView(scrollView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        View topBar = buildTopBackBar(ctx, activity, statusH);
+        View topBar = buildTopBar(ctx, activity, statusH);
         if (topBar != null) {
             mShellRoot.addView(topBar);
         }
@@ -240,11 +247,23 @@ abstract class LoginShellBase implements LoginUiController.LoginRenderer {
             refreshBackButtonIcon(ctx, theme);
         }
 
+        if (mTopRightGlassBtn != null) {
+            mTopRightGlassBtn.setBackground(new LiquidGlassDrawable(ctx, mBackdrop, mTopRightGlassBtn, theme, 999f, false));
+            mTopRightGlassBtn.setTextColor(theme.textPrimary);
+        }
+
         if (mActivity != null) {
             applyTransparentSystemBars(mActivity, theme);
         }
 
         onApplyChildTheme(ctx, theme);
+        refreshAllGlassViews();
+    }
+
+    @Override
+    public final void onResume() {
+        if (!mAttached) return;
+        onResumeChild();
         refreshAllGlassViews();
     }
 
@@ -277,6 +296,7 @@ abstract class LoginShellBase implements LoginUiController.LoginRenderer {
         if (mRoundBtn != null) mRoundBtn.refreshGlass();
         if (mBottomBar != null) mBottomBar.refreshGlass();
         if (mBackCircleBtn != null) mBackCircleBtn.invalidate();
+        if (mTopRightGlassBtn != null) mTopRightGlassBtn.invalidate();
     }
 
     @Override
@@ -307,6 +327,7 @@ abstract class LoginShellBase implements LoginUiController.LoginRenderer {
         mBackCircleBtn = null;
         mBackCustomIv = null;
         mBackIconView = null;
+        mTopRightGlassBtn = null;
         mActivity = null;
     }
 
@@ -372,9 +393,17 @@ abstract class LoginShellBase implements LoginUiController.LoginRenderer {
         mNavStateSaved = false;
     }
 
-    private View buildTopBackBar(Context ctx, Activity activity, int statusH) {
-        View nativeBack = getNativeBackButton();
-        if (nativeBack == null || nativeBack.getVisibility() != View.VISIBLE) {
+    private View buildTopBar(Context ctx, Activity activity, int statusH) {
+        final View nativeBack = getNativeBackButton();
+        boolean showBack = (nativeBack != null && nativeBack.getVisibility() == View.VISIBLE);
+
+        final TextView nativeRight = getNativeTopRightAction();
+        String rightLabel = (nativeRight != null && nativeRight.getVisibility() == View.VISIBLE && nativeRight.getText() != null)
+                ? nativeRight.getText().toString().trim()
+                : "";
+        boolean showRight = !rightLabel.isEmpty();
+
+        if (!showBack && !showRight) {
             return null;
         }
 
@@ -383,33 +412,57 @@ abstract class LoginShellBase implements LoginUiController.LoginRenderer {
         int padH = UiDsl.dp(ctx, 16f);
         bar.setPadding(padH, statusH + UiDsl.dp(ctx, 10f), padH, UiDsl.dp(ctx, 6f));
 
-        int btnSize = UiDsl.dp(ctx, 40f);
-        mBackCircleBtn = new FrameLayout(ctx);
-        int iconPad = UiDsl.dp(ctx, 9f);
-        mBackCircleBtn.setPadding(iconPad, iconPad, iconPad, iconPad);
+        if (showBack) {
+            int btnSize = UiDsl.dp(ctx, 40f);
+            mBackCircleBtn = new FrameLayout(ctx);
+            int iconPad = UiDsl.dp(ctx, 9f);
+            mBackCircleBtn.setPadding(iconPad, iconPad, iconPad, iconPad);
 
-        mBackCustomIv = new ImageView(ctx);
-        mBackCustomIv.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        mBackCustomIv.setVisibility(View.GONE);
-        mBackCircleBtn.addView(mBackCustomIv, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            mBackCustomIv = new ImageView(ctx);
+            mBackCustomIv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            mBackCustomIv.setVisibility(View.GONE);
+            mBackCircleBtn.addView(mBackCustomIv, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        mBackIconView = new BackChevronView(ctx, Color.WHITE);
-        mBackCircleBtn.addView(mBackIconView, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            mBackIconView = new BackChevronView(ctx, Color.WHITE);
+            mBackCircleBtn.addView(mBackIconView, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        PressMotion.attach(mBackCircleBtn, PressMotion.SCALE_BOTTOM_BTN);
-        mBackCircleBtn.setOnClickListener(v -> {
-            try {
-                nativeBack.performClick();
-            } catch (Throwable ignored) {
-                activity.onBackPressed();
-            }
-        });
+            PressMotion.attach(mBackCircleBtn, PressMotion.SCALE_BOTTOM_BTN);
+            mBackCircleBtn.setOnClickListener(v -> {
+                try {
+                    nativeBack.performClick();
+                } catch (Throwable ignored) {
+                    activity.onBackPressed();
+                }
+            });
 
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(btnSize, btnSize);
-        lp.gravity = Gravity.START | Gravity.CENTER_VERTICAL;
-        bar.addView(mBackCircleBtn, lp);
+            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(btnSize, btnSize);
+            lp.gravity = Gravity.START | Gravity.CENTER_VERTICAL;
+            bar.addView(mBackCircleBtn, lp);
+        }
+
+        if (showRight) {
+            mTopRightGlassBtn = new TextView(ctx);
+            mTopRightGlassBtn.setText(rightLabel);
+            mTopRightGlassBtn.setTextSize(12.5f);
+            mTopRightGlassBtn.setSingleLine(true);
+            mTopRightGlassBtn.setEllipsize(TextUtils.TruncateAt.END);
+            mTopRightGlassBtn.setGravity(Gravity.CENTER);
+            int ph = UiDsl.dp(ctx, 14f);
+            mTopRightGlassBtn.setPadding(ph, 0, ph, 0);
+            PressMotion.attach(mTopRightGlassBtn, PressMotion.SCALE_PILL);
+            mTopRightGlassBtn.setOnClickListener(v -> {
+                try {
+                    nativeRight.performClick();
+                } catch (Throwable ignored) {}
+            });
+
+            FrameLayout.LayoutParams rlp = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, UiDsl.dp(ctx, 36f));
+            rlp.gravity = Gravity.END | Gravity.CENTER_VERTICAL;
+            bar.addView(mTopRightGlassBtn, rlp);
+        }
 
         FrameLayout.LayoutParams barLp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -499,6 +552,80 @@ abstract class LoginShellBase implements LoginUiController.LoginRenderer {
                 mPageColumn.setPadding(sidePad, statusH + UiDsl.dp(ctx, 56f), sidePad, bottomPad);
                 resetCenter(mHeaderView);
                 resetCenter(mRoundBtn);
+            }
+        }
+    }
+
+    /**
+     * 修复密码框小眼睛与清空叉叉被压扁变形的问题：
+     * 保留原 LayoutParams 水平对齐规则，强制 FIT_CENTER + 38dp 正方热区 + 四边等比 9dp 内边距 + 垂直居中。
+     */
+    protected void normalizePwdActionIcons(Context ctx, ViewGroup pwdRow) {
+        if (pwdRow == null) return;
+        int boxSize = UiDsl.dp(ctx, 38f);
+        int pad = UiDsl.dp(ctx, 9f);
+
+        for (int i = 0; i < pwdRow.getChildCount(); i++) {
+            View child = pwdRow.getChildAt(i);
+            if (!(child instanceof ImageView)) continue;
+            ImageView iv = (ImageView) child;
+            mSnapshot.recordStyleOnly(iv);
+
+            iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            iv.setPadding(pad, pad, pad, pad);
+            ViewGroup.LayoutParams lp = iv.getLayoutParams();
+            if (lp != null) {
+                lp.width = boxSize;
+                lp.height = boxSize;
+                if (lp instanceof ViewGroup.MarginLayoutParams) {
+                    ((ViewGroup.MarginLayoutParams) lp).topMargin = 0;
+                    ((ViewGroup.MarginLayoutParams) lp).bottomMargin = 0;
+                }
+                if (lp instanceof RelativeLayout.LayoutParams) {
+                    ((RelativeLayout.LayoutParams) lp).addRule(RelativeLayout.CENTER_VERTICAL);
+                } else if (lp instanceof LinearLayout.LayoutParams) {
+                    ((LinearLayout.LayoutParams) lp).gravity = Gravity.CENTER_VERTICAL;
+                } else if (lp instanceof FrameLayout.LayoutParams) {
+                    ((FrameLayout.LayoutParams) lp).gravity |= Gravity.CENTER_VERTICAL;
+                }
+                iv.setLayoutParams(lp);
+            }
+        }
+    }
+
+    protected void normalizeEditTextVerticalCenter(EditText et) {
+        if (et == null) return;
+        mSnapshot.recordStyleOnly(et);
+        et.setPadding(et.getPaddingLeft(), 0, et.getPaddingRight(), 0);
+        et.setGravity(Gravity.CENTER);
+        ViewGroup.LayoutParams lp = et.getLayoutParams();
+        if (lp != null) {
+            lp.height = ViewGroup.LayoutParams.MATCH_PARENT;
+            if (lp instanceof ViewGroup.MarginLayoutParams) {
+                ((ViewGroup.MarginLayoutParams) lp).topMargin = 0;
+                ((ViewGroup.MarginLayoutParams) lp).bottomMargin = 0;
+            }
+            if (lp instanceof RelativeLayout.LayoutParams) {
+                ((RelativeLayout.LayoutParams) lp).addRule(RelativeLayout.CENTER_VERTICAL);
+            } else if (lp instanceof FrameLayout.LayoutParams) {
+                ((FrameLayout.LayoutParams) lp).gravity = Gravity.CENTER;
+            } else if (lp instanceof LinearLayout.LayoutParams) {
+                ((LinearLayout.LayoutParams) lp).gravity = Gravity.CENTER_VERTICAL;
+            }
+            et.setLayoutParams(lp);
+        }
+    }
+
+    protected void tintChildImageViews(View root, int color) {
+        if (!(root instanceof ViewGroup)) return;
+        ViewGroup vg = (ViewGroup) root;
+        for (int i = 0; i < vg.getChildCount(); i++) {
+            View c = vg.getChildAt(i);
+            if (c instanceof ImageView) {
+                mSnapshot.recordStyleOnly(c);
+                ((ImageView) c).setColorFilter(color);
+            } else if (c instanceof ViewGroup) {
+                tintChildImageViews(c, color);
             }
         }
     }

@@ -32,6 +32,7 @@ public final class LoginUiController {
     interface LoginRenderer {
         boolean attach(Object fragment, View rootView, Activity activity, UiTheme theme, Runnable onSwitchOriginal);
         void applyTheme(UiTheme theme);
+        void onResume();
         void onPause();
         void detach();
     }
@@ -129,7 +130,6 @@ public final class LoginUiController {
         boolean curNight = isNightSafe();
 
         if (st.renderer != null) {
-            // 已经挂载，确保原生极光动画处于停用态，且主题/日夜变动时即时重绘
             setPolarLightPaused(fragment, true);
             if (st.appliedThemeVersion != curVer || st.appliedNight != curNight) {
                 UiTheme theme = ThemeManager.loadActiveTheme(ctx);
@@ -137,6 +137,9 @@ public final class LoginUiController {
                 st.appliedThemeVersion = curVer;
                 st.appliedNight = curNight;
             }
+            try {
+                st.renderer.onResume();
+            } catch (Throwable ignored) {}
             return;
         }
 
@@ -164,7 +167,6 @@ public final class LoginUiController {
             st.appliedNight = curNight;
             setPolarLightPaused(fragment, true);
         } else if (allowPostRetry && st.retryCount < MAX_RETRY_FRAMES) {
-            // 兼容 ReLoginFragment 的 Part.onInitView 晚于 BaseLoginFragment.onViewCreated 执行的情况
             st.retryCount++;
             rootView.post(() -> {
                 if (sStates.get(fragment) == st && st.renderer == null) {
@@ -185,7 +187,9 @@ public final class LoginUiController {
 
     private static boolean isSupportedFragment(Object fragment) {
         String name = fragment.getClass().getName();
-        return name.endsWith(".AccountLoginFragment") || name.endsWith(".ReLoginFragment");
+        return name.endsWith(".AccountLoginFragment")
+                || name.endsWith(".ReLoginFragment")
+                || name.endsWith(".PhoneNumLoginFragment");
     }
 
     private static LoginRenderer createRenderer(Object fragment) {
@@ -195,6 +199,9 @@ public final class LoginUiController {
         }
         if (name.endsWith(".ReLoginFragment")) {
             return new ReLoginRenderer();
+        }
+        if (name.endsWith(".PhoneNumLoginFragment")) {
+            return new PhoneNumLoginRenderer();
         }
         return null;
     }
