@@ -204,6 +204,7 @@ public final class LoginUiController {
         return name.endsWith(".AccountLoginFragment")
                 || name.endsWith(".ReLoginFragment")
                 || name.endsWith(".PhoneNumLoginFragment")
+                || name.endsWith(".GatewayLoginFragment")
                 || name.endsWith(".RegisterPhoneNumFragment")
                 || name.endsWith(".GatewayRegisterFragment");
     }
@@ -218,6 +219,9 @@ public final class LoginUiController {
         }
         if (name.endsWith(".PhoneNumLoginFragment")) {
             return new PhoneNumLoginRenderer();
+        }
+        if (name.endsWith(".GatewayLoginFragment")) {
+            return new GatewayLoginRenderer();
         }
         if (name.endsWith(".RegisterPhoneNumFragment")) {
             return new RegisterPhoneNumRenderer();

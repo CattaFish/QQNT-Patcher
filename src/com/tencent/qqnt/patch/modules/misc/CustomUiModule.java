@@ -104,7 +104,7 @@ public class CustomUiModule implements IPatchModule {
 
         dlg.addTip("[外部主题目录] " + dirPath + " (点击复制)\n"
                 + "背景图：bg_login_portrait.jpg / bg_login_landscape.jpg (或 bg_global_*)\n"
-                + "自定义图标：icons/ 下放 ic_back / ic_login_go / ic_phone / ic_account / ic_register / ic_zzz.png", v -> {
+                + "自定义图标：icons/ 下放 ic_back / ic_login_go / ic_phone / ic_account / ic_other_login(ic_more) / ic_register / ic_zzz.png", v -> {
             if (UiUtils.copyToClipboard(activity, "zzz_themes_dir", dirPath)) {
                 ToastHelper.show(activity, "已复制主题目录路径");
             }

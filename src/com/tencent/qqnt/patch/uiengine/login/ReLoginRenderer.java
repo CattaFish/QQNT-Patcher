@@ -3,6 +3,7 @@ package com.tencent.qqnt.patch.uiengine.login;
 import android.content.Context;
 import android.graphics.Color;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
@@ -10,13 +11,18 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import com.tencent.qqnt.patch.uiengine.theme.UiTheme;
+import com.tencent.qqnt.patch.uiengine.widget.PressMotion;
 import com.tencent.qqnt.patch.uiengine.widget.UiDsl;
 
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 
 /**
- * 已有账号快捷重登页 (ReLoginFragment) 专属绑定与内容组装
+ * 已有账号快捷重登页 (ReLoginFragment) 专属绑定与内容组装：
+ * - 关闭 QQProAvatarView 的 drawAreaMode(1) 强制内缩边距，使头像完全撑满 88dp 玻璃圆环
+ * - 头像支持点击 Q 弹起伏动效 (PressMotion)
+ * - 保持舒展大卡片尺寸，同时采用更通透的玻璃底色倍率 (0.42f) 减少壁纸遮挡
  */
 final class ReLoginRenderer extends LoginShellBase {
 
@@ -33,6 +39,11 @@ final class ReLoginRenderer extends LoginShellBase {
 
     ReLoginRenderer() {
         super("zzz_custom_relogin_shell");
+    }
+
+    @Override
+    protected float getCardGlassTintScale() {
+        return 0.42f;
     }
 
     @Override
@@ -83,14 +94,33 @@ final class ReLoginRenderer extends LoginShellBase {
         card.setGravity(Gravity.CENTER_HORIZONTAL);
 
         int avatarBoxSize = UiDsl.dp(ctx, 88f);
-        mAvatarRing = new FrameLayout(ctx);
-        int ringPad = UiDsl.dp(ctx, 3f);
+        mAvatarRing = new FrameLayout(ctx) {
+            @Override
+            public boolean dispatchTouchEvent(MotionEvent ev) {
+                if (ev != null) {
+                    int act = ev.getActionMasked();
+                    if (act == MotionEvent.ACTION_DOWN) {
+                        PressMotion.pressDown(this, PressMotion.SCALE_BOTTOM_BTN);
+                    } else if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
+                        PressMotion.releaseUp(this);
+                    }
+                }
+                return super.dispatchTouchEvent(ev);
+            }
+        };
+        mAvatarRing.setClickable(true);
+        int ringPad = UiDsl.dp(ctx, 2.5f);
         mAvatarRing.setPadding(ringPad, ringPad, ringPad, ringPad);
         card.addView(mAvatarRing, UiDsl.linearLp(ctx, avatarBoxSize, avatarBoxSize, 4f, 12f));
 
         mSnapshot.moveTo(mNativeAvatar, mAvatarRing, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         mNativeAvatar.setVisibility(View.VISIBLE);
+
+        final View avatarView = mNativeAvatar;
+        final int origMode = readAvatarDrawAreaMode(avatarView, 1);
+        mSnapshot.addCleanup(() -> setAvatarDrawAreaMode(avatarView, origMode));
+        enforceAvatarFullBleed();
 
         mSnapshot.moveTo(mNativeNicknameTv, card,
                 UiDsl.linearLp(ctx, ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, 0f, 8f));
@@ -116,6 +146,7 @@ final class ReLoginRenderer extends LoginShellBase {
 
     @Override
     protected void onApplyChildTheme(Context ctx, UiTheme theme) {
+        enforceAvatarFullBleed();
         if (mAvatarRing != null) {
             mAvatarRing.setBackground(UiDsl.roundedRect(ctx, Color.TRANSPARENT, 999f, theme.primaryStrokeColor, 1.5f));
         }
@@ -126,6 +157,50 @@ final class ReLoginRenderer extends LoginShellBase {
         }
         tintChildTextViews(mNativePrivacyRow, theme.textSecondary);
         if (mRoundBtn != null) mRoundBtn.setActive(true);
+    }
+
+    @Override
+    protected void onResumeChild() {
+        enforceAvatarFullBleed();
+    }
+
+    private void enforceAvatarFullBleed() {
+        if (mNativeAvatar == null) return;
+        setAvatarDrawAreaMode(mNativeAvatar, 0);
+        clearAvatarNativeFrame(mNativeAvatar);
+        if (mNativeAvatar.getPaddingLeft() != 0 || mNativeAvatar.getPaddingTop() != 0
+                || mNativeAvatar.getPaddingRight() != 0 || mNativeAvatar.getPaddingBottom() != 0) {
+            mNativeAvatar.setPadding(0, 0, 0, 0);
+        }
+        mNativeAvatar.requestLayout();
+    }
+
+    private static int readAvatarDrawAreaMode(View avatarView, int fallback) {
+        if (avatarView == null) return fallback;
+        try {
+            Field f = avatarView.getClass().getDeclaredField("G");
+            if (f.getType() == int.class) {
+                f.setAccessible(true);
+                return f.getInt(avatarView);
+            }
+        } catch (Throwable ignored) {}
+        return fallback;
+    }
+
+    private static void setAvatarDrawAreaMode(View avatarView, int mode) {
+        if (avatarView == null) return;
+        try {
+            Method m = avatarView.getClass().getMethod("setDrawAreaMode", int.class);
+            m.invoke(avatarView, mode);
+        } catch (Throwable ignored) {}
+    }
+
+    private static void clearAvatarNativeFrame(View avatarView) {
+        if (avatarView == null) return;
+        try {
+            Method m = avatarView.getClass().getMethod("setEnableFrame", int.class, int.class);
+            m.invoke(avatarView, 0, 0);
+        } catch (Throwable ignored) {}
     }
 
     private static Object findFieldByTypeSuffix(Object target, String suffix) {

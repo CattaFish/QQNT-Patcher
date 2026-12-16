@@ -26,7 +26,7 @@ import java.util.List;
 /**
  * 真·液态玻璃登录页底部操作栏：
  * - 自定义图标按 74% 同心内圆居中裁切，四周保留均匀玻璃呼吸环、消除方形硬角
- * - 优先加载主题 icons/ic_phone, ic_register, ic_zzz, ic_account, ic_qr, ic_more.*，未配置则画内置矢量
+ * - 优先加载主题 icons/ 下的 ic_phone / ic_account / ic_register / ic_other_login(ic_more) / ic_qr / ic_zzz.*
  */
 public class LoginBottomBarView extends LinearLayout {
 
@@ -128,7 +128,7 @@ public class LoginBottomBarView extends LinearLayout {
             item.setPadding(UiDsl.dp(ctx, 4f), UiDsl.dp(ctx, 2f), UiDsl.dp(ctx, 4f), UiDsl.dp(ctx, 2f));
 
             int glyphType = resolveGlyphType(entry.label);
-            Bitmap customIcon = mTheme.resolveIcon(ctx, resolveIconKey(glyphType), circleSize);
+            Bitmap customIcon = resolveCustomIcon(ctx, mTheme, glyphType, entry.label, circleSize);
 
             CircleSlotButtonView circleBtn = new CircleSlotButtonView(
                     ctx, mBackdrop, mTheme, glyphType, customIcon);
@@ -157,6 +157,17 @@ public class LoginBottomBarView extends LinearLayout {
             LinearLayout.LayoutParams itemLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
             addView(item, itemLp);
         }
+    }
+
+    private static Bitmap resolveCustomIcon(Context ctx, UiTheme theme, int glyphType, String label, int circleSize) {
+        if (glyphType == GLYPH_MORE) {
+            if (label != null && (label.contains("其他") || label.contains("更多"))) {
+                Bitmap other = theme.resolveIcon(ctx, "ic_other_login", circleSize);
+                if (other != null) return other;
+            }
+            return theme.resolveIcon(ctx, "ic_more", circleSize);
+        }
+        return theme.resolveIcon(ctx, resolveIconKey(glyphType), circleSize);
     }
 
     private static void triggerNativeSlotClick(View slot) {
@@ -258,6 +269,7 @@ public class LoginBottomBarView extends LinearLayout {
     private static int resolveGlyphType(String label) {
         if (label == null) return GLYPH_MORE;
         if ("Zzz".equalsIgnoreCase(label)) return GLYPH_ZZZ;
+        if (label.contains("其他") || label.contains("更多")) return GLYPH_MORE;
         if (label.contains("手机") || label.contains("短信")) return GLYPH_PHONE;
         if (label.contains("注册") || label.contains("添加")) return GLYPH_PLUS;
         if (label.contains("扫码") || label.contains("二维")) return GLYPH_QR;

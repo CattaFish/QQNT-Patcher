@@ -6890,5 +6890,78 @@
     "arch": "Pad",
     "date": "2026-12-14",
     "channel": "OPPO"
+  },
+  "537410756": {
+    "summary": "QQ(Win-X86) 9.9.38.55648",
+    "platform": "Windows",
+    "version": "9.9.38.55648",
+    "arch": "X86",
+    "date": "2026-12-14",
+    "channel": "官方"
+  },
+  "537410757": {
+    "summary": "QQ(Win-X64) 9.9.38.55648",
+    "platform": "Windows",
+    "version": "9.9.38.55648",
+    "arch": "X64",
+    "date": "2026-12-14",
+    "channel": "官方"
+  },
+  "537410769": {
+    "summary": "QQ(Win-Arm) 9.9.38.55648",
+    "platform": "Windows",
+    "version": "9.9.38.55648",
+    "arch": "Arm",
+    "date": "2026-12-14",
+    "channel": "官方"
+  },
+  "537410781": {
+    "summary": "QQ(Mac) 7.0.6.55648",
+    "platform": "macOS",
+    "version": "7.0.6.55648",
+    "date": "2026-12-14",
+    "channel": "官方"
+  },
+  "537410793": {
+    "summary": "QQ(Linux-X64) 3.2.36.55648",
+    "platform": "Linux",
+    "version": "3.2.36.55648",
+    "arch": "X64",
+    "date": "2026-12-14",
+    "channel": "官方"
+  },
+  "537410794": {
+    "summary": "QQ(Linux-Arm) 3.2.36.55648",
+    "platform": "Linux",
+    "version": "3.2.36.55648",
+    "arch": "Arm",
+    "date": "2026-12-14",
+    "channel": "官方"
+  },
+  "537410795": {
+    "summary": "QQ(Linux-LoongArch) 3.2.36.55648",
+    "platform": "Linux",
+    "version": "3.2.36.55648",
+    "arch": "LoongArch",
+    "date": "2026-12-14",
+    "channel": "官方"
+  },
+  "537412625": {
+    "summary": "QQ 9.5.0.44370-Beta",
+    "platform": "Android",
+    "version": "9.5.0.44370-Beta",
+    "is_beta": true,
+    "arch": "Phone",
+    "date": "2026-12-15",
+    "channel": "官方"
+  },
+  "537412636": {
+    "summary": "QQ(Pad) 9.5.0.44370-Beta",
+    "platform": "Android",
+    "version": "9.5.0.44370-Beta",
+    "is_beta": true,
+    "arch": "Pad",
+    "date": "2026-12-15",
+    "channel": "官方"
   }
 }
