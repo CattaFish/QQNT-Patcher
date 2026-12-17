@@ -2,6 +2,8 @@ package com.tencent.qqnt.patch.modules.misc;
 
 import android.app.Activity;
 import android.content.Context;
+import android.content.Intent;
+import android.os.Bundle;
 import android.view.View;
 
 import com.tencent.qqnt.patch.AppContext;
@@ -11,6 +13,8 @@ import com.tencent.qqnt.patch.config.ConfigManager;
 import com.tencent.qqnt.patch.ui.NativeSettingHelper;
 import com.tencent.qqnt.patch.ui.SettingDialogBuilder;
 import com.tencent.qqnt.patch.uiengine.login.LoginDialogDecorator;
+import com.tencent.qqnt.patch.uiengine.login.LoginInPlaceRouter;
+import com.tencent.qqnt.patch.uiengine.login.LoginTransitionManager;
 import com.tencent.qqnt.patch.uiengine.login.LoginUiController;
 import com.tencent.qqnt.patch.uiengine.theme.ThemeManager;
 import com.tencent.qqnt.patch.util.ToastHelper;
@@ -180,5 +184,54 @@ public class CustomUiModule implements IPatchModule {
     public static void onDialogCreated(Object dialog) {
         PatchBootstrap.ensureStarted();
         LoginDialogDecorator.onDialogCreated(dialog);
+    }
+
+    public static boolean tryHandleInPlaceLoginJump(Activity activity, int targetType, Bundle mergedBundle, boolean forceLoginActivity) {
+        if (!isLoginUiActive()) return false;
+        return LoginInPlaceRouter.tryHandleInPlaceJump(activity, targetType, mergedBundle, forceLoginActivity);
+    }
+
+    public static boolean onLoginActivityBackPressed(Activity activity) {
+        return LoginInPlaceRouter.tryPopBack(activity);
+    }
+
+    public static void onLoginActivityNewIntent(Activity activity) {
+        LoginInPlaceRouter.clearForActivity(activity);
+    }
+
+    public static void onBeforeStartActivity(Activity activity, Intent intent) {
+        if (!isLoginUiActive()) return;
+        LoginTransitionManager.onBeforeStartActivity(activity, intent);
+    }
+
+    public static void onAfterStartActivity(Activity activity, Intent intent) {
+        if (!isLoginUiActive()) return;
+        LoginTransitionManager.onAfterStartActivity(activity, intent);
+    }
+
+    public static boolean onBeforeFinishActivity(Activity activity) {
+        if (LoginInPlaceRouter.tryPopBack(activity)) {
+            return true;
+        }
+        if (!isLoginUiActive()) return false;
+        return LoginTransitionManager.onBeforeFinishActivity(activity);
+    }
+
+    public static void onActivityOpenAnimation(Activity activity) {
+        if (!isLoginUiActive()) return;
+        LoginTransitionManager.onActivityOpenAnimation(activity);
+    }
+
+    public static void onActivityCloseAnimation(Activity activity) {
+        if (!isLoginUiActive()) return;
+        LoginTransitionManager.onActivityCloseAnimation(activity);
+    }
+
+    public static void onLoginStackClearBegin() {
+        LoginTransitionManager.onLoginStackClearBegin();
+    }
+
+    public static void onLoginStackClearEnd() {
+        LoginTransitionManager.onLoginStackClearEnd();
     }
 }

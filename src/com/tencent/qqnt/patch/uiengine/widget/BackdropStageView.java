@@ -37,9 +37,8 @@ import java.util.concurrent.Executors;
 
 /**
  * 通用场景背景舞台 + 全局缓存液态玻璃模糊引擎：
- * - 按 sceneKey (login / chat / main / ...) 自动匹配横竖屏背景
- * - 模糊半径与饱和度直接由 UiTheme 驱动
- * - 接入 ThemeBackdropCache，跨页面/转屏 0ms 命中秒出不闪烁
+ * - 首帧支持同步对齐前页实测舞台宽高及 RealMetrics，确保 100% 命中 cacheKey
+ * - 未命中精确缓存时先用 getLatest 瞬时占位，杜绝首帧闪屏
  */
 public class BackdropStageView extends FrameLayout {
 
@@ -64,6 +63,7 @@ public class BackdropStageView extends FrameLayout {
     private boolean mIsLandscape = false;
     private int mStageW = 0;
     private int mStageH = 0;
+    private boolean mHasExpectedStageSize = false;
 
     private volatile String mLoadedKey = "";
     private Bitmap mCurrentBitmap = null;
@@ -76,8 +76,10 @@ public class BackdropStageView extends FrameLayout {
     public BackdropStageView(Context context, String sceneKey) {
         super(context);
         this.mSceneKey = (sceneKey == null || sceneKey.trim().isEmpty()) ? "login" : sceneKey.trim();
-        mStageW = context.getResources().getDisplayMetrics().widthPixels;
-        mStageH = context.getResources().getDisplayMetrics().heightPixels;
+        int[] winSize = new int[2];
+        UiDsl.getRealWindowSize(context, UiDsl.unwrapActivity(context), winSize);
+        mStageW = winSize[0];
+        mStageH = winSize[1];
         mIsLandscape = mStageW > mStageH;
 
         mBgImageView = new ImageView(context);
@@ -89,6 +91,16 @@ public class BackdropStageView extends FrameLayout {
         mScrimView.setVisibility(View.VISIBLE);
         mScrimView.setAlpha(0f);
         addView(mScrimView, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+    }
+
+    public void setExpectedStageSize(int w, int h) {
+        if (w <= 0 || h <= 0) return;
+        if ((w > h) == (mStageW > mStageH) || mStageW <= 0 || mStageH <= 0) {
+            mStageW = w;
+            mStageH = h;
+            mIsLandscape = w > h;
+            mHasExpectedStageSize = true;
+        }
     }
 
     public void addBlurListener(Runnable listener) {
@@ -124,6 +136,7 @@ public class BackdropStageView extends FrameLayout {
         mStageW = w;
         mStageH = h;
         mIsLandscape = w > h;
+        mHasExpectedStageSize = true;
         if (sizeChanged) {
             reloadBackgroundForCurrentOrientation();
         }
@@ -184,8 +197,24 @@ public class BackdropStageView extends FrameLayout {
         UiTheme theme = mTheme;
         if (theme == null) return;
 
-        final int targetStageW = Math.max(1, getWidth() > 0 ? getWidth() : mStageW);
-        final int targetStageH = Math.max(1, getHeight() > 0 ? getHeight() : mStageH);
+        int w = getWidth();
+        int h = getHeight();
+        if (w <= 0 || h <= 0) {
+            if (!mHasExpectedStageSize || mStageW <= 0 || mStageH <= 0) {
+                int[] winSize = new int[2];
+                UiDsl.getRealWindowSize(getContext(), UiDsl.unwrapActivity(getContext()), winSize);
+                if (winSize[0] > 0 && winSize[1] > 0) {
+                    mStageW = winSize[0];
+                    mStageH = winSize[1];
+                    mIsLandscape = mStageW > mStageH;
+                }
+            }
+            w = mStageW;
+            h = mStageH;
+        }
+
+        final int targetStageW = Math.max(1, w);
+        final int targetStageH = Math.max(1, h);
         final Context appCtx = getContext().getApplicationContext();
 
         final ThemeAssetResolver.BgSource src = theme.resolveBackground(appCtx, mSceneKey, mIsLandscape);
@@ -205,14 +234,19 @@ public class BackdropStageView extends FrameLayout {
         }
         mLoadedKey = cacheKey;
 
-        // 1. 先查全局缓存，命中则 0ms 秒出，零闪烁
         ThemeBackdropCache.BackdropPair cached = ThemeBackdropCache.get(cacheKey);
         if (cached != null) {
             applyLoadedPair(cached.fullBitmap, cached.blurredBitmap);
             return;
         }
 
-        // 2. 未命中则异步解码并存入全局缓存
+        if (mCurrentBitmap == null || mCurrentBitmap.isRecycled()) {
+            ThemeBackdropCache.BackdropPair latest = ThemeBackdropCache.getLatest(mSceneKey, mIsLandscape);
+            if (latest != null) {
+                applyLoadedPair(latest.fullBitmap, latest.blurredBitmap);
+            }
+        }
+
         final UiTheme snapTheme = theme;
         sImgPool.execute(() -> {
             Bitmap fullBmp = null;
@@ -278,7 +312,6 @@ public class BackdropStageView extends FrameLayout {
         mBlurListeners.clear();
         mBgImageView.setImageDrawable(null);
         mScrimView.setAlpha(0f);
-        // Bitmap 由 ThemeBackdropCache 托管共享，这里仅解绑引用，不调用 recycle()
         mCurrentBitmap = null;
         mBlurredBitmap = null;
     }

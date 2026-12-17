@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
 自定义界面 (实验性) 动态规则插件
-统一接管登录主流程、手机号注册、本机一键注册及半屏帮助弹窗
+统一接管登录主流程、手机号注册、本机一键注册、半屏帮助弹窗与同窗/跨窗无缝转场调度
 """
 
 from .parser import FastDexParser
@@ -16,6 +16,8 @@ _BASE_LOGIN_CLS = "Lcom/tencent/mobileqq/login/fragment/BaseLoginFragment;"
 _REG_PHONE_CLS = "Lcom/tencent/mobileqq/register/fragment/RegisterPhoneNumFragment;"
 _GATEWAY_REG_CLS = "Lcom/tencent/mobileqq/register/fragment/GatewayRegisterFragment;"
 _HALF_DIALOG_CLS = "Lcom/tencent/mobileqq/login/dialog/LoginHalfScreenDialog;"
+_LOGIN_ACT_CLS = "Lcom/tencent/mobileqq/activity/LoginActivity;"
+_QBASE_ACT_CLS = "Lcom/tencent/mobileqq/app/QBaseActivity;"
 _MODULE_CLS = "Lcom/tencent/qqnt/patch/modules/misc/CustomUiModule;"
 
 _SIG_ON_VIEW_CREATED = "onViewCreated(Landroid/view/View;Landroid/os/Bundle;)V"
@@ -25,6 +27,15 @@ _SIG_ON_RESUME = "onResume()V"
 _SIG_ON_PAUSE = "onPause()V"
 _SIG_ON_DESTROY = "onDestroy()V"
 _SIG_ON_POST_THEME = "onPostThemeChanged()V"
+
+_SIG_LOGIN_ACT_BACK = "onBackEvent()Z"
+_SIG_LOGIN_ACT_NEW_INTENT = "doOnNewIntent(Landroid/content/Intent;)V"
+
+_SIG_START_ACT_1 = "startActivity(Landroid/content/Intent;)V"
+_SIG_START_ACT_2 = "startActivity(Landroid/content/Intent;Landroid/os/Bundle;)V"
+_SIG_FINISH = "finish()V"
+_SIG_OPEN_ANIM = "activityOpenAnimation()V"
+_SIG_CLOSE_ANIM = "activityCloseAnimation()V"
 
 _CREATE_VIEW_REGEX = (
     r"(invoke-static \{([vp]\d+), ([vp]\d+)\}, "
@@ -53,19 +64,31 @@ def build_custom_ui_rules(dex_data_dict):
     reg_phone_sigs = set()
     gateway_reg_sigs = set()
     half_dialog_sigs = set()
+    login_act_sigs = set()
+    qbase_sigs = set()
+    frag_mgr_cls = None
+    frag_mgr_completed_sig = None
+    frag_mgr_jump_sig = None
 
     found_base = False
     found_reg_phone = False
     found_gateway_reg = False
     found_half_dialog = False
+    found_login_act = False
+    found_qbase = False
+    found_frag_mgr = False
 
     for _, dex_bytes in dex_data_dict.items():
         need_base = (not found_base) and (b"BaseLoginFragment" in dex_bytes)
         need_reg_phone = (not found_reg_phone) and (b"RegisterPhoneNumFragment" in dex_bytes)
         need_gateway_reg = (not found_gateway_reg) and (b"GatewayRegisterFragment" in dex_bytes)
         need_half_dialog = (not found_half_dialog) and (b"LoginHalfScreenDialog" in dex_bytes)
+        need_login_act = (not found_login_act) and (b"LoginActivity" in dex_bytes)
+        need_qbase = (not found_qbase) and (b"QBaseActivity" in dex_bytes)
+        need_frag_mgr = (not found_frag_mgr) and (b"LoginFragmentManager" in dex_bytes)
 
-        if not (need_base or need_reg_phone or need_gateway_reg or need_half_dialog):
+        if not (need_base or need_reg_phone or need_gateway_reg or need_half_dialog
+                or need_login_act or need_qbase or need_frag_mgr):
             continue
 
         p = FastDexParser(dex_bytes)
@@ -105,7 +128,40 @@ def build_custom_ui_rules(dex_data_dict):
                 half_dialog_sigs = _collect_methods(p, c_idx)
                 found_half_dialog = True
 
-        if found_base and found_reg_phone and found_gateway_reg and found_half_dialog:
+        if need_login_act:
+            c_idx = p.find_class_index(_LOGIN_ACT_CLS)
+            if c_idx != -1:
+                login_act_sigs = _collect_methods(p, c_idx)
+                found_login_act = True
+
+        if need_qbase:
+            c_idx = p.find_class_index(_QBASE_ACT_CLS)
+            if c_idx != -1:
+                qbase_sigs = _collect_methods(p, c_idx)
+                found_qbase = True
+
+        if need_frag_mgr:
+            for cls_name, idx in p.find_classes_referencing_string_strictly("LoginFragmentManager", exclude=()):
+                info = p.find_method_info_referencing_string(
+                    idx,
+                    "onLoginSuccessCompleted uin=",
+                    required_proto="(Ljava/lang/String;Z)V",
+                )
+                if info:
+                    frag_mgr_cls = cls_name
+                    frag_mgr_completed_sig = f"{info[0]}{info[1]}"
+                    jump_info = p.find_method_info_referencing_string(
+                        idx,
+                        "loginFragmentType",
+                        required_proto="(Landroid/app/Activity;ILandroid/os/Bundle;Z)V",
+                    )
+                    if jump_info:
+                        frag_mgr_jump_sig = f"{jump_info[0]}{jump_info[1]}"
+                    found_frag_mgr = True
+                    break
+
+        if (found_base and found_reg_phone and found_gateway_reg and found_half_dialog
+                and found_login_act and found_qbase and found_frag_mgr):
             break
 
     if not base_cls:
@@ -239,7 +295,7 @@ def build_custom_ui_rules(dex_data_dict):
 """,
         })
 
-    # 4. LoginHalfScreenDialog (帮助弹窗)
+    # 4. LoginHalfScreenDialog (帮助/更多登录/切换账号弹窗)
     if _SIG_ON_CREATE_DIALOG in half_dialog_sigs:
         rules.append({
             "name": f"自定义登录半屏弹窗 ({_HALF_DIALOG_CLS}->onCreate)",
@@ -250,6 +306,139 @@ def build_custom_ui_rules(dex_data_dict):
             "smali": (
                 f"    invoke-static/range {{p0 .. p0}}, {_MODULE_CLS}->onDialogCreated(Ljava/lang/Object;)V\n"
                 "    return-void"
+            ),
+        })
+
+    # 5. LoginActivity 原位返回栈拦截与外部新意图复位
+    if _SIG_LOGIN_ACT_BACK in login_act_sigs:
+        rules.append({
+            "name": "登录主页面原位返回拦截 (LoginActivity->onBackEvent)",
+            "target_class": _LOGIN_ACT_CLS,
+            "target_method": _SIG_LOGIN_ACT_BACK,
+            "type": "INSERT_BEFORE",
+            "smali": f"""
+    invoke-static/range {{p0 .. p0}}, {_MODULE_CLS}->onLoginActivityBackPressed(Landroid/app/Activity;)Z
+    move-result v0
+    if-eqz v0, :cond_zzz_orig_back
+    const/4 v0, 0x1
+    return v0
+    :cond_zzz_orig_back
+""",
+        })
+
+    if _SIG_LOGIN_ACT_NEW_INTENT in login_act_sigs:
+        rules.append({
+            "name": "登录主页面新意图清理原位栈 (LoginActivity->doOnNewIntent)",
+            "target_class": _LOGIN_ACT_CLS,
+            "target_method": _SIG_LOGIN_ACT_NEW_INTENT,
+            "type": "INSERT_BEFORE",
+            "smali": f"""
+    invoke-static/range {{p0 .. p0}}, {_MODULE_CLS}->onLoginActivityNewIntent(Landroid/app/Activity;)V
+""",
+        })
+
+    # 6. QBaseActivity 转场与原位退栈拦截 (仅作用于 LoginActivity / LoginPublicFragmentActivity)
+    if _SIG_START_ACT_1 in qbase_sigs:
+        rules.append({
+            "name": "登录/注册无动画跳转拦截 (QBaseActivity->startActivity)",
+            "target_class": _QBASE_ACT_CLS,
+            "target_method": _SIG_START_ACT_1,
+            "type": "REGEX_REPLACE",
+            "regex": r"(invoke-static \{p0, p1\}, Lcom/tencent/mobileqq/app/QBaseActivity;->access\$001\(Lcom/tencent/mobileqq/app/QBaseActivity;Landroid/content/Intent;\)V)",
+            "smali": (
+                f"invoke-static {{p0, p1}}, {_MODULE_CLS}->onBeforeStartActivity(Landroid/app/Activity;Landroid/content/Intent;)V\n\n"
+                r"    \1"
+                f"\n\n    invoke-static {{p0, p1}}, {_MODULE_CLS}->onAfterStartActivity(Landroid/app/Activity;Landroid/content/Intent;)V"
+            ),
+        })
+
+    if _SIG_START_ACT_2 in qbase_sigs:
+        rules.append({
+            "name": "登录/注册无动画跳转拦截 Bundle 版 (QBaseActivity->startActivity)",
+            "target_class": _QBASE_ACT_CLS,
+            "target_method": _SIG_START_ACT_2,
+            "type": "REGEX_REPLACE",
+            "regex": r"(invoke-static \{p0, p1, p2\}, Lcom/tencent/mobileqq/app/QBaseActivity;->access\$101\(Lcom/tencent/mobileqq/app/QBaseActivity;Landroid/content/Intent;Landroid/os/Bundle;\)V)",
+            "smali": (
+                f"invoke-static {{p0, p1}}, {_MODULE_CLS}->onBeforeStartActivity(Landroid/app/Activity;Landroid/content/Intent;)V\n\n"
+                r"    \1"
+                f"\n\n    invoke-static {{p0, p1}}, {_MODULE_CLS}->onAfterStartActivity(Landroid/app/Activity;Landroid/content/Intent;)V"
+            ),
+        })
+
+    if _SIG_FINISH in qbase_sigs:
+        rules.append({
+            "name": "登录/注册退栈拦截与动画判定 (QBaseActivity->finish)",
+            "target_class": _QBASE_ACT_CLS,
+            "target_method": _SIG_FINISH,
+            "type": "REGEX_REPLACE",
+            "regex": r"(invoke-super \{p0\}, Landroid/app/Activity;->finish\(\)V)",
+            "smali": (
+                f"invoke-static {{p0}}, {_MODULE_CLS}->onBeforeFinishActivity(Landroid/app/Activity;)Z\n\n"
+                "    move-result v0\n\n"
+                "    if-eqz v0, :cond_zzz_do_finish\n\n"
+                "    return-void\n\n"
+                "    :cond_zzz_do_finish\n"
+                r"    \1"
+            ),
+        })
+
+    if _SIG_OPEN_ANIM in qbase_sigs:
+        rules.append({
+            "name": "登录/注册入场消动画兜底 (QBaseActivity->activityOpenAnimation)",
+            "target_class": _QBASE_ACT_CLS,
+            "target_method": _SIG_OPEN_ANIM,
+            "type": "REGEX_REPLACE",
+            "regex": r"return-void(?=\s*(?:\.end\s+method|$))",
+            "smali": (
+                f"    invoke-static {{p0}}, {_MODULE_CLS}->onActivityOpenAnimation(Landroid/app/Activity;)V\n"
+                "    return-void"
+            ),
+        })
+
+    if _SIG_CLOSE_ANIM in qbase_sigs:
+        rules.append({
+            "name": "登录/注册退场消动画 (QBaseActivity->activityCloseAnimation)",
+            "target_class": _QBASE_ACT_CLS,
+            "target_method": _SIG_CLOSE_ANIM,
+            "type": "REGEX_REPLACE",
+            "regex": r"return-void(?=\s*(?:\.end\s+method|$))",
+            "smali": (
+                f"    invoke-static {{p0}}, {_MODULE_CLS}->onActivityCloseAnimation(Landroid/app/Activity;)V\n"
+                "    return-void"
+            ),
+        })
+
+    # 7. LoginFragmentManager 登录同窗原位替换 + 登录成功批量清栈护盾
+    if frag_mgr_cls and frag_mgr_jump_sig:
+        rules.append({
+            "name": f"登录页同窗原位切换 ({frag_mgr_cls}->{frag_mgr_jump_sig})",
+            "target_class": frag_mgr_cls,
+            "target_method": frag_mgr_jump_sig,
+            "type": "REGEX_REPLACE",
+            "regex": r'(const-string/jumbo ([vp]\d+), "loginFragmentType"\s+invoke-virtual \{([vp]\d+), \2, ([vp]\d+)\}, Landroid/os/Bundle;->putInt\(Ljava/lang/String;I\)V)',
+            "smali": (
+                r"\1" "\n\n"
+                f"    invoke-static {{p1, \\4, \\3, p4}}, {_MODULE_CLS}->tryHandleInPlaceLoginJump(Landroid/app/Activity;ILandroid/os/Bundle;Z)Z\n\n"
+                r"    move-result \2" "\n\n"
+                r"    if-eqz \2, :cond_zzz_in_place_fallback" "\n\n"
+                "    return-void\n\n"
+                "    :cond_zzz_in_place_fallback"
+            ),
+        })
+
+    if frag_mgr_cls and frag_mgr_completed_sig:
+        rules.append({
+            "name": f"登录成功清栈护盾 ({frag_mgr_cls}->{frag_mgr_completed_sig})",
+            "target_class": frag_mgr_cls,
+            "target_method": frag_mgr_completed_sig,
+            "type": "REGEX_REPLACE",
+            "regex": r"(invoke-virtual \{([vp]\d+), ([vp]\d+)\}, L[^;]+;->[^\s(]+\(Z\)V\s+)(return-void(?=\s*(?:\.end\s+method|$)))",
+            "smali": (
+                f"invoke-static {{}}, {_MODULE_CLS}->onLoginStackClearBegin()V\n\n"
+                r"    \1"
+                f"invoke-static {{}}, {_MODULE_CLS}->onLoginStackClearEnd()V\n\n"
+                r"    \4"
             ),
         })
 

@@ -14,10 +14,12 @@ import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.animation.PathInterpolator;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import com.tencent.qqnt.patch.uiengine.theme.ThemeManager;
 import com.tencent.qqnt.patch.uiengine.theme.UiTheme;
 
 import java.util.ArrayList;
@@ -26,28 +28,56 @@ import java.util.List;
 /**
  * 真·液态玻璃登录页底部操作栏：
  * - 自定义图标按 74% 同心内圆居中裁切，四周保留均匀玻璃呼吸环、消除方形硬角
- * - 优先加载主题 icons/ 下的 ic_phone / ic_account / ic_register / ic_other_login(ic_more) / ic_qr / ic_zzz.*
+ * - 支持跨页相同图标原地静止/横向平滑微移、变动图标淡入过渡；具备内容签名去重防止重建打断动画
  */
 public class LoginBottomBarView extends LinearLayout {
 
     private static final int ROW_CONTAINER_ID = 0x7f0a47b7;
     private static final float ICON_INNER_RATIO = 0.74f;
 
+    public static final class SlotLayoutInfo {
+        public final int glyphType;
+        public final String label;
+        public final float centerX;
+        public final float topY;
+
+        SlotLayoutInfo(int glyphType, String label, float centerX, float topY) {
+            this.glyphType = glyphType;
+            this.label = label;
+            this.centerX = centerX;
+            this.topY = topY;
+        }
+    }
+
+    private static final class BuiltSlot {
+        final View view;
+        final int glyphType;
+        final String label;
+
+        BuiltSlot(View view, int glyphType, String label) {
+            this.view = view;
+            this.glyphType = glyphType;
+            this.label = label;
+        }
+    }
+
     private BackdropStageView mBackdrop;
     private ViewGroup mNativeActionsView;
     private LinearLayout mNativeRow;
     private UiTheme mTheme;
     private final List<View> mCircleViews = new ArrayList<>();
+    private final List<BuiltSlot> mBuiltSlots = new ArrayList<>();
+    private String mBuiltSignature = "";
 
     private final ViewGroup.OnHierarchyChangeListener mHierarchyListener = new ViewGroup.OnHierarchyChangeListener() {
         @Override
         public void onChildViewAdded(View parent, View child) {
-            post(LoginBottomBarView.this::rebuildItems);
+            post(() -> rebuildItemsIfNeeded(false));
         }
 
         @Override
         public void onChildViewRemoved(View parent, View child) {
-            post(LoginBottomBarView.this::rebuildItems);
+            post(() -> rebuildItemsIfNeeded(false));
         }
     };
 
@@ -61,7 +91,7 @@ public class LoginBottomBarView extends LinearLayout {
 
     public void bindBackdrop(BackdropStageView backdrop) {
         this.mBackdrop = backdrop;
-        rebuildItems();
+        rebuildItemsIfNeeded(true);
     }
 
     public void bindNativeActionsView(View nativeView, UiTheme theme) {
@@ -73,13 +103,13 @@ public class LoginBottomBarView extends LinearLayout {
                 mNativeRow.setOnHierarchyChangeListener(mHierarchyListener);
             }
         }
-        rebuildItems();
-        postDelayed(this::rebuildItems, 120L);
+        rebuildItemsIfNeeded(true);
+        postDelayed(() -> rebuildItemsIfNeeded(false), 120L);
     }
 
     public void applyTheme(UiTheme theme) {
         this.mTheme = theme;
-        rebuildItems();
+        rebuildItemsIfNeeded(true);
     }
 
     public void refreshGlass() {
@@ -88,7 +118,109 @@ public class LoginBottomBarView extends LinearLayout {
         }
     }
 
+    public List<SlotLayoutInfo> snapshotSlots() {
+        List<SlotLayoutInfo> list = new ArrayList<>();
+        int[] loc = new int[2];
+        for (BuiltSlot bs : mBuiltSlots) {
+            if (bs.view == null || bs.view.getVisibility() != View.VISIBLE || bs.view.getWidth() <= 0) continue;
+            bs.view.getLocationOnScreen(loc);
+            float cx = loc[0] + bs.view.getWidth() * 0.5f;
+            float top = loc[1];
+            list.add(new SlotLayoutInfo(bs.glyphType, bs.label, cx, top));
+        }
+        return list;
+    }
+
+    public void animateTransitionFrom(List<SlotLayoutInfo> prevSlots, long durationMs) {
+        if (mBuiltSlots.isEmpty()) return;
+        cancelTransitionAnim();
+
+        PathInterpolator interp = new PathInterpolator(0.22f, 1f, 0.36f, 1f);
+        float samePosSlopPx = UiDsl.dp(getContext(), 2.5f);
+
+        if (prevSlots == null || prevSlots.isEmpty()) {
+            for (BuiltSlot bs : mBuiltSlots) {
+                bs.view.setAlpha(0f);
+                bs.view.setScaleX(0.92f);
+                bs.view.setScaleY(0.92f);
+                bs.view.animate()
+                        .alpha(1f)
+                        .scaleX(1f)
+                        .scaleY(1f)
+                        .setDuration(durationMs)
+                        .setInterpolator(interp)
+                        .start();
+            }
+            return;
+        }
+
+        boolean[] used = new boolean[prevSlots.size()];
+        int[] curLoc = new int[2];
+
+        for (BuiltSlot bs : mBuiltSlots) {
+            View item = bs.view;
+            if (item == null || item.getWidth() <= 0) continue;
+
+            int matchIdx = -1;
+            for (int i = 0; i < prevSlots.size(); i++) {
+                if (used[i]) continue;
+                SlotLayoutInfo prev = prevSlots.get(i);
+                if (prev.glyphType == bs.glyphType && TextUtils.equals(prev.label, bs.label)) {
+                    matchIdx = i;
+                    break;
+                }
+            }
+
+            if (matchIdx >= 0) {
+                used[matchIdx] = true;
+                SlotLayoutInfo prev = prevSlots.get(matchIdx);
+                item.getLocationOnScreen(curLoc);
+                float curCx = curLoc[0] + item.getWidth() * 0.5f;
+                float dx = prev.centerX - curCx;
+                item.setAlpha(1f);
+                item.setScaleX(1f);
+                item.setScaleY(1f);
+                if (Math.abs(dx) > samePosSlopPx) {
+                    item.setTranslationX(dx);
+                    item.animate()
+                            .translationX(0f)
+                            .setDuration(durationMs)
+                            .setInterpolator(interp)
+                            .start();
+                } else {
+                    item.setTranslationX(0f);
+                }
+            } else {
+                item.setTranslationX(0f);
+                item.setAlpha(0f);
+                item.setScaleX(0.90f);
+                item.setScaleY(0.90f);
+                item.animate()
+                        .alpha(1f)
+                        .scaleX(1f)
+                        .scaleY(1f)
+                        .setDuration(durationMs)
+                        .setInterpolator(interp)
+                        .start();
+            }
+        }
+    }
+
+    public void cancelTransitionAnim() {
+        for (BuiltSlot bs : mBuiltSlots) {
+            if (bs.view != null) {
+                bs.view.animate().cancel();
+                bs.view.setAlpha(1f);
+                bs.view.setScaleX(1f);
+                bs.view.setScaleY(1f);
+                bs.view.setTranslationX(0f);
+                bs.view.setTranslationY(0f);
+            }
+        }
+    }
+
     public void detach() {
+        cancelTransitionAnim();
         if (mNativeRow != null) {
             try {
                 mNativeRow.setOnHierarchyChangeListener(null);
@@ -97,11 +229,17 @@ public class LoginBottomBarView extends LinearLayout {
         }
         mNativeActionsView = null;
         mBackdrop = null;
+        mBuiltSignature = "";
+        mBuiltSlots.clear();
         mCircleViews.clear();
         removeAllViews();
     }
 
     public void rebuildItems() {
+        rebuildItemsIfNeeded(true);
+    }
+
+    private void rebuildItemsIfNeeded(boolean force) {
         if (mTheme == null || mNativeActionsView == null) return;
         if (mNativeRow == null) {
             mNativeRow = findButtonsRowContainer(mNativeActionsView);
@@ -112,7 +250,14 @@ public class LoginBottomBarView extends LinearLayout {
         if (mNativeRow == null) return;
 
         List<SlotEntry> slots = collectVisibleSlots(mNativeRow);
+        String sig = buildSignature(slots, mTheme);
+        if (!force && sig.equals(mBuiltSignature) && !mBuiltSlots.isEmpty()) {
+            return;
+        }
+
+        mBuiltSignature = sig;
         mCircleViews.clear();
+        mBuiltSlots.clear();
         removeAllViews();
         if (slots.isEmpty()) return;
 
@@ -154,9 +299,21 @@ public class LoginBottomBarView extends LinearLayout {
             final View targetSlot = entry.slotView;
             item.setOnClickListener(v -> triggerNativeSlotClick(targetSlot));
 
+            mBuiltSlots.add(new BuiltSlot(item, glyphType, entry.label));
             LinearLayout.LayoutParams itemLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
             addView(item, itemLp);
         }
+    }
+
+    private static String buildSignature(List<SlotEntry> slots, UiTheme theme) {
+        StringBuilder sb = new StringBuilder();
+        sb.append(ThemeManager.getVersion()).append('|')
+                .append(theme.isNight ? 'N' : 'D').append('|')
+                .append(theme.id).append('|');
+        for (SlotEntry e : slots) {
+            sb.append(resolveGlyphType(e.label)).append(':').append(e.label).append(',');
+        }
+        return sb.toString();
     }
 
     private static Bitmap resolveCustomIcon(Context ctx, UiTheme theme, int glyphType, String label, int circleSize) {

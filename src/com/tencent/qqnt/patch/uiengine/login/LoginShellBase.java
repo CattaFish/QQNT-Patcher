@@ -3,7 +3,6 @@ package com.tencent.qqnt.patch.uiengine.login;
 import android.app.Activity;
 import android.content.Context;
 import android.os.Build;
-import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewParent;
@@ -25,26 +24,31 @@ import com.tencent.qqnt.patch.uiengine.widget.RoundActionButtonHost;
 import com.tencent.qqnt.patch.uiengine.widget.SystemBarsHelper;
 import com.tencent.qqnt.patch.uiengine.widget.UiDsl;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /**
- * 所有登录与注册子页共享的基础骨架：
- * - 接入 BackdropStageView + GlassTiltCardLayout + LoginTopBarBuilder + SystemBarsHelper
- * - 自适应 RelativeLayout / FrameLayout / LinearLayout / ScrollView 等各类根容器
+ * 所有登录与注册子页共享的基础骨架（布局与动画已解耦至 LoginShellLayoutHelper / LoginTransitionAnimator）。
  */
 abstract class LoginShellBase implements LoginUiController.LoginRenderer {
 
     private final String mShellTag;
     protected final ViewSnapshot mSnapshot = new ViewSnapshot();
     private final LoginTopBarBuilder mTopBarBuilder = new LoginTopBarBuilder();
+    private final LoginShellLayoutHelper mLayoutHelper = new LoginShellLayoutHelper();
+    private final LoginTransitionAnimator mTransitionAnimator = new LoginTransitionAnimator();
 
     protected Activity mActivity;
     protected ViewGroup mRootView;
     protected FrameLayout mShellRoot;
     protected BackdropStageView mBackdrop;
     protected LinearLayout mPageColumn;
+    protected View mTopSpacer;
     protected View mHeaderView;
     protected GlassTiltCardLayout mCardContainer;
     protected LiquidGlassDrawable mCardGlassDrawable;
     protected RoundActionButtonHost mRoundBtn;
+    protected View mBottomSpacer;
     protected LoginBottomBarView mBottomBar;
     protected View mCustomBottomView;
 
@@ -52,10 +56,22 @@ abstract class LoginShellBase implements LoginUiController.LoginRenderer {
     private Runnable mOnWindowFocusRegained;
 
     protected boolean mAttached = false;
-    private boolean mLastLandscape = false;
+    private boolean mJustAttached = false;
     private UiTheme mCurrentTheme;
 
     private final Runnable mBlurReadyCallback = this::refreshAllGlassViews;
+
+    private final LoginTransitionAnimator.HostCallback mAnimatorCallback = new LoginTransitionAnimator.HostCallback() {
+        @Override
+        public boolean isHostAttached() {
+            return mAttached;
+        }
+
+        @Override
+        public void onRefreshGlass() {
+            refreshAllGlassViews();
+        }
+    };
 
     LoginShellBase(String shellTag) {
         this.mShellTag = shellTag;
@@ -81,6 +97,34 @@ abstract class LoginShellBase implements LoginUiController.LoginRenderer {
         this.mOnWindowFocusRegained = r;
     }
 
+    boolean hasTopBackButton() {
+        return mTopBarBuilder.hasBackButton();
+    }
+
+    String getTopRightLabel() {
+        return mTopBarBuilder.getTopRightLabel();
+    }
+
+    List<String> snapshotCustomBottomLabels() {
+        List<String> labels = new ArrayList<>();
+        if (mCustomBottomView != null && mCustomBottomView.getVisibility() == View.VISIBLE) {
+            LoginTransitionAnimator.collectVisibleLabels(mCustomBottomView, labels);
+        }
+        return labels;
+    }
+
+    SystemBarsHelper.Snapshot consumeSysBarsSnapshotForInPlace() {
+        SystemBarsHelper.Snapshot snap = mSysBarsSnapshot;
+        mSysBarsSnapshot = null;
+        return snap;
+    }
+
+    void restoreSysBarsSnapshotForInPlace(SystemBarsHelper.Snapshot snap) {
+        if (mSysBarsSnapshot == null && snap != null) {
+            mSysBarsSnapshot = snap;
+        }
+    }
+
     @Override
     public final boolean attach(Object fragment, View rootView, Activity activity, UiTheme theme, Runnable onSwitchOriginal) {
         if (mAttached || !(rootView instanceof ViewGroup) || activity == null) {
@@ -91,6 +135,11 @@ abstract class LoginShellBase implements LoginUiController.LoginRenderer {
         mCurrentTheme = theme;
         if (!bindNativeViews(fragment, mRootView)) {
             return false;
+        }
+
+        LoginTransitionManager.Snapshot forwardSnap = LoginTransitionManager.consumeForwardSnapshot(activity, fragment);
+        if (LoginInPlaceRouter.hasInheritedSysBars()) {
+            mSysBarsSnapshot = LoginInPlaceRouter.consumeInheritedSysBars();
         }
 
         setupRootContainer();
@@ -123,6 +172,9 @@ abstract class LoginShellBase implements LoginUiController.LoginRenderer {
         UiDsl.disableClipping(mShellRoot);
 
         mBackdrop = new BackdropStageView(ctx, "login");
+        if (forwardSnap != null && forwardSnap.stageWidth > 0 && forwardSnap.stageHeight > 0) {
+            mBackdrop.setExpectedStageSize(forwardSnap.stageWidth, forwardSnap.stageHeight);
+        }
         mBackdrop.addBlurListener(mBlurReadyCallback);
         mShellRoot.addView(mBackdrop, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -136,11 +188,12 @@ abstract class LoginShellBase implements LoginUiController.LoginRenderer {
 
         mPageColumn = new LinearLayout(ctx);
         mPageColumn.setOrientation(LinearLayout.VERTICAL);
-        mPageColumn.setGravity(Gravity.CENTER_HORIZONTAL);
+        mPageColumn.setGravity(android.view.Gravity.CENTER_HORIZONTAL);
         UiDsl.disableClipping(mPageColumn);
         mPageColumn.setOnClickListener(v -> hideKeyboard(activity, v));
 
-        mPageColumn.addView(new View(ctx), new LinearLayout.LayoutParams(1, 0, 1.15f));
+        mTopSpacer = new View(ctx);
+        mPageColumn.addView(mTopSpacer, new LinearLayout.LayoutParams(1, 0, 1.0f));
 
         mHeaderView = buildHeaderView(ctx, theme);
         if (mHeaderView != null) {
@@ -164,14 +217,15 @@ abstract class LoginShellBase implements LoginUiController.LoginRenderer {
         LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(btnSize, btnSize);
         btnLp.topMargin = UiDsl.dp(ctx, 24f);
         btnLp.bottomMargin = UiDsl.dp(ctx, 10f);
-        btnLp.gravity = Gravity.CENTER_HORIZONTAL;
+        btnLp.gravity = android.view.Gravity.CENTER_HORIZONTAL;
         mPageColumn.addView(mRoundBtn, btnLp);
 
         View nativeBtn = getNativeLoginButton();
         mSnapshot.recordMovedOutside(nativeBtn);
         mRoundBtn.attachNativeButton(nativeBtn);
 
-        mPageColumn.addView(new View(ctx), new LinearLayout.LayoutParams(1, 0, 0.75f));
+        mBottomSpacer = new View(ctx);
+        mPageColumn.addView(mBottomSpacer, new LinearLayout.LayoutParams(1, UiDsl.dp(ctx, 80f)));
 
         View nativeBottom = getNativeBottomActions();
         if (nativeBottom != null) {
@@ -193,7 +247,8 @@ abstract class LoginShellBase implements LoginUiController.LoginRenderer {
         mShellRoot.addView(scrollView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        View topBar = mTopBarBuilder.build(ctx, activity, statusH, getNativeBackButton(), getNativeTopRightAction());
+        boolean forceShowBack = LoginInPlaceRouter.hasInPlaceBackStack(activity);
+        View topBar = mTopBarBuilder.build(ctx, activity, statusH, getNativeBackButton(), getNativeTopRightAction(), forceShowBack);
         if (topBar != null) {
             mShellRoot.addView(topBar);
         }
@@ -205,7 +260,11 @@ abstract class LoginShellBase implements LoginUiController.LoginRenderer {
             int w = r - l;
             int h = b - t;
             if (w > 0 && h > 0) {
-                updateResponsiveLayout(ctx, w, h, statusH, navH);
+                mLayoutHelper.update(
+                        ctx, w, h, statusH, navH, mTransitionAnimator.isRunning(), mCurrentTheme,
+                        mPageColumn, mTopSpacer, mHeaderView, mCardContainer,
+                        mRoundBtn, mBottomSpacer, mBottomBar, mCustomBottomView
+                );
                 refreshAllGlassViews();
             }
         };
@@ -214,27 +273,51 @@ abstract class LoginShellBase implements LoginUiController.LoginRenderer {
             if (mShellRoot != null) mShellRoot.removeOnLayoutChangeListener(layoutListener);
         });
 
-        int initW = ctx.getResources().getDisplayMetrics().widthPixels;
-        int initH = ctx.getResources().getDisplayMetrics().heightPixels;
-        mLastLandscape = !(initW > initH);
-        updateResponsiveLayout(ctx, initW, initH, statusH, navH);
+        int[] initSize = new int[2];
+        UiDsl.getRealWindowSize(ctx, activity, initSize);
+        int initW = (forwardSnap != null && forwardSnap.stageWidth > 0 && ((forwardSnap.stageWidth > forwardSnap.stageHeight) == (initSize[0] > initSize[1])))
+                ? forwardSnap.stageWidth : initSize[0];
+        int initH = (forwardSnap != null && forwardSnap.stageHeight > 0 && ((forwardSnap.stageWidth > forwardSnap.stageHeight) == (initSize[0] > initSize[1])))
+                ? forwardSnap.stageHeight : initSize[1];
+        mLayoutHelper.reset(initW > initH);
 
         mAttached = true;
+        mJustAttached = true;
         applyTheme(theme);
-
+        mLayoutHelper.update(
+                ctx, initW, initH, statusH, navH, false, mCurrentTheme,
+                mPageColumn, mTopSpacer, mHeaderView, mCardContainer,
+                mRoundBtn, mBottomSpacer, mBottomBar, mCustomBottomView
+        );
         applySystemBars(activity, theme);
-        mShellRoot.post(() -> {
-            if (mAttached) {
-                enforceRootFullBleed();
-                applySystemBars(mActivity, mCurrentTheme);
-            }
-        });
+
+        if (forwardSnap != null) {
+            mTransitionAnimator.play(
+                    forwardSnap, mLayoutHelper.getLastMeasuredCardH(),
+                    mShellRoot, mCardContainer, mHeaderView, mTopBarBuilder,
+                    mBottomBar, mCustomBottomView, mAnimatorCallback
+            );
+        }
         return true;
     }
 
     private void setupRootContainer() {
         mSnapshot.recordStyleOnly(mRootView);
+        mRootView.setBackground(null);
         mRootView.setPadding(0, 0, 0, 0);
+
+        ViewParent parent = mRootView.getParent();
+        while (parent instanceof View) {
+            View pv = (View) parent;
+            if (pv.getBackground() != null) {
+                mSnapshot.recordStyleOnly(pv);
+                pv.setBackground(null);
+            }
+            if (pv.getId() == android.R.id.content) {
+                break;
+            }
+            parent = pv.getParent();
+        }
 
         final boolean origFitsSysWin = mRootView.getFitsSystemWindows();
         mRootView.setFitsSystemWindows(false);
@@ -349,30 +432,31 @@ abstract class LoginShellBase implements LoginUiController.LoginRenderer {
         enforceRootFullBleed();
         applySystemBars(mActivity, mCurrentTheme);
         onResumeChild();
-        refreshAllGlassViews();
-    }
 
-    private void refreshAllGlassViews() {
-        if (mCardContainer != null) mCardContainer.invalidate();
-        if (mRoundBtn != null) mRoundBtn.refreshGlass();
-        if (mBottomBar != null) mBottomBar.refreshGlass();
-        mTopBarBuilder.invalidate();
-        invalidateViewTree(mCustomBottomView);
-    }
-
-    private static void invalidateViewTree(View v) {
-        if (v == null) return;
-        v.invalidate();
-        if (v instanceof ViewGroup) {
-            ViewGroup vg = (ViewGroup) v;
-            for (int i = 0; i < vg.getChildCount(); i++) {
-                invalidateViewTree(vg.getChildAt(i));
+        if (mJustAttached) {
+            mJustAttached = false;
+        } else {
+            LoginTransitionManager.Snapshot backSnap = LoginTransitionManager.consumeBackSnapshot(mActivity);
+            if (backSnap != null && mCardContainer != null) {
+                int targetH = mCardContainer.getHeight();
+                if (targetH <= 0) targetH = mLayoutHelper.getLastMeasuredCardH();
+                if (targetH <= 0 && mLayoutHelper.getLastMeasuredCardW() > 0) {
+                    targetH = LoginShellLayoutHelper.measureViewHeightForWidth(
+                            mCardContainer, mLayoutHelper.getLastMeasuredCardW());
+                }
+                mTransitionAnimator.play(
+                        backSnap, targetH,
+                        mShellRoot, mCardContainer, mHeaderView, mTopBarBuilder,
+                        mBottomBar, mCustomBottomView, mAnimatorCallback
+                );
             }
         }
+        refreshAllGlassViews();
     }
 
     @Override
     public final void onPause() {
+        mTransitionAnimator.cancel();
         if (mRoundBtn != null) mRoundBtn.pauseAnim();
     }
 
@@ -380,6 +464,8 @@ abstract class LoginShellBase implements LoginUiController.LoginRenderer {
     public final void detach() {
         if (!mAttached) return;
         mAttached = false;
+        mJustAttached = false;
+        mTransitionAnimator.cancel();
         SystemBarsHelper.restore(mActivity, mSysBarsSnapshot);
         mSysBarsSnapshot = null;
         if (mCardContainer != null) mCardContainer.cancelTiltAnim();
@@ -397,6 +483,8 @@ abstract class LoginShellBase implements LoginUiController.LoginRenderer {
         mTopBarBuilder.reset();
         mShellRoot = null;
         mBackdrop = null;
+        mTopSpacer = null;
+        mBottomSpacer = null;
         mCardContainer = null;
         mCardGlassDrawable = null;
         mRoundBtn = null;
@@ -406,52 +494,21 @@ abstract class LoginShellBase implements LoginUiController.LoginRenderer {
         mActivity = null;
     }
 
-    private void updateResponsiveLayout(Context ctx, int w, int h, int statusH, int navH) {
-        if (mPageColumn == null || mCardContainer == null) return;
-        boolean landscape = w > h;
-        int sidePad = UiDsl.dp(ctx, 20f);
-        int cardW = landscape
-                ? Math.min((int) (w * 0.44f), UiDsl.dp(ctx, 370f))
-                : Math.min(w - sidePad * 2, UiDsl.dp(ctx, 380f));
+    private void refreshAllGlassViews() {
+        if (mCardContainer != null) mCardContainer.invalidate();
+        if (mRoundBtn != null) mRoundBtn.refreshGlass();
+        if (mBottomBar != null) mBottomBar.refreshGlass();
+        mTopBarBuilder.invalidate();
+        invalidateViewTree(mCustomBottomView);
+    }
 
-        ViewGroup.LayoutParams cardLp = mCardContainer.getLayoutParams();
-        if (cardLp != null && cardLp.width != cardW) {
-            cardLp.width = cardW;
-            mCardContainer.setLayoutParams(cardLp);
-        }
-
-        if (mBottomBar != null && mBottomBar.getLayoutParams() != null) {
-            ViewGroup.LayoutParams blp = mBottomBar.getLayoutParams();
-            int targetBarW = landscape ? cardW : Math.min(w - sidePad * 2, UiDsl.dp(ctx, 380f));
-            if (blp.width != targetBarW) {
-                blp.width = targetBarW;
-                mBottomBar.setLayoutParams(blp);
-            }
-        }
-
-        if (mCustomBottomView != null && mCustomBottomView.getLayoutParams() != null) {
-            ViewGroup.LayoutParams clp = mCustomBottomView.getLayoutParams();
-            int targetBarW = landscape ? cardW : Math.min(w - sidePad * 2, UiDsl.dp(ctx, 380f));
-            if (clp.width != targetBarW) {
-                clp.width = targetBarW;
-                mCustomBottomView.setLayoutParams(clp);
-            }
-        }
-
-        if (landscape != mLastLandscape) {
-            mLastLandscape = landscape;
-            int bottomPad = navH + UiDsl.dp(ctx, 18f);
-            if (landscape) {
-                int leftPad = Math.max(UiDsl.dp(ctx, 36f), (int) (w * 0.06f));
-                mPageColumn.setGravity(Gravity.START);
-                mPageColumn.setPadding(leftPad, statusH + UiDsl.dp(ctx, 44f), sidePad, bottomPad);
-                alignToCardCenter(mHeaderView, cardW);
-                alignToCardCenter(mRoundBtn, cardW);
-            } else {
-                mPageColumn.setGravity(Gravity.CENTER_HORIZONTAL);
-                mPageColumn.setPadding(sidePad, statusH + UiDsl.dp(ctx, 56f), sidePad, bottomPad);
-                resetCenter(mHeaderView);
-                resetCenter(mRoundBtn);
+    private static void invalidateViewTree(View v) {
+        if (v == null) return;
+        v.invalidate();
+        if (v instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) v;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                invalidateViewTree(vg.getChildAt(i));
             }
         }
     }
@@ -480,9 +537,9 @@ abstract class LoginShellBase implements LoginUiController.LoginRenderer {
                 if (lp instanceof RelativeLayout.LayoutParams) {
                     ((RelativeLayout.LayoutParams) lp).addRule(RelativeLayout.CENTER_VERTICAL);
                 } else if (lp instanceof LinearLayout.LayoutParams) {
-                    ((LinearLayout.LayoutParams) lp).gravity = Gravity.CENTER_VERTICAL;
+                    ((LinearLayout.LayoutParams) lp).gravity = android.view.Gravity.CENTER_VERTICAL;
                 } else if (lp instanceof FrameLayout.LayoutParams) {
-                    ((FrameLayout.LayoutParams) lp).gravity |= Gravity.CENTER_VERTICAL;
+                    ((FrameLayout.LayoutParams) lp).gravity |= android.view.Gravity.CENTER_VERTICAL;
                 }
                 iv.setLayoutParams(lp);
             }
@@ -493,7 +550,7 @@ abstract class LoginShellBase implements LoginUiController.LoginRenderer {
         if (et == null) return;
         mSnapshot.recordStyleOnly(et);
         et.setPadding(et.getPaddingLeft(), 0, et.getPaddingRight(), 0);
-        et.setGravity(Gravity.CENTER);
+        et.setGravity(android.view.Gravity.CENTER);
         ViewGroup.LayoutParams lp = et.getLayoutParams();
         if (lp != null) {
             lp.height = ViewGroup.LayoutParams.MATCH_PARENT;
@@ -504,9 +561,9 @@ abstract class LoginShellBase implements LoginUiController.LoginRenderer {
             if (lp instanceof RelativeLayout.LayoutParams) {
                 ((RelativeLayout.LayoutParams) lp).addRule(RelativeLayout.CENTER_VERTICAL);
             } else if (lp instanceof FrameLayout.LayoutParams) {
-                ((FrameLayout.LayoutParams) lp).gravity = Gravity.CENTER;
+                ((FrameLayout.LayoutParams) lp).gravity = android.view.Gravity.CENTER;
             } else if (lp instanceof LinearLayout.LayoutParams) {
-                ((LinearLayout.LayoutParams) lp).gravity = Gravity.CENTER_VERTICAL;
+                ((LinearLayout.LayoutParams) lp).gravity = android.view.Gravity.CENTER_VERTICAL;
             }
             et.setLayoutParams(lp);
         }
@@ -547,22 +604,6 @@ abstract class LoginShellBase implements LoginUiController.LoginRenderer {
                 tintChildTextViews(vg.getChildAt(i), color);
             }
         }
-    }
-
-    private static void alignToCardCenter(View v, int cardW) {
-        if (v == null || !(v.getLayoutParams() instanceof LinearLayout.LayoutParams)) return;
-        LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) v.getLayoutParams();
-        lp.gravity = Gravity.START;
-        lp.leftMargin = (lp.width > 0) ? Math.max(0, (cardW - lp.width) / 2) : 0;
-        v.setLayoutParams(lp);
-    }
-
-    private static void resetCenter(View v) {
-        if (v == null || !(v.getLayoutParams() instanceof LinearLayout.LayoutParams)) return;
-        LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) v.getLayoutParams();
-        lp.gravity = Gravity.CENTER_HORIZONTAL;
-        lp.leftMargin = 0;
-        v.setLayoutParams(lp);
     }
 
     private static void hideKeyboard(Activity act, View v) {

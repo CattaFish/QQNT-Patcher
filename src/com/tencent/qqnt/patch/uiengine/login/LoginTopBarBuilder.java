@@ -11,6 +11,7 @@ import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.animation.PathInterpolator;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.TextView;
@@ -24,7 +25,7 @@ import com.tencent.qqnt.patch.util.PLog;
 
 /**
  * 登录与注册页共享顶部栏构建器：
- * 左侧 40dp 液态玻璃返回圆键 + 右侧可选辅助胶囊按钮。
+ * 左侧 40dp 液态玻璃返回圆键（支持原位栈深强制展示） + 右侧可选辅助胶囊按钮。
  */
 final class LoginTopBarBuilder {
 
@@ -40,9 +41,11 @@ final class LoginTopBarBuilder {
             Activity activity,
             int statusH,
             final View nativeBack,
-            final TextView nativeRight
+            final TextView nativeRight,
+            boolean forceShowBack
     ) {
-        boolean showBack = (nativeBack != null && nativeBack.getVisibility() == View.VISIBLE);
+        final boolean nativeBackVisible = (nativeBack != null && nativeBack.getVisibility() == View.VISIBLE);
+        boolean showBack = nativeBackVisible || forceShowBack;
         String rightLabel = (nativeRight != null && nativeRight.getVisibility() == View.VISIBLE && nativeRight.getText() != null)
                 ? nativeRight.getText().toString().trim()
                 : "";
@@ -76,7 +79,11 @@ final class LoginTopBarBuilder {
             PressMotion.attach(mBackCircleBtn, PressMotion.SCALE_BOTTOM_BTN);
             mBackCircleBtn.setOnClickListener(v -> {
                 try {
-                    nativeBack.performClick();
+                    if (nativeBackVisible && nativeBack.hasOnClickListeners()) {
+                        nativeBack.performClick();
+                    } else {
+                        activity.onBackPressed();
+                    }
                 } catch (Throwable t) {
                     PLog.e(TAG, "返回按钮透传异常", t);
                     if (t instanceof Error) throw (Error) t;
@@ -121,6 +128,52 @@ final class LoginTopBarBuilder {
         return bar;
     }
 
+    boolean hasBackButton() {
+        return mBackCircleBtn != null && mBackCircleBtn.getVisibility() == View.VISIBLE;
+    }
+
+    String getTopRightLabel() {
+        if (mTopRightGlassBtn == null || mTopRightGlassBtn.getVisibility() != View.VISIBLE) return "";
+        CharSequence cs = mTopRightGlassBtn.getText();
+        return cs != null ? cs.toString().trim() : "";
+    }
+
+    void applyTransitionFrom(boolean prevHasBack, String prevRightLabel, long durationMs) {
+        cancelTransitionAnim();
+        PathInterpolator interp = new PathInterpolator(0.22f, 1f, 0.36f, 1f);
+
+        if (mBackCircleBtn != null && !prevHasBack) {
+            mBackCircleBtn.setAlpha(0f);
+            mBackCircleBtn.animate()
+                    .alpha(1f)
+                    .setDuration(durationMs)
+                    .setInterpolator(interp)
+                    .start();
+        }
+        if (mTopRightGlassBtn != null) {
+            String curLabel = getTopRightLabel();
+            if (!TextUtils.equals(prevRightLabel, curLabel)) {
+                mTopRightGlassBtn.setAlpha(0f);
+                mTopRightGlassBtn.animate()
+                        .alpha(1f)
+                        .setDuration(durationMs)
+                        .setInterpolator(interp)
+                        .start();
+            }
+        }
+    }
+
+    void cancelTransitionAnim() {
+        if (mBackCircleBtn != null) {
+            mBackCircleBtn.animate().cancel();
+            mBackCircleBtn.setAlpha(1f);
+        }
+        if (mTopRightGlassBtn != null) {
+            mTopRightGlassBtn.animate().cancel();
+            mTopRightGlassBtn.setAlpha(1f);
+        }
+    }
+
     void applyTheme(Context ctx, BackdropStageView backdrop, UiTheme theme) {
         if (mBackCircleBtn != null) {
             mBackCircleBtn.setBackground(new LiquidGlassDrawable(ctx, backdrop, mBackCircleBtn, theme, 0f, true));
@@ -138,6 +191,7 @@ final class LoginTopBarBuilder {
     }
 
     void reset() {
+        cancelTransitionAnim();
         mBackCircleBtn = null;
         mBackCustomIv = null;
         mBackIconView = null;

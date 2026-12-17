@@ -17,7 +17,7 @@ import android.widget.TextView;
 /**
  * 3D 触控透视倾斜玻璃卡片容器：
  * - 仅当点击落点在卡片空白处（避开输入框、头像、勾选框、条款文字及功能按钮）时触发倾斜
- * - 按下平滑缓入，长按拖拽实时跟随，松手或失焦自动回平
+ * - 支持跨页高度过渡模式 (setAnimatedHeight)：保持内部控件自然尺寸不被挤压，仅改变玻璃容器尺寸并居中裁剪
  */
 public class GlassTiltCardLayout extends LinearLayout {
 
@@ -35,6 +35,9 @@ public class GlassTiltCardLayout extends LinearLayout {
 
     private float mStartRotX, mStartRotY, mStartScale, mStartTiltX, mStartTiltY;
     private float mTargetRotX, mTargetRotY, mTargetScale, mTargetTiltX, mTargetTiltY;
+
+    private int mAnimatedHeight = -1;
+    private int mMeasuredContentHeight = 0;
 
     public GlassTiltCardLayout(Context context) {
         super(context);
@@ -57,10 +60,47 @@ public class GlassTiltCardLayout extends LinearLayout {
         }
     }
 
+    public void setAnimatedHeight(int heightPx) {
+        if (mAnimatedHeight != heightPx) {
+            mAnimatedHeight = heightPx;
+            requestLayout();
+            invalidate();
+        }
+    }
+
     public void cancelTiltAnim() {
         if (mAnim != null) {
             mAnim.cancel();
             mAnim = null;
+        }
+    }
+
+    @Override
+    protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+        if (mAnimatedHeight >= 0) {
+            int unspecH = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED);
+            super.onMeasure(widthMeasureSpec, unspecH);
+            mMeasuredContentHeight = getMeasuredHeight();
+            setMeasuredDimension(getMeasuredWidth(), mAnimatedHeight);
+        } else {
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+            mMeasuredContentHeight = getMeasuredHeight();
+        }
+    }
+
+    @Override
+    protected void onLayout(boolean changed, int l, int t, int r, int b) {
+        super.onLayout(changed, l, t, r, b);
+        if (mAnimatedHeight >= 0 && mMeasuredContentHeight > 0) {
+            int dy = Math.round((mAnimatedHeight - mMeasuredContentHeight) * 0.5f);
+            if (dy != 0) {
+                for (int i = 0; i < getChildCount(); i++) {
+                    View child = getChildAt(i);
+                    if (child != null && child.getVisibility() != View.GONE) {
+                        child.offsetTopAndBottom(dy);
+                    }
+                }
+            }
         }
     }
 

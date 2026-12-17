@@ -10,7 +10,8 @@ import android.view.WindowManager;
 
 /**
  * 透明沉浸系统栏助手：
- * 统一管理 Activity 与半屏 Dialog 的状态栏/三大金刚透明化及无损快照还原。
+ * - 严格幂等控制：若当前颜色与 flags 已符合目标状态，不再重复调用 setSystemUiVisibility / requestApplyInsets，
+ *   避免首帧 performTraversals 期间触发二次 relayoutWindow 导致黑帧闪烁
  */
 public final class SystemBarsHelper {
 
@@ -42,33 +43,48 @@ public final class SystemBarsHelper {
                 }
             }
 
-            window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
-            window.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION);
-            window.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS);
-            window.setNavigationBarColor(Color.TRANSPARENT);
-            window.setStatusBarColor(Color.TRANSPARENT);
-
-            if (Build.VERSION.SDK_INT >= 29) {
-                window.setNavigationBarContrastEnforced(false);
-                window.setStatusBarContrastEnforced(false);
+            int winFlags = window.getAttributes().flags;
+            if ((winFlags & WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS) == 0
+                    || (winFlags & WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION) != 0
+                    || (winFlags & WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS) != 0) {
+                window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+                window.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION);
+                window.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS);
+            }
+            if (window.getNavigationBarColor() != Color.TRANSPARENT) {
+                window.setNavigationBarColor(Color.TRANSPARENT);
+            }
+            if (window.getStatusBarColor() != Color.TRANSPARENT) {
+                window.setStatusBarColor(Color.TRANSPARENT);
             }
 
-            int flags = decor.getSystemUiVisibility()
+            if (Build.VERSION.SDK_INT >= 29) {
+                if (window.isNavigationBarContrastEnforced()) {
+                    window.setNavigationBarContrastEnforced(false);
+                }
+                if (window.isStatusBarContrastEnforced()) {
+                    window.setStatusBarContrastEnforced(false);
+                }
+            }
+
+            int curFlags = decor.getSystemUiVisibility();
+            int desiredFlags = curFlags
                     | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
                     | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
                     | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
 
             if (Build.VERSION.SDK_INT >= 23) {
-                if (useDarkIcons) flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-                else flags &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                if (useDarkIcons) desiredFlags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                else desiredFlags &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
             }
-            if (useDarkIcons) {
-                flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
-            } else {
-                flags &= ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            if (Build.VERSION.SDK_INT >= 26) {
+                if (useDarkIcons) desiredFlags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                else desiredFlags &= ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
             }
-            decor.setSystemUiVisibility(flags);
-            decor.requestApplyInsets();
+            if (desiredFlags != curFlags) {
+                decor.setSystemUiVisibility(desiredFlags);
+                decor.requestApplyInsets();
+            }
             return snap;
         } catch (Throwable ignored) {
             return existing;
@@ -111,10 +127,9 @@ public final class SystemBarsHelper {
                     | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
                     | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
                     | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
-            if (!isNight) {
-                flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
-            } else {
-                flags &= ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            if (Build.VERSION.SDK_INT >= 26) {
+                if (!isNight) flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                else flags &= ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
             }
             decor.setSystemUiVisibility(flags);
         } catch (Throwable ignored) {}

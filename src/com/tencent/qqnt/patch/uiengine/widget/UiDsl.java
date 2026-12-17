@@ -1,11 +1,15 @@
 package com.tencent.qqnt.patch.uiengine.widget;
 
+import android.app.Activity;
 import android.content.Context;
+import android.content.ContextWrapper;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
+import android.util.DisplayMetrics;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowManager;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -18,6 +22,47 @@ public final class UiDsl {
 
     public static int dp(Context ctx, float dp) {
         return UiUtils.dp2px(ctx, dp);
+    }
+
+    public static Activity unwrapActivity(Context ctx) {
+        while (ctx instanceof ContextWrapper) {
+            if (ctx instanceof Activity) return (Activity) ctx;
+            ctx = ((ContextWrapper) ctx).getBaseContext();
+        }
+        return null;
+    }
+
+    /**
+     * 获取含系统栏的真实全屏窗口尺寸，消除 DisplayMetrics 与沉浸式布局后宽高差异引起的首帧缓存失配
+     */
+    @SuppressWarnings("deprecation")
+    public static void getRealWindowSize(Context ctx, Activity activity, int[] outWH) {
+        if (outWH == null || outWH.length < 2) return;
+        if (activity != null && activity.getWindow() != null) {
+            View decor = activity.getWindow().getDecorView();
+            if (decor != null && decor.getWidth() > 0 && decor.getHeight() > 0) {
+                outWH[0] = decor.getWidth();
+                outWH[1] = decor.getHeight();
+                return;
+            }
+        }
+        if (ctx != null) {
+            try {
+                WindowManager wm = (WindowManager) ctx.getSystemService(Context.WINDOW_SERVICE);
+                if (wm != null && wm.getDefaultDisplay() != null) {
+                    DisplayMetrics realDm = new DisplayMetrics();
+                    wm.getDefaultDisplay().getRealMetrics(realDm);
+                    if (realDm.widthPixels > 0 && realDm.heightPixels > 0) {
+                        outWH[0] = realDm.widthPixels;
+                        outWH[1] = realDm.heightPixels;
+                        return;
+                    }
+                }
+            } catch (Throwable ignored) {}
+            DisplayMetrics dm = ctx.getResources().getDisplayMetrics();
+            outWH[0] = dm.widthPixels;
+            outWH[1] = dm.heightPixels;
+        }
     }
 
     public static GradientDrawable roundedRect(Context ctx, int fillColor, float radiusDp, int strokeColor, float strokeDp) {
@@ -39,7 +84,7 @@ public final class UiDsl {
         gd.setShape(GradientDrawable.RECTANGLE);
         return gd;
     }
-    
+
     public static int hairlinePx(Context ctx) {
         if (ctx == null) return 1;
         return Math.max(1, Math.round(ctx.getResources().getDisplayMetrics().density * 0.65f));

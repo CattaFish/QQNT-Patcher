@@ -23,6 +23,7 @@ import java.util.WeakHashMap;
  * - 支持免重启热切换（开/关/换主题/日夜切换）
  * - 支持临时切回原版（单页逃生舱）
  * - 自动暂停/恢复 BaseLoginFragment 的 QUIPolarLightView 极光动画
+ * - 协同 LoginTransitionManager 与 LoginInPlaceRouter 追踪活跃外壳实例
  */
 public final class LoginUiController {
 
@@ -105,8 +106,14 @@ public final class LoginUiController {
 
     public static void onDestroy(Object fragment) {
         if (fragment == null) return;
+        Activity act = resolveFragmentActivity(fragment);
+        if (act != null && (act.isFinishing() || act.isDestroyed())) {
+            LoginInPlaceRouter.clearForActivity(act);
+        }
         PageState st = sStates.remove(fragment);
         if (st != null && st.renderer != null) {
+            LoginShellBase shell = (st.renderer instanceof LoginShellBase) ? (LoginShellBase) st.renderer : null;
+            LoginTransitionManager.unregisterActiveShell(fragment, shell);
             try {
                 st.renderer.detach();
             } catch (Throwable ignored) {}
@@ -121,7 +128,10 @@ public final class LoginUiController {
         boolean shouldEnable = CustomUiModule.isLoginUiActive() && !st.tempOriginalMode;
 
         if (!shouldEnable) {
+            LoginTransitionManager.clearAll();
             if (st.renderer != null) {
+                LoginShellBase shell = (st.renderer instanceof LoginShellBase) ? (LoginShellBase) st.renderer : null;
+                LoginTransitionManager.unregisterActiveShell(fragment, shell);
                 try {
                     st.renderer.detach();
                 } catch (Throwable t) {
@@ -142,6 +152,9 @@ public final class LoginUiController {
 
         if (st.renderer != null) {
             setPolarLightPaused(fragment, true);
+            if (st.renderer instanceof LoginShellBase) {
+                LoginTransitionManager.registerActiveShell(activity, fragment, (LoginShellBase) st.renderer);
+            }
             if (st.appliedThemeVersion != curVer || st.appliedNight != curNight) {
                 UiTheme theme = ThemeManager.loadActiveTheme(ctx);
                 st.renderer.applyTheme(theme);
@@ -177,7 +190,9 @@ public final class LoginUiController {
             st.appliedThemeVersion = curVer;
             st.appliedNight = curNight;
             if (renderer instanceof LoginShellBase) {
-                ((LoginShellBase) renderer).setWindowFocusCallback(() -> syncPage(fragment, st, false));
+                LoginShellBase shell = (LoginShellBase) renderer;
+                shell.setWindowFocusCallback(() -> syncPage(fragment, st, false));
+                LoginTransitionManager.registerActiveShell(activity, fragment, shell);
             }
             setPolarLightPaused(fragment, true);
         } else if (allowPostRetry && st.retryCount < MAX_RETRY_FRAMES) {
