@@ -23,6 +23,7 @@ import java.lang.reflect.Modifier;
  * - 关闭 QQProAvatarView 的 drawAreaMode(1) 强制内缩边距，使头像完全撑满 88dp 玻璃圆环
  * - 头像支持点击 Q 弹起伏动效 (PressMotion)
  * - 保持舒展大卡片尺寸，同时采用更通透的玻璃底色倍率 (0.42f) 减少壁纸遮挡
+ * - 承接右上角「帮助」入口 (0x7f0a41a8) 与返回键 (0x7f0a0943)
  */
 final class ReLoginRenderer extends LoginShellBase {
 
@@ -36,6 +37,8 @@ final class ReLoginRenderer extends LoginShellBase {
     private View mNativePrivacyRow;
     private View mNativeSwitchBtn;
     private View mNativeBottomActions;
+    private View mNativeBackBtn;
+    private TextView mNativeTopRightTv;
 
     ReLoginRenderer() {
         super("zzz_custom_relogin_shell");
@@ -83,11 +86,16 @@ final class ReLoginRenderer extends LoginShellBase {
         }
         mNativeBottomActions = findViewByTypeSuffix(root, "LoginPageBottomMoreActionsView");
         mNativeSwitchBtn = root.findViewById(0x7f0a8168);
+        mNativeBackBtn = root.findViewById(0x7f0a0943);
+        View topRightV = root.findViewById(0x7f0a41a8);
+        if (topRightV instanceof TextView) mNativeTopRightTv = (TextView) topRightV;
         return true;
     }
 
     @Override protected View getNativeLoginButton() { return mNativeLoginBtn; }
     @Override protected View getNativeBottomActions() { return mNativeBottomActions; }
+    @Override protected View getNativeBackButton() { return mNativeBackBtn; }
+    @Override protected TextView getNativeTopRightAction() { return mNativeTopRightTv; }
 
     @Override
     protected void populateCard(Context ctx, LinearLayout card, UiTheme theme) {

@@ -32,6 +32,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  * - 顶部 88dp 圆形头像（默认原生企鹅，输入 QQ 号防抖实时加载对应 QQ 高清头像）
  * - 隐藏账号输入框左侧原生小头像，保留右侧清空按钮
  * - 修复密码框小眼睛与清空叉叉压扁变形与文字垂直居中
+ * - 承接右上角「帮助」入口 (0x7f0a41a8)
  */
 final class AccountLoginRenderer extends LoginShellBase {
 
@@ -54,6 +55,7 @@ final class AccountLoginRenderer extends LoginShellBase {
     private View mNativeBottomActions;
     private View mNativeForgotTv;
     private View mNativeBackBtn;
+    private TextView mNativeTopRightTv;
 
     private final Handler mUiHandler = new Handler(Looper.getMainLooper());
     private final AtomicInteger mAvatarReqSeq = new AtomicInteger(0);
@@ -116,12 +118,15 @@ final class AccountLoginRenderer extends LoginShellBase {
             }
         }
         mNativeBackBtn = root.findViewById(0x7f0a0943);
+        View topRightV = root.findViewById(0x7f0a41a8);
+        if (topRightV instanceof TextView) mNativeTopRightTv = (TextView) topRightV;
         return true;
     }
 
     @Override protected View getNativeLoginButton() { return mNativeLoginBtn; }
     @Override protected View getNativeBottomActions() { return mNativeBottomActions; }
     @Override protected View getNativeBackButton() { return mNativeBackBtn; }
+    @Override protected TextView getNativeTopRightAction() { return mNativeTopRightTv; }
 
     @Override
     protected View buildHeaderView(Context ctx, UiTheme theme) {
