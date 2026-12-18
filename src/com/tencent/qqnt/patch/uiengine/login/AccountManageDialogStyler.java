@@ -24,19 +24,9 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 切换账号 / 账号管理弹窗 (relogin.dialog.y) 液态玻璃专属适配器：
- * - 顶栏居中标题「选择要登录的账号」，左上角承接原版「管理 / 完成」按钮
- * - 替换原版不透明 #1C1C1E 列表框、硬灰分割线与添加账号分隔线
- * - 通过 OnPreDrawListener 守卫拦截编辑态 (notifyDataSetChanged) 对 itemView 深色背景的回写
+ * 切换账号 / 账号管理弹窗液态玻璃适配器。
  */
 final class AccountManageDialogStyler {
-
-    private static final int ID_Y_TITLE = 0x7f0a85b6;
-    private static final int ID_Y_EDIT = 0x7f0a82ac;
-    private static final int ID_Y_SCROLL = 0x7f0a0c2b;
-    private static final int ID_Y_RECYCLER = 0x7f0a6a24;
-    private static final int ID_Y_ADD_ACCOUNT = 0x7f0a3d22;
-    private static final int ID_Y_DIVIDER_ADD = 0x7f0a1a15;
 
     private static final int TAG_KEY_ROW_GUARD = 0x5A5A2001;
     private static final int TAG_KEY_ROW_BG = 0x5A5A2002;
@@ -50,8 +40,7 @@ final class AccountManageDialogStyler {
             View headerView,
             UiTheme theme
     ) {
-        View root = findContentRoot(searchRoot, dialog, ID_Y_RECYCLER);
-        if (root == null) root = findContentRoot(searchRoot, dialog, ID_Y_SCROLL);
+        View root = findContentRoot(searchRoot, dialog);
         if (root == null) {
             if (headerView != null) {
                 DialogHeaderStyler.decorateHeader(ctx, headerView, theme, "选择要登录的账号", null);
@@ -59,19 +48,19 @@ final class AccountManageDialogStyler {
             return;
         }
 
-        View titleV = root.findViewById(ID_Y_TITLE);
-        String headerTitle = "";
-        if (titleV instanceof TextView && ((TextView) titleV).getText() != null) {
-            headerTitle = ((TextView) titleV).getText().toString().trim();
-        }
-        if (headerTitle.isEmpty()) headerTitle = "选择要登录的账号";
+        View scrollV = LoginViewFinder.findViewByTypeSuffix(root, "BounceScrollView");
+        View recyclerV = LoginViewFinder.findViewByTypeSuffix(root, "RecyclerView");
 
-        View editV = root.findViewById(ID_Y_EDIT);
-        TextView editBtn = (editV instanceof TextView) ? (TextView) editV : null;
+        TextView[] topTexts = findHeaderTitleAndEditBtn(root, scrollV);
+        TextView titleV = topTexts[0];
+        TextView editBtn = topTexts[1];
+
+        String headerTitle = LoginViewFinder.extractTextAnyVisibility(titleV);
+        if (headerTitle.isEmpty()) headerTitle = "选择要登录的账号";
 
         if (titleV != null) {
             ViewParent tp = titleV.getParent();
-            if (tp instanceof ViewGroup && tp != root && !hasDescendantId((View) tp, ID_Y_SCROLL)) {
+            if (tp instanceof ViewGroup && tp != root && !isAncestor(tp, scrollV)) {
                 if (editBtn != null && editBtn.getParent() == tp) {
                     ((ViewGroup) tp).removeView(editBtn);
                 }
@@ -95,17 +84,7 @@ final class AccountManageDialogStyler {
         int padH = UiDsl.dp(ctx, 16f);
         root.setPadding(padH, UiDsl.dp(ctx, 14f), padH, navH + UiDsl.dp(ctx, 20f));
 
-        View scrollV = root.findViewById(ID_Y_SCROLL);
-        View recyclerV = root.findViewById(ID_Y_RECYCLER);
-        View addAccV = root.findViewById(ID_Y_ADD_ACCOUNT);
-        View dividerV = root.findViewById(ID_Y_DIVIDER_ADD);
-
-        ViewGroup listCard = null;
-        if (scrollV != null && scrollV.getParent() instanceof ViewGroup && scrollV.getParent() != root) {
-            listCard = (ViewGroup) scrollV.getParent();
-        } else if (addAccV != null && addAccV.getParent() instanceof ViewGroup && addAccV.getParent() != root) {
-            listCard = (ViewGroup) addAccV.getParent();
-        }
+        ViewGroup listCard = resolveListCard(root, scrollV, recyclerV);
         if (listCard != null) {
             listCard.setBackground(UiDsl.roundedRect(ctx, theme.inputBgColor, 16f, theme.inputStrokeColor, 1f));
         }
@@ -114,6 +93,10 @@ final class AccountManageDialogStyler {
             replaceAccountListDivider(ctx, recyclerV, theme);
             attachAccountRowThemeSync(ctx, (ViewGroup) recyclerV, theme);
         }
+
+        View[] footerPair = findFooterDividerAndAddBtn(listCard, scrollV);
+        View dividerV = footerPair[0];
+        View addAccV = footerPair[1];
 
         if (dividerV != null) {
             dividerV.setBackground(UiDsl.hairlineDividerDrawable(theme));
@@ -137,29 +120,89 @@ final class AccountManageDialogStyler {
         }
     }
 
-    private static View findContentRoot(View searchRoot, Dialog dialog, int targetId) {
-        View fieldRoot = findContentRootField(dialog, targetId);
-        if (fieldRoot != null) return fieldRoot;
-        if (searchRoot != null && searchRoot.findViewById(targetId) != null) return searchRoot;
-        return null;
-    }
-
-    private static View findContentRootField(Dialog dialog, int targetId) {
+    private static View findContentRoot(View searchRoot, Dialog dialog) {
         for (Class<?> cur = dialog.getClass(); cur != null && cur != Dialog.class && cur != Object.class; cur = cur.getSuperclass()) {
             for (Field f : cur.getDeclaredFields()) {
                 if (Modifier.isStatic(f.getModifiers())) continue;
-                if (f.getType() == View.class) {
+                if (View.class.isAssignableFrom(f.getType())) {
                     try {
                         f.setAccessible(true);
                         Object v = f.get(dialog);
-                        if (v instanceof View && ((View) v).findViewById(targetId) != null) {
+                        if (v instanceof View && LoginViewFinder.findViewByTypeSuffix((View) v, "RecyclerView") != null) {
                             return (View) v;
                         }
                     } catch (Throwable ignored) {}
                 }
             }
         }
+        if (searchRoot != null && LoginViewFinder.findViewByTypeSuffix(searchRoot, "RecyclerView") != null) {
+            return searchRoot;
+        }
         return null;
+    }
+
+    private static TextView[] findHeaderTitleAndEditBtn(View root, View scrollV) {
+        TextView[] out = new TextView[2]; // [0]=title, [1]=editBtn
+        collectTopHeaderTexts(root, scrollV, out);
+        return out;
+    }
+
+    private static void collectTopHeaderTexts(View v, View stopBranch, TextView[] out) {
+        if (v == null || v == stopBranch || v.getClass().getName().endsWith("RecyclerView")) return;
+        if (v instanceof TextView && !(v instanceof Button)) {
+            TextView tv = (TextView) v;
+            String s = LoginViewFinder.extractTextAnyVisibility(tv);
+            if (tv.hasOnClickListeners() && out[1] == null && s.length() <= 6) {
+                out[1] = tv;
+            } else if (!tv.hasOnClickListeners() && out[0] == null && !s.isEmpty() && !s.contains("添加")) {
+                out[0] = tv;
+            }
+            return;
+        }
+        if (v instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) v;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                collectTopHeaderTexts(vg.getChildAt(i), stopBranch, out);
+            }
+        }
+    }
+
+    private static ViewGroup resolveListCard(View root, View scrollV, View recyclerV) {
+        View anchor = (scrollV != null) ? scrollV : recyclerV;
+        if (anchor != null && anchor.getParent() instanceof ViewGroup && anchor.getParent() != root) {
+            return (ViewGroup) anchor.getParent();
+        }
+        return null;
+    }
+
+    private static View[] findFooterDividerAndAddBtn(ViewGroup listCard, View scrollV) {
+        View[] out = new View[2]; // [0]=divider, [1]=addAccountView
+        if (listCard == null) return out;
+        boolean passedScroll = (scrollV == null);
+        for (int i = 0; i < listCard.getChildCount(); i++) {
+            View c = listCard.getChildAt(i);
+            if (c == scrollV) {
+                passedScroll = true;
+                continue;
+            }
+            if (!passedScroll) continue;
+            if (c.hasOnClickListeners() && out[1] == null) {
+                out[1] = c;
+            } else if (!(c instanceof ViewGroup) && !c.hasOnClickListeners() && out[0] == null) {
+                out[0] = c;
+            }
+        }
+        return out;
+    }
+
+    private static boolean isAncestor(ViewParent candidate, View target) {
+        if (candidate == null || target == null) return false;
+        ViewParent p = target.getParent();
+        while (p != null) {
+            if (p == candidate) return true;
+            p = p.getParent();
+        }
+        return false;
     }
 
     private static void replaceAccountListDivider(Context ctx, View recyclerView, UiTheme theme) {
@@ -329,9 +372,5 @@ final class AccountManageDialogStyler {
                 tintPlainTexts((ViewGroup) c, color);
             }
         }
-    }
-
-    private static boolean hasDescendantId(View v, int id) {
-        return v != null && v.findViewById(id) != null;
     }
 }

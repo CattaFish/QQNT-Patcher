@@ -6,6 +6,8 @@ import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.Button;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -19,13 +21,13 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 
 /**
- * 已有账号快捷重登页 (ReLoginFragment) 专属绑定与内容组装：
- * - 关闭 QQProAvatarView 的 drawAreaMode(1) 强制内缩边距，使头像完全撑满 88dp 玻璃圆环
- * - 头像支持点击 Q 弹起伏动效 (PressMotion)
- * - 保持舒展大卡片尺寸，同时采用更通透的玻璃底色倍率 (0.42f) 减少壁纸遮挡
- * - 承接右上角「帮助」入口 (0x7f0a41a8) 与返回键 (0x7f0a0943)
+ * 已有账号快捷重登页 (ReLoginFragment) 专属绑定与内容组装。
  */
 final class ReLoginRenderer extends LoginShellBase {
+
+    private static final int FALLBACK_SWITCH_BTN = 0x7f0a8168;
+    private static final int FALLBACK_BACK_BTN = 0x7f0a0943;
+    private static final int FALLBACK_TOP_RIGHT_TV = 0x7f0a41a8;
 
     private FrameLayout mAvatarRing;
     private TextView mSwitchAccountBtn;
@@ -69,7 +71,7 @@ final class ReLoginRenderer extends LoginShellBase {
                     mNativeLoginBtn = v;
                 } else if (mNativePrivacyCheckBox == null && typeName.endsWith("QUICheckBox")) {
                     mNativePrivacyCheckBox = v;
-                } else if (mNativeNicknameTv == null && val instanceof TextView && !(val instanceof android.widget.Button)) {
+                } else if (mNativeNicknameTv == null && val instanceof TextView && !(val instanceof Button)) {
                     mNativeNicknameTv = (TextView) val;
                 }
             } catch (Throwable ignored) {}
@@ -84,12 +86,47 @@ final class ReLoginRenderer extends LoginShellBase {
                 mNativePrivacyRow = p;
             }
         }
-        mNativeBottomActions = findViewByTypeSuffix(root, "LoginPageBottomMoreActionsView");
-        mNativeSwitchBtn = root.findViewById(0x7f0a8168);
-        mNativeBackBtn = root.findViewById(0x7f0a0943);
-        View topRightV = root.findViewById(0x7f0a41a8);
-        if (topRightV instanceof TextView) mNativeTopRightTv = (TextView) topRightV;
+        mNativeBottomActions = LoginViewFinder.findViewByTypeSuffix(root, "LoginPageBottomMoreActionsView");
+        mNativeBackBtn = LoginViewFinder.findBackButton(
+                root, FALLBACK_BACK_BTN,
+                mNativeAvatar, mNativeLoginBtn, mNativePrivacyRow, mNativeBottomActions);
+        mNativeTopRightTv = LoginViewFinder.findTopRightAction(
+                root, mNativeBackBtn, FALLBACK_TOP_RIGHT_TV,
+                mNativeAvatar, mNativeNicknameTv, mNativeLoginBtn, mNativePrivacyRow, mNativeBottomActions);
+        mNativeSwitchBtn = findSwitchAccountButton(root);
         return true;
+    }
+
+    private View findSwitchAccountButton(ViewGroup root) {
+        View hit = findSwitchByText(root);
+        if (hit != null) return hit;
+        View byId = root.findViewById(FALLBACK_SWITCH_BTN);
+        if (byId != null && !LoginViewFinder.isUnderAny(byId, mNativePrivacyRow, mNativeBottomActions)) {
+            return byId;
+        }
+        return null;
+    }
+
+    private View findSwitchByText(View v) {
+        if (v == null || v == mNativeNicknameTv || v == mNativeTopRightTv || v == mNativeLoginBtn
+                || LoginViewFinder.isUnderAny(v, mNativePrivacyRow, mNativeBottomActions)) {
+            return null;
+        }
+        if (v instanceof TextView && !(v instanceof EditText)) {
+            String txt = LoginViewFinder.extractTextAnyVisibility((TextView) v);
+            if (v.hasOnClickListeners() && txt.contains("切换")) {
+                return v;
+            }
+            return null;
+        }
+        if (v instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) v;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                View hit = findSwitchByText(vg.getChildAt(i));
+                if (hit != null) return hit;
+            }
+        }
+        return null;
     }
 
     @Override protected View getNativeLoginButton() { return mNativeLoginBtn; }
@@ -126,8 +163,7 @@ final class ReLoginRenderer extends LoginShellBase {
         mNativeAvatar.setVisibility(View.VISIBLE);
 
         final View avatarView = mNativeAvatar;
-        final int origMode = readAvatarDrawAreaMode(avatarView, 1);
-        mSnapshot.addCleanup(() -> setAvatarDrawAreaMode(avatarView, origMode));
+        mSnapshot.addCleanup(() -> setAvatarDrawAreaMode(avatarView, 1));
         enforceAvatarFullBleed();
 
         mSnapshot.moveTo(mNativeNicknameTv, card,
@@ -183,18 +219,6 @@ final class ReLoginRenderer extends LoginShellBase {
         mNativeAvatar.requestLayout();
     }
 
-    private static int readAvatarDrawAreaMode(View avatarView, int fallback) {
-        if (avatarView == null) return fallback;
-        try {
-            Field f = avatarView.getClass().getDeclaredField("G");
-            if (f.getType() == int.class) {
-                f.setAccessible(true);
-                return f.getInt(avatarView);
-            }
-        } catch (Throwable ignored) {}
-        return fallback;
-    }
-
     private static void setAvatarDrawAreaMode(View avatarView, int mode) {
         if (avatarView == null) return;
         try {
@@ -222,19 +246,6 @@ final class ReLoginRenderer extends LoginShellBase {
                         if (v != null) return v;
                     } catch (Throwable ignored) {}
                 }
-            }
-        }
-        return null;
-    }
-
-    private static View findViewByTypeSuffix(View root, String suffix) {
-        if (root == null) return null;
-        if (root.getClass().getName().endsWith(suffix)) return root;
-        if (root instanceof ViewGroup) {
-            ViewGroup vg = (ViewGroup) root;
-            for (int i = 0; i < vg.getChildCount(); i++) {
-                View hit = findViewByTypeSuffix(vg.getChildAt(i), suffix);
-                if (hit != null) return hit;
             }
         }
         return null;

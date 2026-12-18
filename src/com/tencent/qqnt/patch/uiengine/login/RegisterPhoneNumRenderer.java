@@ -19,23 +19,15 @@ import com.tencent.qqnt.patch.uiengine.widget.UiDsl;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
- * 手机号注册页 (RegisterPhoneNumFragment) 专属页面组装器：
- * - 复用 PhoneInputRowBinder 实现与手机号登录页一致的居中对齐体验
- * - 100% 真控件无损搬运，保留 IQSecChannel 对输入框、复选框与主按钮的触摸风控采集
+ * 手机号注册页 (RegisterPhoneNumFragment) 专属页面组装器。
  */
 final class RegisterPhoneNumRenderer extends LoginShellBase {
 
-    private static final int ID_BACK_BTN = 0x7f0a0943;
-    private static final int ID_PHONE_ROW = 0x7f0a4f73;
-    private static final int ID_COUNTRY_BOX = 0x7f0a111e;
-    private static final int ID_COUNTRY_CODE_TV = 0x7f0a16aa;
-    private static final int ID_PHONE_CLEAR_IV = 0x7f0a4f70;
-    private static final int ID_PRIVACY_ROW = 0x7f0a527f;
-    private static final int ID_NEXT_BTN = 0x7f0a4a8c;
-    private static final int ID_PRETTY_BTN = 0x7f0a0dd0;
-    private static final int ID_PRETTY_BOTTOM = 0x7f0a47ca;
+    private static final int FALLBACK_BACK_BTN = 0x7f0a0943;
 
     private TextView mCardTitleTv;
     private View mTitleHairline;
@@ -66,6 +58,9 @@ final class RegisterPhoneNumRenderer extends LoginShellBase {
     protected boolean bindNativeViews(Object fragment, ViewGroup root) {
         if (fragment == null) return false;
 
+        List<View> quiButtons = new ArrayList<>();
+        List<LinearLayout> linearFields = new ArrayList<>();
+
         for (Class<?> cur = fragment.getClass(); cur != null && cur != Object.class; cur = cur.getSuperclass()) {
             for (Field f : cur.getDeclaredFields()) {
                 if (Modifier.isStatic(f.getModifiers())) continue;
@@ -84,60 +79,81 @@ final class RegisterPhoneNumRenderer extends LoginShellBase {
                         mNativePhoneEt = (EditText) val;
                     } else if (mNativePrivacyCheckBox == null && val instanceof CheckBox) {
                         mNativePrivacyCheckBox = (CheckBox) val;
-                    } else if (mNativeNextBtn == null && typeName.endsWith("QUIButton") && v.getId() == ID_NEXT_BTN) {
-                        mNativeNextBtn = v;
+                    } else if (typeName.endsWith("QUIButton")) {
+                        quiButtons.add(v);
+                    } else if (val instanceof LinearLayout) {
+                        linearFields.add((LinearLayout) val);
                     }
                 } catch (Throwable ignored) {}
             }
         }
 
-        if (mNativeNextBtn == null) {
-            mNativeNextBtn = root.findViewById(ID_NEXT_BTN);
+        View prettyExp1Btn = null;
+        for (View btn : quiButtons) {
+            String txt = (btn instanceof TextView) ? LoginViewFinder.extractTextAnyVisibility((TextView) btn) : "";
+            if (txt.contains("靓号")) {
+                prettyExp1Btn = btn;
+            } else if (mNativeNextBtn == null) {
+                mNativeNextBtn = btn;
+            }
+        }
+        if (mNativeNextBtn == null && !quiButtons.isEmpty()) {
+            mNativeNextBtn = quiButtons.get(0);
         }
         if (mNativePhoneEt == null || mNativeNextBtn == null) return false;
 
-        View phoneRowV = root.findViewById(ID_PHONE_ROW);
-        if (phoneRowV instanceof ViewGroup) {
-            mNativePhoneRow = (ViewGroup) phoneRowV;
-        } else if (mNativePhoneEt.getParent() instanceof ViewGroup && mNativePhoneEt.getParent() != root) {
+        if (mNativePhoneEt.getParent() instanceof ViewGroup && mNativePhoneEt.getParent() != root) {
             mNativePhoneRow = (ViewGroup) mNativePhoneEt.getParent();
         }
         if (mNativePhoneRow == null) return false;
 
-        View countryV = mNativePhoneRow.findViewById(ID_COUNTRY_BOX);
-        mNativeCountryBox = (countryV instanceof LinearLayout)
-                ? (LinearLayout) countryV : LoginViewFinder.findFirstLinearWithText(mNativePhoneRow);
+        mNativeCountryBox = LoginViewFinder.findFirstLinearWithText(mNativePhoneRow);
         if (mNativeCountryBox != null) {
-            View codeV = mNativeCountryBox.findViewById(ID_COUNTRY_CODE_TV);
-            mNativeCountryCodeTv = (codeV instanceof TextView)
-                    ? (TextView) codeV : LoginViewFinder.findFirstChildOfType(mNativeCountryBox, TextView.class);
+            mNativeCountryCodeTv = findCountryCodeTextView(mNativeCountryBox);
             mNativeCountryArrowIv = LoginViewFinder.findFirstChildOfType(mNativeCountryBox, ImageView.class);
         }
 
-        View clearV = mNativePhoneRow.findViewById(ID_PHONE_CLEAR_IV);
-        mNativePhoneClearIv = (clearV instanceof ImageView)
-                ? (ImageView) clearV : LoginViewFinder.findDirectChildImageView(mNativePhoneRow);
+        mNativePhoneClearIv = LoginViewFinder.findDirectChildImageView(mNativePhoneRow);
 
-        View privRowV = root.findViewById(ID_PRIVACY_ROW);
-        if (privRowV instanceof ViewGroup) {
-            mNativePrivacyRow = (ViewGroup) privRowV;
-        } else if (mNativePrivacyCheckBox != null && mNativePrivacyCheckBox.getParent() instanceof ViewGroup) {
+        if (mNativePrivacyCheckBox != null && mNativePrivacyCheckBox.getParent() instanceof ViewGroup) {
             ViewGroup p = (ViewGroup) mNativePrivacyCheckBox.getParent();
             if (p != root && !isDescendant(p, mNativePhoneRow) && !isDescendant(p, mNativeNextBtn)) {
                 mNativePrivacyRow = p;
             }
         }
 
-        mNativeBackBtn = root.findViewById(ID_BACK_BTN);
-
-        View prettyBtn = root.findViewById(ID_PRETTY_BTN);
-        View prettyBottom = root.findViewById(ID_PRETTY_BOTTOM);
-        if (prettyBtn != null && prettyBtn.getVisibility() == View.VISIBLE) {
-            mNativePrettyEntry = prettyBtn;
-        } else if (prettyBottom != null && prettyBottom.getVisibility() == View.VISIBLE) {
-            mNativePrettyEntry = prettyBottom;
+        LinearLayout prettyBottomBox = null;
+        for (LinearLayout ll : linearFields) {
+            if (ll == root || ll == mNativePhoneRow || ll == mNativeCountryBox || ll == mNativePrivacyRow) continue;
+            TextView tv = LoginViewFinder.findFirstChildOfType(ll, TextView.class);
+            if (tv != null && LoginViewFinder.extractTextAnyVisibility(tv).contains("靓号")) {
+                prettyBottomBox = ll;
+                break;
+            }
         }
+        if (prettyExp1Btn != null && prettyExp1Btn.getVisibility() == View.VISIBLE) {
+            mNativePrettyEntry = prettyExp1Btn;
+        } else if (prettyBottomBox != null && prettyBottomBox.getVisibility() == View.VISIBLE) {
+            mNativePrettyEntry = prettyBottomBox;
+        }
+
+        mNativeBackBtn = LoginViewFinder.findBackButton(
+                root, FALLBACK_BACK_BTN,
+                mNativePhoneRow, mNativePrivacyRow, mNativeNextBtn, prettyExp1Btn, prettyBottomBox);
         return true;
+    }
+
+    private static TextView findCountryCodeTextView(LinearLayout box) {
+        TextView first = null;
+        for (int i = 0; i < box.getChildCount(); i++) {
+            View c = box.getChildAt(i);
+            if (c instanceof TextView) {
+                TextView tv = (TextView) c;
+                if (first == null) first = tv;
+                if (LoginViewFinder.extractTextAnyVisibility(tv).startsWith("+")) return tv;
+            }
+        }
+        return first;
     }
 
     @Override protected View getNativeLoginButton() { return mNativeNextBtn; }

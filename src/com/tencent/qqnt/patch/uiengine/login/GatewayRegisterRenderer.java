@@ -6,7 +6,9 @@ import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.Button;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -17,27 +19,15 @@ import com.tencent.qqnt.patch.uiengine.widget.UiDsl;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
- * 本机号码一键注册页 (GatewayRegisterFragment) 专属页面组装器：
- * - 居中展示掩码手机号 (+86 138****8888) 与运营商认证说明
- * - 100% 真控件无损搬运隐私勾选框、一键注册主按钮 (P) 与其他手机号按钮 (Q)，保留 IQSecChannel 触摸风控采集
+ * 本机号码一键注册页 (GatewayRegisterFragment) 专属页面组装器。
  */
 final class GatewayRegisterRenderer extends LoginShellBase {
 
-    private static final int ID_BACK_BTN = 0x7f0a0943;
-    private static final int ID_TITLE_TV = 0x7f0a2677;
-    private static final int ID_COUNTRY_TV = 0x7f0a7ad5;
-    private static final int ID_PHONE_TV = 0x7f0a7b2d;
-    private static final int ID_SERVER_HINT_TV = 0x7f0a7af1;
-    private static final int ID_QUICK_REG_BTN = 0x7f0a0ddd;
-    private static final int ID_OTHER_PHONE_BTN = 0x7f0a0dc6;
-    private static final int ID_PRETTY_BTN = 0x7f0a0dd0;
-    private static final int ID_PRIVACY_ROW = 0x7f0a6ab4;
-    private static final int ID_BOTTOM_PRETTY_BOX = 0x7f0a47ca;
-    private static final int ID_BOTTOM_PRETTY_ICON = 0x7f0a47b9;
-    private static final int ID_BOTTOM_PRETTY_TEXT = 0x7f0a47bb;
-    private static final int ID_BOTTOM_OTHER_TEXT = 0x7f0a47ba;
+    private static final int FALLBACK_BACK_BTN = 0x7f0a0943;
 
     private TextView mCardTitleTv;
     private View mTitleHairline;
@@ -70,47 +60,99 @@ final class GatewayRegisterRenderer extends LoginShellBase {
     protected boolean bindNativeViews(Object fragment, ViewGroup root) {
         if (fragment == null) return false;
 
-        mNativeBackBtn = root.findViewById(ID_BACK_BTN);
-        mNativeQuickRegBtn = root.findViewById(ID_QUICK_REG_BTN);
-        mNativeOtherPhoneBtn = root.findViewById(ID_OTHER_PHONE_BTN);
-        mNativePrivacyRow = root.findViewById(ID_PRIVACY_ROW);
+        List<View> quiButtons = new ArrayList<>();
+        List<LinearLayout> linearFields = new ArrayList<>();
+        List<TextView> textFields = new ArrayList<>();
+        View privacyCheckBox = null;
 
-        View v;
-        if ((v = root.findViewById(ID_TITLE_TV)) instanceof TextView) mNativeTitleTv = (TextView) v;
-        if ((v = root.findViewById(ID_COUNTRY_TV)) instanceof TextView) mNativeCountryTv = (TextView) v;
-        if ((v = root.findViewById(ID_PHONE_TV)) instanceof TextView) mNativePhoneTv = (TextView) v;
-        if ((v = root.findViewById(ID_SERVER_HINT_TV)) instanceof TextView) mNativeServerHintTv = (TextView) v;
-        if ((v = root.findViewById(ID_BOTTOM_OTHER_TEXT)) instanceof TextView) mNativeBottomOtherTv = (TextView) v;
-        if ((v = root.findViewById(ID_BOTTOM_PRETTY_TEXT)) instanceof TextView) mNativeBottomPrettyTv = (TextView) v;
-
-        // 字段反射兜底，兼容跨版本资源 ID 变动
-        if (mNativeQuickRegBtn == null) {
-            for (Class<?> cur = fragment.getClass(); cur != null && cur != Object.class; cur = cur.getSuperclass()) {
-                for (Field f : cur.getDeclaredFields()) {
-                    if (Modifier.isStatic(f.getModifiers())) continue;
-                    if (f.getType().getName().endsWith("QUIButton")) {
-                        try {
-                            f.setAccessible(true);
-                            Object val = f.get(fragment);
-                            if (val instanceof View) {
-                                if (mNativeQuickRegBtn == null) mNativeQuickRegBtn = (View) val;
-                                else if (mNativeOtherPhoneBtn == null) mNativeOtherPhoneBtn = (View) val;
-                            }
-                        } catch (Throwable ignored) {}
+        for (Class<?> cur = fragment.getClass(); cur != null && cur != Object.class; cur = cur.getSuperclass()) {
+            for (Field f : cur.getDeclaredFields()) {
+                if (Modifier.isStatic(f.getModifiers())) continue;
+                try {
+                    f.setAccessible(true);
+                    Object val = f.get(fragment);
+                    if (!(val instanceof View)) continue;
+                    View v = (View) val;
+                    String typeName = f.getType().getName();
+                    if (typeName.endsWith("QUIButton")) {
+                        quiButtons.add(v);
+                    } else if (privacyCheckBox == null && typeName.endsWith("QUICheckBox")) {
+                        privacyCheckBox = v;
+                    } else if (val instanceof LinearLayout) {
+                        linearFields.add((LinearLayout) val);
+                    } else if (val instanceof TextView && !(val instanceof android.widget.EditText) && !(val instanceof Button)) {
+                        textFields.add((TextView) val);
                     }
+                } catch (Throwable ignored) {}
+            }
+        }
+
+        if (quiButtons.isEmpty()) return false;
+
+        View prettyExp1Btn = null;
+        for (View btn : quiButtons) {
+            String txt = (btn instanceof TextView) ? LoginViewFinder.extractTextAnyVisibility((TextView) btn) : "";
+            if (txt.contains("靓号")) {
+                prettyExp1Btn = btn;
+            } else if (txt.contains("其他") || (mNativeQuickRegBtn != null && mNativeOtherPhoneBtn == null)) {
+                mNativeOtherPhoneBtn = btn;
+            } else if (mNativeQuickRegBtn == null) {
+                mNativeQuickRegBtn = btn;
+            }
+        }
+        if (mNativeQuickRegBtn == null) {
+            mNativeQuickRegBtn = quiButtons.get(0);
+        }
+
+        if (privacyCheckBox != null && privacyCheckBox.getParent() instanceof ViewGroup) {
+            ViewGroup p = (ViewGroup) privacyCheckBox.getParent();
+            if (p != root && !isDescendant(p, mNativeQuickRegBtn)) {
+                mNativePrivacyRow = p;
+            }
+        }
+
+        LinearLayout bottomPrettyBox = null;
+        LinearLayout bottomOtherBox = null;
+        for (LinearLayout ll : linearFields) {
+            if (ll == root || ll == mNativePrivacyRow || isDescendant(ll, mNativeQuickRegBtn)) continue;
+            ImageView iv = LoginViewFinder.findDirectChildImageView(ll);
+            TextView tv = LoginViewFinder.findFirstChildOfType(ll, TextView.class);
+            if (iv != null && tv != null && !LoginViewFinder.isUnderAny(tv, mNativePrivacyRow)) {
+                String txt = LoginViewFinder.extractTextAnyVisibility(tv);
+                if (txt.contains("靓号")) {
+                    bottomPrettyBox = ll;
+                    mNativeBottomPrettyTv = tv;
+                } else if (txt.contains("其他")) {
+                    bottomOtherBox = ll;
+                    mNativeBottomOtherTv = tv;
                 }
             }
         }
-        if (mNativeQuickRegBtn == null) return false;
 
-        View prettyBtn = root.findViewById(ID_PRETTY_BTN);
-        View prettyBox = root.findViewById(ID_BOTTOM_PRETTY_BOX);
-        View prettyIcon = root.findViewById(ID_BOTTOM_PRETTY_ICON);
-        if (prettyBtn != null && prettyBtn.getVisibility() == View.VISIBLE) {
-            mNativePrettyEntry = prettyBtn;
-        } else if (prettyBox != null && prettyBox.getVisibility() == View.VISIBLE) {
-            mNativePrettyEntry = (prettyIcon != null) ? prettyIcon : prettyBox;
+        if (prettyExp1Btn != null && prettyExp1Btn.getVisibility() == View.VISIBLE) {
+            mNativePrettyEntry = prettyExp1Btn;
+        } else if (bottomPrettyBox != null && bottomPrettyBox.getVisibility() == View.VISIBLE) {
+            ImageView icon = LoginViewFinder.findDirectChildImageView(bottomPrettyBox);
+            mNativePrettyEntry = (icon != null) ? icon : bottomPrettyBox;
         }
+
+        for (TextView tv : textFields) {
+            if (LoginViewFinder.isUnderAny(tv, mNativePrivacyRow, bottomPrettyBox, bottomOtherBox)) continue;
+            String s = LoginViewFinder.extractTextAnyVisibility(tv);
+            if (mNativeCountryTv == null && s.startsWith("+")) {
+                mNativeCountryTv = tv;
+            } else if (mNativePhoneTv == null && s.contains("*")) {
+                mNativePhoneTv = tv;
+            } else if (mNativeServerHintTv == null && (tv.getMovementMethod() != null || s.contains("认证") || s.contains("服务"))) {
+                mNativeServerHintTv = tv;
+            } else if (mNativeTitleTv == null && !s.isEmpty() && !tv.hasOnClickListeners()) {
+                mNativeTitleTv = tv;
+            }
+        }
+
+        mNativeBackBtn = LoginViewFinder.findBackButton(
+                root, FALLBACK_BACK_BTN,
+                mNativeQuickRegBtn, mNativeOtherPhoneBtn, mNativePrivacyRow, bottomPrettyBox, bottomOtherBox);
         return true;
     }
 
@@ -120,7 +162,6 @@ final class GatewayRegisterRenderer extends LoginShellBase {
 
     @Override
     protected void populateCard(Context ctx, LinearLayout card, UiTheme theme) {
-        // 1. 顶部居中标题 + 极细无色发丝分割线
         String title = LoginViewFinder.extractVisibleText(mNativeTitleTv);
         if (title.isEmpty()) title = "本机号码一键注册";
 
@@ -143,10 +184,9 @@ final class GatewayRegisterRenderer extends LoginShellBase {
         lineLp.rightMargin = sideInset;
         card.addView(mTitleHairline, lineLp);
 
-        // 2. 掩码手机号展示胶囊
-        String countryCode = extractTextAnyVisibility(mNativeCountryTv);
+        String countryCode = LoginViewFinder.extractTextAnyVisibility(mNativeCountryTv);
         if (countryCode.isEmpty()) countryCode = "+86";
-        String maskPhone = extractTextAnyVisibility(mNativePhoneTv);
+        String maskPhone = LoginViewFinder.extractTextAnyVisibility(mNativePhoneTv);
 
         mPhoneDisplayBox = new LinearLayout(ctx);
         mPhoneDisplayBox.setOrientation(LinearLayout.HORIZONTAL);
@@ -169,7 +209,6 @@ final class GatewayRegisterRenderer extends LoginShellBase {
         card.addView(mPhoneDisplayBox, UiDsl.linearLp(
                 ctx, ViewGroup.LayoutParams.MATCH_PARENT, UiDsl.dp(ctx, 54f), 0f, 10f));
 
-        // 3. 运营商认证服务提示
         String serverHint = LoginViewFinder.extractVisibleText(mNativeServerHintTv);
         if (!serverHint.isEmpty()) {
             mServerHintTv = new TextView(ctx);
@@ -181,7 +220,6 @@ final class GatewayRegisterRenderer extends LoginShellBase {
                     ctx, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 0f, 8f));
         }
 
-        // 4. 原版隐私协议行（真控件搬入，保留 IQSecChannel 触摸监听与条款点击）
         if (mNativePrivacyRow != null && mNativePrivacyRow.getVisibility() == View.VISIBLE) {
             mSnapshot.moveTo(mNativePrivacyRow, card,
                     UiDsl.linearLp(ctx, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 6f, 2f));
@@ -201,7 +239,6 @@ final class GatewayRegisterRenderer extends LoginShellBase {
         int btnH = UiDsl.dp(ctx, 40f);
         int ph = UiDsl.dp(ctx, 18f);
 
-        // 其他手机号注册：内部透明叠放真实 QUIButton (Q)，确保 IQSecChannel 完整采集触摸风控
         if (mNativeOtherPhoneBtn != null) {
             String otherLabel = extractOtherPhoneLabel();
             mOtherPhoneGlassHost = new FrameLayout(ctx) {
@@ -240,7 +277,6 @@ final class GatewayRegisterRenderer extends LoginShellBase {
             row.addView(mOtherPhoneGlassHost, olp);
         }
 
-        // 靓号注册（仅在 AB 实验显示时出现）
         if (mNativePrettyEntry != null) {
             String prettyLabel = extractPrettyLabel();
             mPrettyGlassBtn = new TextView(ctx);
@@ -286,27 +322,22 @@ final class GatewayRegisterRenderer extends LoginShellBase {
     }
 
     private String extractOtherPhoneLabel() {
-        String s = extractTextAnyVisibility(mNativeBottomOtherTv);
+        String s = LoginViewFinder.extractTextAnyVisibility(mNativeBottomOtherTv);
         if (!s.isEmpty()) return s;
         if (mNativeOtherPhoneBtn instanceof TextView) {
-            s = extractTextAnyVisibility((TextView) mNativeOtherPhoneBtn);
+            s = LoginViewFinder.extractTextAnyVisibility((TextView) mNativeOtherPhoneBtn);
             if (!s.isEmpty()) return s;
         }
         return "其他手机号注册";
     }
 
     private String extractPrettyLabel() {
-        String s = extractTextAnyVisibility(mNativeBottomPrettyTv);
+        String s = LoginViewFinder.extractTextAnyVisibility(mNativeBottomPrettyTv);
         if (!s.isEmpty()) return s;
         if (mNativePrettyEntry instanceof TextView) {
-            s = extractTextAnyVisibility((TextView) mNativePrettyEntry);
+            s = LoginViewFinder.extractTextAnyVisibility((TextView) mNativePrettyEntry);
             if (!s.isEmpty()) return s;
         }
         return "靓号注册";
-    }
-
-    private static String extractTextAnyVisibility(TextView tv) {
-        if (tv == null || tv.getText() == null) return "";
-        return tv.getText().toString().trim();
     }
 }

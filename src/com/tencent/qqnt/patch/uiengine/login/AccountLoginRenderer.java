@@ -28,15 +28,13 @@ import java.lang.reflect.Modifier;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * 账密登录页 (AccountLoginFragment) 专属绑定与内容组装：
- * - 顶部 88dp 圆形头像（默认原生企鹅，输入 QQ 号防抖实时加载对应 QQ 高清头像）
- * - 隐藏账号输入框左侧原生小头像，保留右侧清空按钮
- * - 修复密码框小眼睛与清空叉叉压扁变形与文字垂直居中
- * - 承接右上角「帮助」入口 (0x7f0a41a8)
+ * 账密登录页 (AccountLoginFragment) 专属绑定与内容组装。
  */
 final class AccountLoginRenderer extends LoginShellBase {
 
     private static final long AVATAR_DEBOUNCE_MS = 280L;
+    private static final int FALLBACK_BACK_BTN = 0x7f0a0943;
+    private static final int FALLBACK_TOP_RIGHT_TV = 0x7f0a41a8;
 
     private FrameLayout mAvatarRing;
     private ImageView mAvatarIv;
@@ -92,7 +90,10 @@ final class AccountLoginRenderer extends LoginShellBase {
                         mNativeBottomActions = v;
                     } else if (mNativeForgotTv == null && val instanceof TextView
                             && !(val instanceof EditText) && !(val instanceof android.widget.Button)) {
-                        mNativeForgotTv = v;
+                        TextView tv = (TextView) val;
+                        if (tv.hasOnClickListeners() || LoginViewFinder.extractTextAnyVisibility(tv).contains("密码")) {
+                            mNativeForgotTv = tv;
+                        }
                     }
                 } catch (Throwable ignored) {}
             }
@@ -117,9 +118,13 @@ final class AccountLoginRenderer extends LoginShellBase {
                 mNativePrivacyRow = p;
             }
         }
-        mNativeBackBtn = root.findViewById(0x7f0a0943);
-        View topRightV = root.findViewById(0x7f0a41a8);
-        if (topRightV instanceof TextView) mNativeTopRightTv = (TextView) topRightV;
+
+        mNativeBackBtn = LoginViewFinder.findBackButton(
+                root, FALLBACK_BACK_BTN,
+                mNativeDropdownView, mNativePwdRow, mNativePrivacyRow, mNativeLoginBtn, mNativeBottomActions);
+        mNativeTopRightTv = LoginViewFinder.findTopRightAction(
+                root, mNativeBackBtn, FALLBACK_TOP_RIGHT_TV,
+                mNativeDropdownView, mNativePwdRow, mNativePrivacyRow, mNativeLoginBtn, mNativeBottomActions, mNativeForgotTv);
         return true;
     }
 

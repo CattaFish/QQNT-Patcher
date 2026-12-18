@@ -3,6 +3,7 @@ package com.tencent.qqnt.patch.uiengine.login;
 import android.app.Activity;
 import android.content.Intent;
 import android.os.Bundle;
+import android.view.View;
 
 import com.tencent.qqnt.patch.modules.misc.CustomUiModule;
 import com.tencent.qqnt.patch.uiengine.widget.SystemBarsHelper;
@@ -18,15 +19,14 @@ import java.util.WeakHashMap;
 
 /**
  * 同宿主 Activity 原位 Fragment 路由器：
- * - 将 4 个登录主页面（账密 / 手机号 / 本机一键 / 快捷重登）间的互切收拢在当前 Window 内完成，
- *   彻底避免反复启动 Activity 重建 RenderThread/Surface 引发的小概率黑屏
- * - 全程通过反射调用宿主 ClassLoader 内的 androidx.fragment.app.*，不依赖编译期 androidx 存根
+ * - 直接从当前活跃 Fragment 的父视图动态解析真实容器 ID，免疫跨版本 resources.arsc 漂移
+ * - 直接写入 BaseLoginFragment 唯一非静态 int 字段记录 fragmentType，免疫方法混淆改名
  */
 public final class LoginInPlaceRouter {
 
     private static final String TAG = "LoginInPlace";
-    private static final int CONTAINER_LOGIN_ACTIVITY = 0x7f0a2909;
-    private static final int CONTAINER_PUBLIC_ACTIVITY = 0x7f0a2471;
+    private static final int FALLBACK_CONTAINER_LOGIN = 0x7f0a2909;
+    private static final int FALLBACK_CONTAINER_PUBLIC = 0x7f0a2471;
     private static final int MAX_STACK_DEPTH = 16;
 
     private static final String LOGIN_ACTIVITY_CLS = "com.tencent.mobileqq.activity.LoginActivity";
@@ -47,11 +47,13 @@ public final class LoginInPlaceRouter {
         final Intent intent;
         final String fragmentClassName;
         final int fragmentType;
+        final int containerId;
 
-        StackFrame(Intent intent, String fragmentClassName, int fragmentType) {
+        StackFrame(Intent intent, String fragmentClassName, int fragmentType, int containerId) {
             this.intent = intent;
             this.fragmentClassName = fragmentClassName;
             this.fragmentType = fragmentType;
+            this.containerId = containerId;
         }
     }
 
@@ -86,6 +88,11 @@ public final class LoginInPlaceRouter {
             return false;
         }
 
+        int containerId = resolveDynamicContainerId(srcInfo.shell, isLoginAct);
+        if (containerId <= 0) {
+            return false;
+        }
+
         Intent curIntent = activity.getIntent();
         Intent savedOldIntent = (curIntent != null) ? new Intent(curIntent) : new Intent();
         int curType = resolveTypeForClassName(srcInfo.fragmentClassName);
@@ -99,9 +106,9 @@ public final class LoginInPlaceRouter {
         }
 
         LoginTransitionManager.postForwardSnapshot(srcInfo.snapshot);
-        pushStackFrame(activity, new StackFrame(savedOldIntent, srcInfo.fragmentClassName, curType));
+        pushStackFrame(activity, new StackFrame(savedOldIntent, srcInfo.fragmentClassName, curType, containerId));
 
-        if (!performSwap(activity, isLoginAct, srcInfo.shell, newIntent, targetClsName, targetType)) {
+        if (!performSwap(activity, isLoginAct, containerId, srcInfo.shell, newIntent, targetClsName, targetType)) {
             popLastFrameSilent(activity);
             LoginTransitionManager.clearPendingForwardSnapshot();
             return false;
@@ -143,7 +150,11 @@ public final class LoginInPlaceRouter {
             }
         }
 
-        if (!performSwap(activity, isLoginAct,
+        int containerId = (curInfo != null)
+                ? resolveDynamicContainerId(curInfo.shell, isLoginAct)
+                : prev.containerId;
+
+        if (!performSwap(activity, isLoginAct, containerId,
                 curInfo != null ? curInfo.shell : null,
                 prev.intent, prev.fragmentClassName, prev.fragmentType)) {
             LoginTransitionManager.clearPendingForwardSnapshot();
@@ -181,9 +192,20 @@ public final class LoginInPlaceRouter {
         return snap;
     }
 
+    private static int resolveDynamicContainerId(LoginShellBase shell, boolean isLoginAct) {
+        if (shell != null && shell.mRootView != null && shell.mRootView.getParent() instanceof View) {
+            int id = ((View) shell.mRootView.getParent()).getId();
+            if (id > 0 && id != View.NO_ID) {
+                return id;
+            }
+        }
+        return isLoginAct ? FALLBACK_CONTAINER_LOGIN : FALLBACK_CONTAINER_PUBLIC;
+    }
+
     private static boolean performSwap(
             Activity activity,
             boolean isLoginAct,
+            int containerId,
             LoginShellBase oldShell,
             Intent targetIntent,
             String targetFragClassName,
@@ -234,7 +256,6 @@ public final class LoginInPlaceRouter {
 
             updateHostFragmentField(activity, newFrag, isLoginAct ? BASE_LOGIN_FRAG_CLS : QPUBLIC_BASE_FRAG_CLS);
 
-            int containerId = isLoginAct ? CONTAINER_LOGIN_ACTIVITY : CONTAINER_PUBLIC_ACTIVITY;
             Object ft = fmClz.getMethod("beginTransaction").invoke(fm);
             ftClz.getMethod("replace", int.class, androidXFragClz).invoke(ft, containerId, newFrag);
 
@@ -259,12 +280,6 @@ public final class LoginInPlaceRouter {
     }
 
     private static void applyBaseLoginFragmentType(Object frag, int type) {
-        try {
-            Method m = frag.getClass().getMethod("jd", int.class);
-            m.invoke(frag, type);
-            return;
-        } catch (Throwable ignored) {}
-
         for (Class<?> cur = frag.getClass(); cur != null && cur != Object.class; cur = cur.getSuperclass()) {
             if (BASE_LOGIN_FRAG_CLS.equals(cur.getName())) {
                 for (Field f : cur.getDeclaredFields()) {

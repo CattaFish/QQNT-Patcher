@@ -30,14 +30,13 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 
 /**
- * 半屏弹窗共享顶栏与通用样式助手：
- * - 拖拽短条 + 居中标题 + 左侧可选动作胶囊 + 右侧 28dp 正圆关闭按钮 + 发丝线
- * - 拖动抽屉时实时同步屏幕坐标驱动液态玻璃动态折射
+ * 半屏弹窗共享顶栏与通用样式助手（无硬编码 ID 强依赖）。
  */
 final class DialogHeaderStyler {
 
     private static final String TAG = "DialogHeader";
-    private static final int ID_CLOSE_BTN = 0x7f0a5bd9;
+    private static final int FALLBACK_CLOSE_BTN = 0x7f0a5bd9;
+    private static final int FALLBACK_FLOATING_VIEW = 0x7f0a5eed;
     static final String TAG_DECORATED = "zzz_glass_half_dialog";
 
     private DialogHeaderStyler() {}
@@ -59,7 +58,10 @@ final class DialogHeaderStyler {
         hg.setClipChildren(false);
         hg.setClipToPadding(false);
 
-        View closeBtn = hg.findViewById(ID_CLOSE_BTN);
+        View closeBtn = findClickableCloseImageView(hg);
+        if (closeBtn == null) {
+            closeBtn = hg.findViewById(FALLBACK_CLOSE_BTN);
+        }
         if (closeBtn == null) {
             closeBtn = LoginViewFinder.findFirstChildOfType(hg, ImageView.class);
         }
@@ -212,6 +214,20 @@ final class DialogHeaderStyler {
         }
     }
 
+    private static View findClickableCloseImageView(ViewGroup hg) {
+        for (int i = 0; i < hg.getChildCount(); i++) {
+            View c = hg.getChildAt(i);
+            if (c instanceof ImageView && c.hasOnClickListeners()) {
+                return c;
+            }
+            if (c instanceof ViewGroup) {
+                View hit = findClickableCloseImageView((ViewGroup) c);
+                if (hit != null) return hit;
+            }
+        }
+        return null;
+    }
+
     static void attachLiveRefractionTracker(final View target) {
         final int[] loc = new int[2];
         final int[] lastXY = new int[]{ Integer.MIN_VALUE, Integer.MIN_VALUE };
@@ -271,7 +287,7 @@ final class DialogHeaderStyler {
                 }
             }
         }
-        return dialog.findViewById(0x7f0a5eed);
+        return dialog.findViewById(FALLBACK_FLOATING_VIEW);
     }
 
     static View findHeaderView(Dialog dialog) {

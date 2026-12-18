@@ -19,7 +19,7 @@ _HALF_DIALOG_CLS = "Lcom/tencent/mobileqq/login/dialog/LoginHalfScreenDialog;"
 _LOGIN_ACT_CLS = "Lcom/tencent/mobileqq/activity/LoginActivity;"
 _QBASE_ACT_CLS = "Lcom/tencent/mobileqq/app/QBaseActivity;"
 _COUNTRY_ACT_CLS = "Lcom/tencent/mobileqq/activity/phone/NewStyleCountryActivity;"
-_COUNTRY_ADAPTER_CLS = "Lcom/tencent/mobileqq/activity/phone/NewStyleCountryActivity$a;"
+_COUNTRY_ADAPTER_PREFIX = "Lcom/tencent/mobileqq/activity/phone/NewStyleCountryActivity$"
 _MODULE_CLS = "Lcom/tencent/qqnt/patch/modules/misc/CustomUiModule;"
 
 _SIG_ON_VIEW_CREATED = "onViewCreated(Landroid/view/View;Landroid/os/Bundle;)V"
@@ -63,6 +63,24 @@ def _collect_methods(parser, cls_idx):
     return sigs
 
 
+def _find_country_adapter_class(parser):
+    for cls_name, idx in parser.find_classes_referencing_string_strictly("NewStyleCountryActivity", exclude=()):
+        if not cls_name.startswith(_COUNTRY_ADAPTER_PREFIX):
+            continue
+        sigs = _collect_methods(parser, idx)
+        if _SIG_COUNTRY_GET_VIEW in sigs:
+            return cls_name, sigs
+    # 兜底按常见内部类名直查
+    for suffix in ("a;", "b;", "c;"):
+        cand = _COUNTRY_ADAPTER_PREFIX + suffix
+        c_idx = parser.find_class_index(cand)
+        if c_idx != -1:
+            sigs = _collect_methods(parser, c_idx)
+            if _SIG_COUNTRY_GET_VIEW in sigs:
+                return cand, sigs
+    return None, set()
+
+
 def build_custom_ui_rules(dex_data_dict):
     base_cls = None
     base_sigs = set()
@@ -72,6 +90,7 @@ def build_custom_ui_rules(dex_data_dict):
     login_act_sigs = set()
     qbase_sigs = set()
     country_act_sigs = set()
+    country_adapter_cls = None
     country_adapter_sigs = set()
     frag_mgr_cls = None
     frag_mgr_completed_sig = None
@@ -157,9 +176,10 @@ def build_custom_ui_rules(dex_data_dict):
                     country_act_sigs = _collect_methods(p, c_idx)
                     found_country_act = True
             if not found_country_adapter:
-                c_idx = p.find_class_index(_COUNTRY_ADAPTER_CLS)
-                if c_idx != -1:
-                    country_adapter_sigs = _collect_methods(p, c_idx)
+                c_cls, c_sigs = _find_country_adapter_class(p)
+                if c_cls:
+                    country_adapter_cls = c_cls
+                    country_adapter_sigs = c_sigs
                     found_country_adapter = True
 
         if need_frag_mgr:
@@ -360,14 +380,14 @@ def build_custom_ui_rules(dex_data_dict):
 """,
         })
 
-    # 6. QBaseActivity 转场与原位退栈拦截 (仅作用于 LoginActivity / LoginPublicFragmentActivity)
+    # 6. QBaseActivity 转场与原位退栈拦截 (使用动态 access$\d+ 匹配合成方法)
     if _SIG_START_ACT_1 in qbase_sigs:
         rules.append({
             "name": "登录/注册无动画跳转拦截 (QBaseActivity->startActivity)",
             "target_class": _QBASE_ACT_CLS,
             "target_method": _SIG_START_ACT_1,
             "type": "REGEX_REPLACE",
-            "regex": r"(invoke-static \{p0, p1\}, Lcom/tencent/mobileqq/app/QBaseActivity;->access\$001\(Lcom/tencent/mobileqq/app/QBaseActivity;Landroid/content/Intent;\)V)",
+            "regex": r"(invoke-static \{p0, p1\}, Lcom/tencent/mobileqq/app/QBaseActivity;->access\$\d+\(Lcom/tencent/mobileqq/app/QBaseActivity;Landroid/content/Intent;\)V)",
             "smali": (
                 f"invoke-static {{p0, p1}}, {_MODULE_CLS}->onBeforeStartActivity(Landroid/app/Activity;Landroid/content/Intent;)V\n\n"
                 r"    \1"
@@ -381,7 +401,7 @@ def build_custom_ui_rules(dex_data_dict):
             "target_class": _QBASE_ACT_CLS,
             "target_method": _SIG_START_ACT_2,
             "type": "REGEX_REPLACE",
-            "regex": r"(invoke-static \{p0, p1, p2\}, Lcom/tencent/mobileqq/app/QBaseActivity;->access\$101\(Lcom/tencent/mobileqq/app/QBaseActivity;Landroid/content/Intent;Landroid/os/Bundle;\)V)",
+            "regex": r"(invoke-static \{p0, p1, p2\}, Lcom/tencent/mobileqq/app/QBaseActivity;->access\$\d+\(Lcom/tencent/mobileqq/app/QBaseActivity;Landroid/content/Intent;Landroid/os/Bundle;\)V)",
             "smali": (
                 f"invoke-static {{p0, p1}}, {_MODULE_CLS}->onBeforeStartActivity(Landroid/app/Activity;Landroid/content/Intent;)V\n\n"
                 r"    \1"
@@ -479,10 +499,10 @@ def build_custom_ui_rules(dex_data_dict):
             ),
         })
 
-    if _SIG_COUNTRY_GET_VIEW in country_adapter_sigs:
+    if country_adapter_cls and _SIG_COUNTRY_GET_VIEW in country_adapter_sigs:
         rules.append({
-            "name": f"自定义国家区号列表行重绘 ({_COUNTRY_ADAPTER_CLS}->getView)",
-            "target_class": _COUNTRY_ADAPTER_CLS,
+            "name": f"自定义国家区号列表行重绘 ({country_adapter_cls}->getView)",
+            "target_class": country_adapter_cls,
             "target_method": _SIG_COUNTRY_GET_VIEW,
             "type": "REGEX_REPLACE",
             "regex": r"(invoke-virtual/range \{([vp]\d+) \.\. ([vp]\d+)\}, Lcom/tencent/qqlive/module/videoreport/collect/EventCollector;->onListGetView\(ILandroid/view/View;Landroid/view/ViewGroup;J\)V\s+)(return-object ([vp]\d+)(?=\s*(?:\.end\s+method|$)))",

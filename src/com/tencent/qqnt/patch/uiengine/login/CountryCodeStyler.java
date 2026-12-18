@@ -38,21 +38,21 @@ import com.tencent.qqnt.patch.uiengine.widget.UiDsl;
 import com.tencent.qqnt.patch.util.ThemeHelper;
 
 import java.lang.ref.WeakReference;
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
 import java.lang.reflect.Proxy;
 import java.util.Collections;
 import java.util.Map;
 import java.util.WeakHashMap;
 
 /**
- * 国家/区号选择页 (NewStyleCountryActivity) 液态玻璃控制器：
- * - 统一归属 uiengine/login 包，列表逻辑与索引栏已拆分至 CountryListHelper / CountryIndexBarView
- * - 严格保持 listWrap 裁剪与 0 paddingTop，防止吸顶字母推挤时向上溢出或重叠
+ * 国家/区号选择页 (NewStyleCountryActivity) 液态玻璃控制器（无硬编码 ID 强依赖）。
  */
 public final class CountryCodeStyler {
 
     private static final String SHELL_TAG = "zzz_custom_country_shell";
-    private static final int ID_NATIVE_BACK_BTN = 0x7f0a4f61;
-    private static final int ID_NATIVE_LIST_VIEW = 0x7f0a16ad;
+    private static final int FALLBACK_BACK_BTN = 0x7f0a4f61;
+    private static final int FALLBACK_LIST_VIEW = 0x7f0a16ad;
 
     private static final Map<Activity, CountryCodeStyler> sInstances =
             Collections.synchronizedMap(new WeakHashMap<Activity, CountryCodeStyler>());
@@ -143,9 +143,9 @@ public final class CountryCodeStyler {
         if (!(firstChild instanceof ViewGroup)) return false;
 
         mRootContent = (ViewGroup) firstChild;
-        mNativeListView = mActivity.findViewById(ID_NATIVE_LIST_VIEW);
-        mNativeBackBtn = mActivity.findViewById(ID_NATIVE_BACK_BTN);
+        mNativeListView = resolveNativeListView();
         if (mNativeListView == null) return false;
+        mNativeBackBtn = resolveNativeBackButton();
 
         Intent intent = mActivity.getIntent();
         String selCode = intent != null && intent.getStringExtra("k_code") != null
@@ -187,7 +187,6 @@ public final class CountryCodeStyler {
         mainCol.addView(buildTopBar(ctx));
         mainCol.addView(buildSearchRow(ctx));
 
-        // 列表包裹层必须开启裁剪，确保吸顶字母推出上边界时被精准切齐而不溢出到搜索框下方
         FrameLayout listWrap = new FrameLayout(ctx);
         listWrap.setClipChildren(true);
         listWrap.setClipToPadding(true);
@@ -256,6 +255,47 @@ public final class CountryCodeStyler {
         mQuickIndexBar.updateFromMap(mListHelper.getCurrentIndexMap());
         mListHelper.notifyDataChanged();
         return true;
+    }
+
+    private View resolveNativeListView() {
+        for (Field f : mActivity.getClass().getDeclaredFields()) {
+            if (Modifier.isStatic(f.getModifiers())) continue;
+            if (f.getType().getName().endsWith("PinnedDividerListView")) {
+                try {
+                    f.setAccessible(true);
+                    Object v = f.get(mActivity);
+                    if (v instanceof View) return (View) v;
+                } catch (Throwable ignored) {}
+            }
+        }
+        View byType = LoginViewFinder.findViewByTypeSuffix(mRootContent, "PinnedDividerListView");
+        if (byType != null) return byType;
+        return mActivity.findViewById(FALLBACK_LIST_VIEW);
+    }
+
+    private View resolveNativeBackButton() {
+        View byStructure = findFirstClickableBackView(mRootContent);
+        if (byStructure != null) return byStructure;
+        return mActivity.findViewById(FALLBACK_BACK_BTN);
+    }
+
+    private View findFirstClickableBackView(View v) {
+        if (v == null || v == mNativeListView) return null;
+        if (v.getClass().getName().endsWith("IndexView")) return null;
+        if (!(v instanceof ViewGroup) && v.hasOnClickListeners()) {
+            return v;
+        }
+        if (v instanceof ViewGroup) {
+            if (v.hasOnClickListeners() && v != mRootContent) {
+                return v;
+            }
+            ViewGroup vg = (ViewGroup) v;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                View hit = findFirstClickableBackView(vg.getChildAt(i));
+                if (hit != null) return hit;
+            }
+        }
+        return null;
     }
 
     private void setupRootContainer() {
@@ -398,7 +438,6 @@ public final class CountryCodeStyler {
         mSnapshot.recordStyleOnly(mNativeListView);
         mNativeListView.setVisibility(View.VISIBLE);
         mNativeListView.setBackground(null);
-        // 顶部保持 0 padding 防止吸顶头溢出叠影，底部留出导航栏安全区
         mNativeListView.setPadding(0, 0, 0, navH + UiDsl.dp(ctx, 20f));
         if (mNativeListView instanceof ViewGroup) {
             ((ViewGroup) mNativeListView).setClipToPadding(false);

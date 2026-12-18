@@ -10,6 +10,7 @@ import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -22,28 +23,18 @@ import com.tencent.qqnt.patch.uiengine.widget.PressMotion;
 import com.tencent.qqnt.patch.uiengine.widget.UiDsl;
 
 import java.lang.reflect.Field;
-import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * 手机号登录页 (PhoneNumLoginFragment) 专属页面组装器：
- * - 完整支持一态（手机号+区号+协议）与二态（锁定手机号+密码+短信验证码登录）
- * - 手机号输入行几何规范与原生回调守护委托给 PhoneInputRowBinder
- * - 卡片顶部使用 21sp 居中大标题 + 无色极细渐隐发丝分割线
+ * 手机号登录页 (PhoneNumLoginFragment) 专属页面组装器。
  */
 final class PhoneNumLoginRenderer extends LoginShellBase {
 
-    private static final int ID_BACK_BTN = 0x7f0a0943;
-    private static final int ID_TOP_RIGHT_TV = 0x7f0a41a8;
-    private static final int ID_TITLE_TV = 0x7f0a41a7;
-    private static final int ID_SUBTITLE_TV = 0x7f0a41b2;
-    private static final int ID_PHONE_ROW = 0x7f0a4f73;
-    private static final int ID_COUNTRY_BOX = 0x7f0a111e;
-    private static final int ID_COUNTRY_CODE_TV = 0x7f0a16aa;
-    private static final int ID_COUNTRY_ARROW_IV = 0x7f0a16a9;
-    private static final int ID_PHONE_CLEAR_IV = 0x7f0a4f70;
-    private static final int ID_SMS_LOGIN_TV = 0x7f0a74a0;
+    private static final int FALLBACK_BACK_BTN = 0x7f0a0943;
+    private static final int FALLBACK_TOP_RIGHT_TV = 0x7f0a41a8;
+    private static final int FALLBACK_TITLE_TV = 0x7f0a41a7;
+    private static final int FALLBACK_SUBTITLE_TV = 0x7f0a41b2;
 
     private static final float PWD_TEXT_SP = 16.0f;
 
@@ -116,45 +107,48 @@ final class PhoneNumLoginRenderer extends LoginShellBase {
         if (mNativePhoneEt == null || mNativeLoginBtn == null) return false;
 
         mNativePhoneRow = resolveContainer(mNativePhoneEt, root, 8, mNativeLoginBtn, null, null);
-        if (mNativePhoneRow == null) {
-            View byId = root.findViewById(ID_PHONE_ROW);
-            if (byId instanceof ViewGroup) mNativePhoneRow = (ViewGroup) byId;
-        }
         if (mNativePhoneRow == null) return false;
 
-        View countryV = mNativePhoneRow.findViewById(ID_COUNTRY_BOX);
-        mNativeCountryBox = (countryV instanceof LinearLayout)
-                ? (LinearLayout) countryV : LoginViewFinder.findFirstLinearWithText(mNativePhoneRow);
+        mNativeCountryBox = LoginViewFinder.findFirstLinearWithText(mNativePhoneRow);
         if (mNativeCountryBox != null) {
-            View codeV = mNativeCountryBox.findViewById(ID_COUNTRY_CODE_TV);
-            mNativeCountryCodeTv = (codeV instanceof TextView)
-                    ? (TextView) codeV : LoginViewFinder.findFirstChildOfType(mNativeCountryBox, TextView.class);
-            View arrowV = mNativeCountryBox.findViewById(ID_COUNTRY_ARROW_IV);
-            mNativeCountryArrowIv = (arrowV instanceof ImageView)
-                    ? (ImageView) arrowV : LoginViewFinder.findFirstChildOfType(mNativeCountryBox, ImageView.class);
+            mNativeCountryCodeTv = findCountryCodeTextView(mNativeCountryBox);
+            mNativeCountryArrowIv = LoginViewFinder.findFirstChildOfType(mNativeCountryBox, ImageView.class);
         }
 
-        View clearV = mNativePhoneRow.findViewById(ID_PHONE_CLEAR_IV);
-        mNativePhoneClearIv = (clearV instanceof ImageView)
-                ? (ImageView) clearV : LoginViewFinder.findDirectChildImageView(mNativePhoneRow);
+        mNativePhoneClearIv = LoginViewFinder.findDirectChildImageView(mNativePhoneRow);
 
         mNativePwdRow = resolveContainer(mNativePwdEt, root, 6, mNativePhoneRow, mNativeLoginBtn, null);
         mNativePrivacyRow = resolveContainer(mNativePrivacyCheckBox, root, 5, mNativePhoneRow, mNativePwdEt, mNativeLoginBtn);
 
-        mNativeBackBtn = root.findViewById(ID_BACK_BTN);
-        View topRightV = root.findViewById(ID_TOP_RIGHT_TV);
-        if (topRightV instanceof TextView) mNativeTopRightTv = (TextView) topRightV;
-        View titleV = root.findViewById(ID_TITLE_TV);
-        if (titleV instanceof TextView) mNativeTitleTv = (TextView) titleV;
-        View subTitleV = root.findViewById(ID_SUBTITLE_TV);
-        if (subTitleV instanceof TextView) mNativeSubTitleTv = (TextView) subTitleV;
+        mNativeBackBtn = LoginViewFinder.findBackButton(
+                root, FALLBACK_BACK_BTN,
+                mNativePhoneRow, mNativePwdRow, mNativePrivacyRow, mNativeLoginBtn, mNativeBottomActions);
+        mNativeTopRightTv = LoginViewFinder.findTopRightAction(
+                root, mNativeBackBtn, FALLBACK_TOP_RIGHT_TV,
+                mNativePhoneRow, mNativePwdRow, mNativePrivacyRow, mNativeLoginBtn, mNativeBottomActions);
+        TextView[] titles = LoginViewFinder.findTitlePair(
+                root, FALLBACK_TITLE_TV, FALLBACK_SUBTITLE_TV,
+                mNativePhoneRow, mNativePwdRow, mNativePrivacyRow, mNativeLoginBtn, mNativeBottomActions);
+        mNativeTitleTv = titles[0];
+        mNativeSubTitleTv = titles[1];
+        mNativeSmsLoginTv = findSmsLoginTextView(fragment);
 
-        View smsV = root.findViewById(ID_SMS_LOGIN_TV);
-        mNativeSmsLoginTv = (smsV instanceof TextView) ? (TextView) smsV : findFallbackSmsLoginTextView(fragment);
-
-        mIsFirstState = resolveIsFirstState(fragment);
+        mIsFirstState = resolveIsFirstState();
         mPresetUin = resolvePresetUin(fragment);
         return true;
+    }
+
+    private static TextView findCountryCodeTextView(LinearLayout box) {
+        TextView first = null;
+        for (int i = 0; i < box.getChildCount(); i++) {
+            View c = box.getChildAt(i);
+            if (c instanceof TextView) {
+                TextView tv = (TextView) c;
+                if (first == null) first = tv;
+                if (LoginViewFinder.extractTextAnyVisibility(tv).startsWith("+")) return tv;
+            }
+        }
+        return first;
     }
 
     @Override protected View getNativeLoginButton() { return mNativeLoginBtn; }
@@ -189,7 +183,6 @@ final class PhoneNumLoginRenderer extends LoginShellBase {
 
     @Override
     protected void populateCard(Context ctx, LinearLayout card, UiTheme theme) {
-        // 1. 卡片顶部标题与无色极细渐隐分割线
         String titleText = LoginViewFinder.extractVisibleText(mNativeTitleTv);
         String subTitleText = LoginViewFinder.extractVisibleText(mNativeSubTitleTv);
         if (titleText.isEmpty()) {
@@ -225,7 +218,6 @@ final class PhoneNumLoginRenderer extends LoginShellBase {
         lineLp.rightMargin = sideInset;
         card.addView(mTitleHairline, lineLp);
 
-        // 2. 手机号输入行
         mPhoneBox = new FrameLayout(ctx);
         mPhoneBox.setPadding(UiDsl.dp(ctx, 6f), 0, UiDsl.dp(ctx, 6f), 0);
         card.addView(mPhoneBox, UiDsl.linearLp(
@@ -243,7 +235,6 @@ final class PhoneNumLoginRenderer extends LoginShellBase {
                 mNativeCountryCodeTv, mNativeCountryArrowIv, mNativePhoneEt, mNativePhoneClearIv);
         mPhoneRowBinder.bind(ctx, this::updateRoundBtnActive);
 
-        // 3. 二态密码输入行
         if (!mIsFirstState && mNativePwdEt != null) {
             mPwdBox = new FrameLayout(ctx);
             mPwdBox.setPadding(UiDsl.dp(ctx, 6f), 0, UiDsl.dp(ctx, 6f), 0);
@@ -276,7 +267,6 @@ final class PhoneNumLoginRenderer extends LoginShellBase {
             });
         }
 
-        // 4. 二态短信验证码登录入口
         if (mNativeSmsLoginTv != null && mNativeSmsLoginTv.getVisibility() == View.VISIBLE) {
             LinearLayout smsRow = new LinearLayout(ctx);
             smsRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -295,7 +285,6 @@ final class PhoneNumLoginRenderer extends LoginShellBase {
                     ctx, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 2f, 2f));
         }
 
-        // 5. 一态隐私协议行
         if (mNativePrivacyRow != null && mNativePrivacyRow.getVisibility() == View.VISIBLE) {
             mSnapshot.moveTo(mNativePrivacyRow, card,
                     UiDsl.linearLp(ctx, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 6f, 2f));
@@ -385,14 +374,12 @@ final class PhoneNumLoginRenderer extends LoginShellBase {
         return p;
     }
 
-    private boolean resolveIsFirstState(Object fragment) {
-        try {
-            Method m = fragment.getClass().getMethod("Od");
-            if (m.getReturnType() == boolean.class) {
-                Object res = m.invoke(fragment);
-                if (res instanceof Boolean) return (Boolean) res;
+    private boolean resolveIsFirstState() {
+        if (mActivity != null && mActivity.getIntent() != null) {
+            if (mActivity.getIntent().getBooleanExtra("key_second_state", false)) {
+                return false;
             }
-        } catch (Throwable ignored) {}
+        }
         return mNativePwdRow == null || mNativePwdRow.getVisibility() != View.VISIBLE;
     }
 
@@ -406,35 +393,41 @@ final class PhoneNumLoginRenderer extends LoginShellBase {
                 }
             } catch (Throwable ignored) {}
         }
-        try {
-            for (String fieldName : new String[]{"g0", "k0"}) {
-                Field f = fragment.getClass().getDeclaredField(fieldName);
-                if (f.getType() == String.class) {
+        String typedPhone = (mNativePhoneEt != null && mNativePhoneEt.getText() != null)
+                ? mNativePhoneEt.getText().toString().trim() : "";
+        for (Class<?> cur = fragment.getClass(); cur != null && cur != Object.class; cur = cur.getSuperclass()) {
+            for (Field f : cur.getDeclaredFields()) {
+                if (Modifier.isStatic(f.getModifiers()) || f.getType() != String.class) continue;
+                try {
                     f.setAccessible(true);
                     Object v = f.get(fragment);
-                    if (v instanceof String && LogoImageHelper.isValidQqNumber(((String) v).trim())) {
-                        return ((String) v).trim();
+                    if (v instanceof String) {
+                        String s = ((String) v).trim();
+                        if (!s.equals(typedPhone) && LogoImageHelper.isValidQqNumber(s)) {
+                            return s;
+                        }
                     }
-                }
+                } catch (Throwable ignored) {}
             }
-        } catch (Throwable ignored) {}
+        }
         return "";
     }
 
-    private TextView findFallbackSmsLoginTextView(Object fragment) {
+    private TextView findSmsLoginTextView(Object fragment) {
         for (Class<?> cur = fragment.getClass(); cur != null && cur != Object.class; cur = cur.getSuperclass()) {
             for (Field f : cur.getDeclaredFields()) {
                 if (Modifier.isStatic(f.getModifiers())) continue;
                 try {
                     f.setAccessible(true);
                     Object val = f.get(fragment);
-                    if (!(val instanceof TextView) || val instanceof EditText || val instanceof android.widget.Button) continue;
+                    if (!(val instanceof TextView) || val instanceof EditText || val instanceof Button) continue;
                     TextView tv = (TextView) val;
                     if (tv == mNativeCountryCodeTv || tv == mNativeTopRightTv
                             || tv == mNativeTitleTv || tv == mNativeSubTitleTv) continue;
-                    if (isDescendant(mNativePhoneRow, tv) || isDescendant(mNativePwdRow, tv)
-                            || isDescendant(mNativePrivacyRow, tv)) continue;
-                    return tv;
+                    if (LoginViewFinder.isUnderAny(tv, mNativePhoneRow, mNativePwdRow, mNativePrivacyRow, mNativeBottomActions)) continue;
+                    if (tv.hasOnClickListeners() || LoginViewFinder.extractTextAnyVisibility(tv).contains("验证码")) {
+                        return tv;
+                    }
                 } catch (Throwable ignored) {}
             }
         }

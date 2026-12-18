@@ -8,6 +8,7 @@ import android.view.ViewGroup;
 import android.view.ViewParent;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.RelativeLayout;
 import android.widget.TextView;
 
 import com.tencent.qqnt.patch.modules.misc.CustomUiModule;
@@ -19,21 +20,19 @@ import com.tencent.qqnt.patch.uiengine.widget.UiDsl;
 import com.tencent.qqnt.patch.util.PLog;
 
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.List;
 
 /**
  * 登录半屏弹窗 (LoginHalfScreenDialog) 统一调度器：
- * - 负责识别弹窗子类，并挂载透明窗口与液态玻璃面板
- * - 帮助 (dialog.f) 与其他登录方式 (dialog.r) 在此组装统一表单卡片
- * - 账号切换 (relogin.dialog.y) 委托给 AccountManageDialogStyler 处理
+ * - 基于视图结构（RecyclerView / LoginFormItemRelativeLayout / 非列表标题 TextView）识别弹窗类型，
+ *   彻底摆脱单字母混淆类名 (.relogin.dialog.y / .dialog.f / .dialog.r) 与固定资源 ID 依赖
  */
 public final class LoginDialogDecorator {
 
     private static final String TAG = "LoginDlgDeco";
-    private static final int ID_ITEM_ICON = 0x7f0a0681;
-    private static final int ID_ITEM_TEXT = 0x7f0a5bdb;
 
     private LoginDialogDecorator() {}
 
@@ -56,23 +55,17 @@ public final class LoginDialogDecorator {
                 DialogHeaderStyler.attachLiveRefractionTracker(panelContainer);
             }
 
-            final String clsName = dialog.getClass().getName();
             final View searchRoot = (panelContainer != null) ? panelContainer : floatingView;
+            final View dialogContent = findDialogContentView(dialog);
 
-            if (clsName.endsWith(".relogin.dialog.y")) {
+            if (isAccountManageDialog(dialog, searchRoot, dialogContent)) {
                 AccountManageDialogStyler.decorate(ctx, dialog, searchRoot, headerView, theme);
                 return;
             }
 
-            boolean isHelpDialog = clsName.endsWith(".dialog.f");
-            boolean isMoreLoginDialog = clsName.endsWith(".dialog.r");
-            View dialogContent = findDialogContentView(dialog);
-
-            String headerTitle = "";
-            if (isHelpDialog) {
+            String headerTitle = extractAndHideTitleText(dialogContent, searchRoot);
+            if (headerTitle.isEmpty()) {
                 headerTitle = "帮助";
-            } else if (isMoreLoginDialog) {
-                headerTitle = extractAndHideMoreLoginTitle(dialogContent, searchRoot);
             }
 
             if (headerView != null) {
@@ -91,21 +84,39 @@ public final class LoginDialogDecorator {
         }
     }
 
-    private static String extractAndHideMoreLoginTitle(View dialogContent, View searchRoot) {
-        View target = (dialogContent != null) ? dialogContent : searchRoot;
-        if (target == null) return "其他登录方式";
+    private static boolean isAccountManageDialog(Dialog dialog, View searchRoot, View dialogContent) {
+        if (containsTypeSuffix(searchRoot, "RecyclerView") || containsTypeSuffix(dialogContent, "RecyclerView")) {
+            return true;
+        }
+        return dialog.getClass().getName().contains(".relogin.");
+    }
 
-        target.setBackground(null);
-        target.setPadding(0, 0, 0, 0);
+    private static boolean containsTypeSuffix(View v, String suffix) {
+        if (v == null) return false;
+        if (v.getClass().getName().endsWith(suffix)) return true;
+        if (v instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) v;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                if (containsTypeSuffix(vg.getChildAt(i), suffix)) return true;
+            }
+        }
+        return false;
+    }
+
+    private static String extractAndHideTitleText(View dialogContent, View searchRoot) {
+        View target = (dialogContent != null) ? dialogContent : searchRoot;
+        if (target == null) return "";
 
         TextView titleTv = findFirstNonFormItemTextView(target);
-        if (titleTv != null) {
+        if (titleTv != null && titleTv.getVisibility() == View.VISIBLE) {
             CharSequence cs = titleTv.getText();
             String text = cs != null ? cs.toString().trim() : "";
+            target.setBackground(null);
+            target.setPadding(0, 0, 0, 0);
             titleTv.setVisibility(View.GONE);
             if (!text.isEmpty()) return text;
         }
-        return "其他登录方式";
+        return "";
     }
 
     private static TextView findFirstNonFormItemTextView(View v) {
@@ -250,6 +261,11 @@ public final class LoginDialogDecorator {
 
     private static void disableFormItemNativeDivider(ViewGroup item) {
         try {
+            Method m = item.getClass().getMethod("setBGType", int.class);
+            m.invoke(item, 0);
+            return;
+        } catch (Throwable ignored) {}
+        try {
             Field f = item.getClass().getDeclaredField("f");
             if (f.getType() == int.class) {
                 f.setAccessible(true);
@@ -259,48 +275,61 @@ public final class LoginDialogDecorator {
     }
 
     private static void tintFormItemChildren(Context ctx, ViewGroup item, UiTheme theme) {
-        View iconV = item.findViewById(ID_ITEM_ICON);
-        View textV = item.findViewById(ID_ITEM_TEXT);
-        int iconRingColor = theme.isNight ? Color.argb(34, 255, 255, 255) : Color.argb(20, 24, 34, 52);
+        List<ImageView> images = new ArrayList<>();
+        List<TextView> texts = new ArrayList<>();
+        collectDirectAndNestedChildren(item, images, texts);
 
-        if (iconV instanceof ImageView) {
-            ImageView iv = (ImageView) iconV;
-            iv.setColorFilter(theme.textPrimary);
-            if (iv.getPaddingLeft() == 0 && iv.getPaddingTop() == 0) {
-                int p = UiDsl.dp(ctx, 6f);
-                iv.setPadding(p, p, p, p);
+        ImageView leftIcon = null;
+        for (ImageView iv : images) {
+            if (!isRightAlignedInRelative(iv)) {
+                leftIcon = iv;
+                break;
             }
-            iv.setBackground(UiDsl.roundedRect(ctx, iconRingColor, 999f, 0, 0f));
         }
-        if (textV instanceof TextView) {
-            ((TextView) textV).setTextColor(theme.textPrimary);
+        if (leftIcon == null && !images.isEmpty()) {
+            leftIcon = images.get(0);
         }
 
-        for (int i = 0; i < item.getChildCount(); i++) {
-            View c = item.getChildAt(i);
-            if (c == iconV || c == textV) continue;
+        int iconRingColor = theme.isNight ? Color.argb(34, 255, 255, 255) : Color.argb(20, 24, 34, 52);
+        for (ImageView iv : images) {
+            if (iv == leftIcon) {
+                iv.setColorFilter(theme.textPrimary);
+                if (iv.getPaddingLeft() == 0 && iv.getPaddingTop() == 0) {
+                    int p = UiDsl.dp(ctx, 6f);
+                    iv.setPadding(p, p, p, p);
+                }
+                iv.setBackground(UiDsl.roundedRect(ctx, iconRingColor, 999f, 0, 0f));
+            } else {
+                iv.setColorFilter(theme.textSecondary);
+                iv.setAlpha(0.75f);
+            }
+        }
+
+        for (int i = 0; i < texts.size(); i++) {
+            texts.get(i).setTextColor(i == 0 ? theme.textPrimary : theme.textSecondary);
+        }
+    }
+
+    private static void collectDirectAndNestedChildren(ViewGroup vg, List<ImageView> images, List<TextView> texts) {
+        for (int i = 0; i < vg.getChildCount(); i++) {
+            View c = vg.getChildAt(i);
             if (c instanceof ImageView) {
-                ((ImageView) c).setColorFilter(theme.textSecondary);
-                c.setAlpha(0.75f);
+                images.add((ImageView) c);
             } else if (c instanceof TextView) {
-                ((TextView) c).setTextColor(theme.textSecondary);
+                texts.add((TextView) c);
             } else if (c instanceof ViewGroup) {
-                tintRecursive((ViewGroup) c, iconV, textV, theme);
+                collectDirectAndNestedChildren((ViewGroup) c, images, texts);
             }
         }
     }
 
-    private static void tintRecursive(ViewGroup vg, View skipIcon, View skipText, UiTheme theme) {
-        for (int i = 0; i < vg.getChildCount(); i++) {
-            View c = vg.getChildAt(i);
-            if (c == skipIcon || c == skipText) continue;
-            if (c instanceof ImageView) {
-                ((ImageView) c).setColorFilter(theme.textSecondary);
-            } else if (c instanceof TextView) {
-                ((TextView) c).setTextColor(theme.textPrimary);
-            } else if (c instanceof ViewGroup) {
-                tintRecursive((ViewGroup) c, skipIcon, skipText, theme);
-            }
-        }
+    private static boolean isRightAlignedInRelative(View v) {
+        ViewGroup.LayoutParams lp = v.getLayoutParams();
+        if (!(lp instanceof RelativeLayout.LayoutParams)) return false;
+        int[] rules = ((RelativeLayout.LayoutParams) lp).getRules();
+        if (rules == null) return false;
+        boolean alignRight = rules.length > RelativeLayout.ALIGN_PARENT_RIGHT && rules[RelativeLayout.ALIGN_PARENT_RIGHT] != 0;
+        boolean alignEnd = rules.length > RelativeLayout.ALIGN_PARENT_END && rules[RelativeLayout.ALIGN_PARENT_END] != 0;
+        return alignRight || alignEnd;
     }
 }
