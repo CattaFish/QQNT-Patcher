@@ -95,6 +95,10 @@ public final class UiTheme {
     public ThemeAssetResolver.BgSource resolveBackground(Context ctx, String sceneKey, boolean isLandscape) {
         return assets.resolveBackground(ctx, sceneKey, isLandscape);
     }
+    
+    public boolean hasSceneBackground(String sceneKey) {
+        return assets != null && assets.hasSceneBackground(sceneKey);
+    }
 
     public Bitmap resolveIcon(Context ctx, String iconKey, int maxPx) {
         return assets.resolveIcon(ctx, iconKey, maxPx);

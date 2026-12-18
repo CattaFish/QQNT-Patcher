@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
 自定义界面 (实验性) 动态规则插件
-统一接管登录主流程、手机号注册、本机一键注册、半屏帮助弹窗与同窗/跨窗无缝转场调度
+统一接管登录主流程、手机号注册、本机一键注册、国家区号选择页、半屏帮助弹窗与无缝转场调度
 """
 
 from .parser import FastDexParser
@@ -18,6 +18,8 @@ _GATEWAY_REG_CLS = "Lcom/tencent/mobileqq/register/fragment/GatewayRegisterFragm
 _HALF_DIALOG_CLS = "Lcom/tencent/mobileqq/login/dialog/LoginHalfScreenDialog;"
 _LOGIN_ACT_CLS = "Lcom/tencent/mobileqq/activity/LoginActivity;"
 _QBASE_ACT_CLS = "Lcom/tencent/mobileqq/app/QBaseActivity;"
+_COUNTRY_ACT_CLS = "Lcom/tencent/mobileqq/activity/phone/NewStyleCountryActivity;"
+_COUNTRY_ADAPTER_CLS = "Lcom/tencent/mobileqq/activity/phone/NewStyleCountryActivity$a;"
 _MODULE_CLS = "Lcom/tencent/qqnt/patch/modules/misc/CustomUiModule;"
 
 _SIG_ON_VIEW_CREATED = "onViewCreated(Landroid/view/View;Landroid/os/Bundle;)V"
@@ -36,6 +38,9 @@ _SIG_START_ACT_2 = "startActivity(Landroid/content/Intent;Landroid/os/Bundle;)V"
 _SIG_FINISH = "finish()V"
 _SIG_OPEN_ANIM = "activityOpenAnimation()V"
 _SIG_CLOSE_ANIM = "activityCloseAnimation()V"
+
+_SIG_COUNTRY_ON_CREATE = "doOnCreate(Landroid/os/Bundle;)Z"
+_SIG_COUNTRY_GET_VIEW = "getView(ILandroid/view/View;Landroid/view/ViewGroup;)Landroid/view/View;"
 
 _CREATE_VIEW_REGEX = (
     r"(invoke-static \{([vp]\d+), ([vp]\d+)\}, "
@@ -66,6 +71,8 @@ def build_custom_ui_rules(dex_data_dict):
     half_dialog_sigs = set()
     login_act_sigs = set()
     qbase_sigs = set()
+    country_act_sigs = set()
+    country_adapter_sigs = set()
     frag_mgr_cls = None
     frag_mgr_completed_sig = None
     frag_mgr_jump_sig = None
@@ -77,6 +84,8 @@ def build_custom_ui_rules(dex_data_dict):
     found_login_act = False
     found_qbase = False
     found_frag_mgr = False
+    found_country_act = False
+    found_country_adapter = False
 
     for _, dex_bytes in dex_data_dict.items():
         need_base = (not found_base) and (b"BaseLoginFragment" in dex_bytes)
@@ -86,9 +95,10 @@ def build_custom_ui_rules(dex_data_dict):
         need_login_act = (not found_login_act) and (b"LoginActivity" in dex_bytes)
         need_qbase = (not found_qbase) and (b"QBaseActivity" in dex_bytes)
         need_frag_mgr = (not found_frag_mgr) and (b"LoginFragmentManager" in dex_bytes)
+        need_country = (not (found_country_act and found_country_adapter)) and (b"NewStyleCountryActivity" in dex_bytes)
 
         if not (need_base or need_reg_phone or need_gateway_reg or need_half_dialog
-                or need_login_act or need_qbase or need_frag_mgr):
+                or need_login_act or need_qbase or need_frag_mgr or need_country):
             continue
 
         p = FastDexParser(dex_bytes)
@@ -140,6 +150,18 @@ def build_custom_ui_rules(dex_data_dict):
                 qbase_sigs = _collect_methods(p, c_idx)
                 found_qbase = True
 
+        if need_country:
+            if not found_country_act:
+                c_idx = p.find_class_index(_COUNTRY_ACT_CLS)
+                if c_idx != -1:
+                    country_act_sigs = _collect_methods(p, c_idx)
+                    found_country_act = True
+            if not found_country_adapter:
+                c_idx = p.find_class_index(_COUNTRY_ADAPTER_CLS)
+                if c_idx != -1:
+                    country_adapter_sigs = _collect_methods(p, c_idx)
+                    found_country_adapter = True
+
         if need_frag_mgr:
             for cls_name, idx in p.find_classes_referencing_string_strictly("LoginFragmentManager", exclude=()):
                 info = p.find_method_info_referencing_string(
@@ -161,7 +183,8 @@ def build_custom_ui_rules(dex_data_dict):
                     break
 
         if (found_base and found_reg_phone and found_gateway_reg and found_half_dialog
-                and found_login_act and found_qbase and found_frag_mgr):
+                and found_login_act and found_qbase and found_frag_mgr
+                and found_country_act and found_country_adapter):
             break
 
     if not base_cls:
@@ -439,6 +462,34 @@ def build_custom_ui_rules(dex_data_dict):
                 r"    \1"
                 f"invoke-static {{}}, {_MODULE_CLS}->onLoginStackClearEnd()V\n\n"
                 r"    \4"
+            ),
+        })
+
+    # 8. NewStyleCountryActivity 国家/区号选择页美化
+    if _SIG_COUNTRY_ON_CREATE in country_act_sigs:
+        rules.append({
+            "name": f"自定义国家区号选择页挂载 ({_COUNTRY_ACT_CLS}->doOnCreate)",
+            "target_class": _COUNTRY_ACT_CLS,
+            "target_method": _SIG_COUNTRY_ON_CREATE,
+            "type": "REGEX_REPLACE",
+            "regex": r"(return [vp]\d+(?=\s*(?:\.end\s+method|$)))",
+            "smali": (
+                f"    invoke-static/range {{p0 .. p0}}, {_MODULE_CLS}->onCountryActivityCreated(Landroid/app/Activity;)V\n"
+                r"    \1"
+            ),
+        })
+
+    if _SIG_COUNTRY_GET_VIEW in country_adapter_sigs:
+        rules.append({
+            "name": f"自定义国家区号列表行重绘 ({_COUNTRY_ADAPTER_CLS}->getView)",
+            "target_class": _COUNTRY_ADAPTER_CLS,
+            "target_method": _SIG_COUNTRY_GET_VIEW,
+            "type": "REGEX_REPLACE",
+            "regex": r"(invoke-virtual/range \{([vp]\d+) \.\. ([vp]\d+)\}, Lcom/tencent/qqlive/module/videoreport/collect/EventCollector;->onListGetView\(ILandroid/view/View;Landroid/view/ViewGroup;J\)V\s+)(return-object ([vp]\d+)(?=\s*(?:\.end\s+method|$)))",
+            "smali": (
+                r"\1"
+                f"invoke-static {{p0, p1, \\5}}, {_MODULE_CLS}->onCountryGetView(Ljava/lang/Object;ILandroid/view/View;)V\n    "
+                r"\4"
             ),
         })
 

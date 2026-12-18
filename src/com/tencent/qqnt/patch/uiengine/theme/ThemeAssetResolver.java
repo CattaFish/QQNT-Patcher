@@ -15,7 +15,7 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 统一主题资产寻址器：
- * - 背景图按 sceneKey (login / chat / main / ...) + 横竖屏 + 日夜模式自动级联回退
+ * - 背景图按 sceneKey (login / country / chat / ...) + 横竖屏 + 日夜模式自动级联回退
  * - 图标按 iconKey 自动查找外部主题 icons/ -> 内置 default/icons/，采用 2x 超采样抗锯齿解码保证高清晰度
  */
 public final class ThemeAssetResolver {
@@ -64,6 +64,21 @@ public final class ThemeAssetResolver {
 
     public static void clearIconCache() {
         sIconCache.evictAll();
+    }
+
+    public boolean hasSceneBackground(String sceneKey) {
+        if (mExternalDir == null || !mExternalDir.isDirectory() || sceneKey == null || sceneKey.trim().isEmpty()) {
+            return false;
+        }
+        String prefix = "bg_" + sceneKey.trim();
+        File[] files = mExternalDir.listFiles();
+        if (files == null) return false;
+        for (File f : files) {
+            if (f != null && f.isFile() && f.length() > 0 && f.getName().startsWith(prefix)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public BgSource resolveBackground(Context ctx, String sceneKey, boolean isLandscape) {
@@ -217,10 +232,6 @@ public final class ThemeAssetResolver {
         return exists;
     }
 
-    /**
-     * 安全高质解码：只在原图超过目标 4 倍以上时启用保守 inSampleSize 防 OOM，
-     * 其余全部通过双线性过滤 createScaledBitmap 平滑缩放，保留精细线条。
-     */
     private static Bitmap decodeHighQualityFile(File file, int targetMaxSide) {
         try {
             BitmapFactory.Options opts = new BitmapFactory.Options();

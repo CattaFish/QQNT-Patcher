@@ -17,6 +17,7 @@ import com.tencent.qqnt.patch.uiengine.login.LoginInPlaceRouter;
 import com.tencent.qqnt.patch.uiengine.login.LoginTransitionManager;
 import com.tencent.qqnt.patch.uiengine.login.LoginUiController;
 import com.tencent.qqnt.patch.uiengine.theme.ThemeManager;
+import com.tencent.qqnt.patch.uiengine.login.CountryCodeStyler;
 import com.tencent.qqnt.patch.util.ToastHelper;
 import com.tencent.qqnt.patch.util.UiUtils;
 
@@ -233,5 +234,16 @@ public class CustomUiModule implements IPatchModule {
 
     public static void onLoginStackClearEnd() {
         LoginTransitionManager.onLoginStackClearEnd();
+    }
+    
+    public static void onCountryActivityCreated(Activity activity) {
+        PatchBootstrap.ensureStarted();
+        if (!isLoginUiActive()) return;
+        CountryCodeStyler.onActivityCreated(activity);
+    }
+
+    public static void onCountryGetView(Object adapterOrHost, int position, View itemView) {
+        if (!isLoginUiActive()) return;
+        CountryCodeStyler.onGetView(adapterOrHost, position, itemView);
     }
 }
