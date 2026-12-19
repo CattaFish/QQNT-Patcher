@@ -141,7 +141,16 @@ public class AppContext {
     public static Object getAppRuntime() {
         try {
             Class<?> mobileQQClz = Class.forName("mqq.app.MobileQQ");
-            Object mobileQQ = mobileQQClz.getMethod("getMobileQQ").invoke(null);
+            Object mobileQQ = null;
+            try {
+                Field sField = mobileQQClz.getField("sMobileQQ");
+                mobileQQ = sField.get(null);
+            } catch (Throwable ignored) {}
+            if (mobileQQ == null) {
+                try {
+                    mobileQQ = mobileQQClz.getMethod("getMobileQQ").invoke(null);
+                } catch (Throwable ignored) {}
+            }
             if (mobileQQ != null) {
                 return mobileQQ.getClass().getMethod("peekAppRuntime").invoke(mobileQQ);
             }

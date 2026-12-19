@@ -49,6 +49,17 @@ final class DialogHeaderStyler {
             String title,
             TextView leftActionBtn
     ) {
+        decorateHeader(ctx, headerView, theme, title, leftActionBtn, 16.5f);
+    }
+
+    static void decorateHeader(
+            Context ctx,
+            View headerView,
+            UiTheme theme,
+            String title,
+            TextView leftActionBtn,
+            float titleSizeSp
+    ) {
         headerView.setBackground(null);
         if (!(headerView instanceof ViewGroup)) return;
 
@@ -115,7 +126,7 @@ final class DialogHeaderStyler {
         if (title != null && !title.isEmpty()) {
             titleTv = new TextView(ctx);
             titleTv.setText(title);
-            titleTv.setTextSize(16.5f);
+            titleTv.setTextSize(titleSizeSp);
             titleTv.setLetterSpacing(0.05f);
             titleTv.getPaint().setFakeBoldText(true);
             titleTv.setIncludeFontPadding(false);
