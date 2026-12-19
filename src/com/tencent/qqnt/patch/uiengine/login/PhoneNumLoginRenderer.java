@@ -68,6 +68,7 @@ final class PhoneNumLoginRenderer extends LoginShellBase {
     private TextView mNativeTitleTv;
     private TextView mNativeSubTitleTv;
 
+    private UiTheme mTheme;
     private boolean mIsFirstState = true;
     private String mPresetUin = "";
     private final AtomicInteger mAvatarReqSeq = new AtomicInteger(0);
@@ -294,6 +295,7 @@ final class PhoneNumLoginRenderer extends LoginShellBase {
 
     @Override
     protected void onApplyChildTheme(Context ctx, UiTheme theme) {
+        mTheme = theme;
         if (mAvatarRing != null) {
             mAvatarRing.setBackground(UiDsl.roundedRect(ctx, Color.TRANSPARENT, 999f, theme.primaryStrokeColor, 1.5f));
         }
@@ -331,6 +333,7 @@ final class PhoneNumLoginRenderer extends LoginShellBase {
     @Override
     protected void onDetachChild() {
         mAvatarReqSeq.incrementAndGet();
+        mTheme = null;
         if (mPhoneRowBinder != null) {
             mPhoneRowBinder.detach();
             mPhoneRowBinder = null;
@@ -344,8 +347,8 @@ final class PhoneNumLoginRenderer extends LoginShellBase {
             mAvatarIv.setImageBitmap(cached);
             return;
         }
-        Bitmap penguin = LogoImageHelper.loadDefaultPenguinAvatar(ctx);
-        if (penguin != null) mAvatarIv.setImageBitmap(penguin);
+        Bitmap logo = LogoImageHelper.loadDefaultLogoAvatar(ctx, mTheme);
+        if (logo != null) mAvatarIv.setImageBitmap(logo);
 
         final int seq = mAvatarReqSeq.incrementAndGet();
         LogoImageHelper.loadQqAvatarAsync(mPresetUin, (uin, bmp) -> {

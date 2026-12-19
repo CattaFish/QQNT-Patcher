@@ -3,6 +3,7 @@ package com.tencent.qqnt.patch.uiengine.login;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -14,7 +15,6 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import com.tencent.qqnt.patch.uiengine.theme.UiTheme;
-import android.graphics.drawable.GradientDrawable;
 import com.tencent.qqnt.patch.uiengine.widget.LogoImageHelper;
 import com.tencent.qqnt.patch.uiengine.widget.PressMotion;
 import com.tencent.qqnt.patch.uiengine.widget.UiDsl;
@@ -109,9 +109,9 @@ final class LoginRegisterGuideRenderer extends LoginShellBase {
 
         mAvatarIv = new ImageView(ctx);
         mAvatarIv.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        Bitmap penguin = LogoImageHelper.loadDefaultPenguinAvatar(ctx);
-        if (penguin != null) {
-            mAvatarIv.setImageBitmap(penguin);
+        Bitmap logo = LogoImageHelper.loadDefaultLogoAvatar(ctx, theme);
+        if (logo != null) {
+            mAvatarIv.setImageBitmap(logo);
         }
         mAvatarRing.addView(mAvatarIv, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -215,6 +215,10 @@ final class LoginRegisterGuideRenderer extends LoginShellBase {
     protected void onApplyChildTheme(Context ctx, UiTheme theme) {
         if (mAvatarRing != null) {
             mAvatarRing.setBackground(UiDsl.roundedRect(ctx, Color.TRANSPARENT, 999f, theme.primaryStrokeColor, 1.5f));
+        }
+        if (mAvatarIv != null) {
+            Bitmap logo = LogoImageHelper.loadDefaultLogoAvatar(ctx, theme);
+            if (logo != null) mAvatarIv.setImageBitmap(logo);
         }
         if (mCardTitleTv != null) mCardTitleTv.setTextColor(theme.textPrimary);
         if (mCardSubTitleTv != null) mCardSubTitleTv.setTextColor(theme.textSecondary);

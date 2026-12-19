@@ -67,14 +67,19 @@ public final class GlassIcons {
         public MinusCircleDrawable(Context ctx, UiTheme theme, int sizePx) {
             this.mSizePx = Math.max(1, sizePx);
             float edgePx = Math.max(1f, ctx.getResources().getDisplayMetrics().density * 0.9f);
+            int dc = theme.dangerColor;
+            int r = Color.red(dc);
+            int g = Color.green(dc);
+            int b = Color.blue(dc);
             mFillPaint.setStyle(Paint.Style.FILL);
-            mFillPaint.setColor(theme.isNight ? Color.argb(92, 255, 76, 66) : Color.argb(36, 232, 64, 54));
+            mFillPaint.setColor(Color.argb(theme.isNight ? 92 : 36, r, g, b));
             mStrokePaint.setStyle(Paint.Style.STROKE);
             mStrokePaint.setStrokeWidth(edgePx);
-            mStrokePaint.setColor(theme.isNight ? Color.argb(150, 255, 138, 128) : Color.argb(140, 224, 56, 48));
+            mStrokePaint.setColor(Color.argb(theme.isNight ? 150 : 140,
+                    Math.min(255, r + 24), Math.min(255, g + 68), Math.min(255, b + 70)));
             mBarPaint.setStyle(Paint.Style.STROKE);
             mBarPaint.setStrokeCap(Paint.Cap.ROUND);
-            mBarPaint.setColor(theme.isNight ? Color.argb(245, 255, 240, 238) : Color.rgb(217, 48, 37));
+            mBarPaint.setColor(theme.isNight ? Color.argb(245, 255, 240, 238) : dc);
         }
 
         @Override public int getIntrinsicWidth() { return mSizePx; }

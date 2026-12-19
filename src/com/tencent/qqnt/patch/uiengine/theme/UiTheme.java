@@ -25,14 +25,17 @@ public final class UiTheme {
 
     // 真·液态玻璃核心参数 (1:1 对齐 CSS: tint / edge / specular / blur / saturate)
     public final int glassTintColor;
+    public final int sheetTintColor;
     public final int glassEdgeColor;
     public final int glassSpecularColor;
     public final int glassBlurRadius;
     public final float glassSaturation;
 
-    // 输入框与主按钮色板
+    // 输入框、分割线与主按钮色板
     public final int inputBgColor;
     public final int inputStrokeColor;
+    public final int dividerColor;
+    public final int dangerColor;
     public final int primaryStartColor;
     public final int primaryEndColor;
     public final int primaryStrokeColor;
@@ -43,6 +46,7 @@ public final class UiTheme {
     public final int textSecondary;
     public final int textHint;
     public final int accentTextColor;
+    public final int linkTextColor;
     public final int bottomIconColor;
     public final int bottomLabelColor;
     public final int textShadowColor;
@@ -68,12 +72,15 @@ public final class UiTheme {
         this.scrimTopColor = b.scrimTopColor;
         this.scrimBottomColor = b.scrimBottomColor;
         this.glassTintColor = b.glassTintColor;
+        this.sheetTintColor = b.hasSheetTintColor ? b.sheetTintColor : b.glassTintColor;
         this.glassEdgeColor = b.glassEdgeColor;
         this.glassSpecularColor = b.glassSpecularColor;
         this.glassBlurRadius = b.glassBlurRadius;
         this.glassSaturation = b.glassSaturation;
         this.inputBgColor = b.inputBgColor;
         this.inputStrokeColor = b.inputStrokeColor;
+        this.dividerColor = b.dividerColor;
+        this.dangerColor = b.dangerColor;
         this.primaryStartColor = b.primaryStartColor;
         this.primaryEndColor = b.primaryEndColor;
         this.primaryStrokeColor = b.primaryStrokeColor;
@@ -82,6 +89,7 @@ public final class UiTheme {
         this.textSecondary = b.textSecondary;
         this.textHint = b.textHint;
         this.accentTextColor = b.accentTextColor;
+        this.linkTextColor = b.hasLinkTextColor ? b.linkTextColor : b.accentTextColor;
         this.bottomIconColor = b.bottomIconColor;
         this.bottomLabelColor = b.bottomLabelColor;
         this.textShadowColor = b.textShadowColor;
@@ -133,6 +141,8 @@ public final class UiTheme {
         int scrimBottomColor;
 
         int glassTintColor;
+        int sheetTintColor;
+        boolean hasSheetTintColor = false;
         int glassEdgeColor;
         int glassSpecularColor;
         int glassBlurRadius = 5;
@@ -140,6 +150,8 @@ public final class UiTheme {
 
         int inputBgColor;
         int inputStrokeColor;
+        int dividerColor;
+        int dangerColor;
         int primaryStartColor;
         int primaryEndColor;
         int primaryStrokeColor;
@@ -149,6 +161,8 @@ public final class UiTheme {
         int textSecondary;
         int textHint;
         int accentTextColor;
+        int linkTextColor;
+        boolean hasLinkTextColor = false;
         int bottomIconColor;
         int bottomLabelColor;
         int textShadowColor;
@@ -168,6 +182,7 @@ public final class UiTheme {
         }
 
         private void applyDefaultPalette(boolean night) {
+            dangerColor = Color.parseColor("#FFFF453A");
             if (night) {
                 bgTopColor = Color.parseColor("#18233A");
                 bgMidColor = Color.parseColor("#1E2C47");
@@ -182,6 +197,7 @@ public final class UiTheme {
 
                 inputBgColor = Color.parseColor("#47131D30");
                 inputStrokeColor = Color.parseColor("#38FFFFFF");
+                dividerColor = Color.argb(68, 255, 255, 255);
                 primaryStartColor = Color.parseColor("#5858B2FF");
                 primaryEndColor = Color.parseColor("#588C82FF");
                 primaryStrokeColor = Color.parseColor("#88FFFFFF");
@@ -207,6 +223,7 @@ public final class UiTheme {
 
                 inputBgColor = Color.parseColor("#6EEFF6FF");
                 inputStrokeColor = Color.parseColor("#78FFFFFF");
+                dividerColor = Color.argb(42, 24, 34, 52);
                 primaryStartColor = Color.parseColor("#6652A4FF");
                 primaryEndColor = Color.parseColor("#667E8EFF");
                 primaryStrokeColor = Color.parseColor("#CCFFFFFF");
@@ -237,8 +254,21 @@ public final class UiTheme {
             this.glassSaturation = saturation;
             return this;
         }
+        public Builder sheetTintColor(int tint) {
+            this.sheetTintColor = tint;
+            this.hasSheetTintColor = true;
+            return this;
+        }
         public Builder inputColors(int bg, int stroke) {
             this.inputBgColor = bg; this.inputStrokeColor = stroke; return this;
+        }
+        public Builder dividerColor(int color) {
+            this.dividerColor = color;
+            return this;
+        }
+        public Builder dangerColor(int color) {
+            this.dangerColor = color;
+            return this;
         }
         public Builder primaryColors(int start, int end, int stroke, int iconColor) {
             this.primaryStartColor = start;
@@ -249,6 +279,11 @@ public final class UiTheme {
         }
         public Builder textColors(int primary, int secondary, int hint, int accent) {
             this.textPrimary = primary; this.textSecondary = secondary; this.textHint = hint; this.accentTextColor = accent; return this;
+        }
+        public Builder linkTextColor(int color) {
+            this.linkTextColor = color;
+            this.hasLinkTextColor = true;
+            return this;
         }
         public Builder bottomColors(int iconColor, int labelColor, int shadowColor) {
             this.bottomIconColor = iconColor; this.bottomLabelColor = labelColor; this.textShadowColor = shadowColor; return this;

@@ -21,6 +21,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -42,6 +43,7 @@ public final class ThemeManager {
     private static final String EXTERNAL_PREFIX = "ext:";
 
     private static final AtomicInteger sThemeVersion = new AtomicInteger(1);
+    private static volatile String sLastLoadError = "";
 
     private ThemeManager() {}
 
@@ -61,6 +63,10 @@ public final class ThemeManager {
 
     public static int getVersion() {
         return sThemeVersion.get();
+    }
+
+    public static String getLastLoadError() {
+        return sLastLoadError;
     }
 
     public static void notifyChanged() {
@@ -131,12 +137,14 @@ public final class ThemeManager {
                     String displayName = folderName;
                     String desc = buildAutoDesc(hasBg, hasIcon);
                     if (jsonFile.isFile()) {
-                        JSONObject obj = readJsonSafe(jsonFile);
+                        JSONObject obj = readJsonSafe(jsonFile, false);
                         if (obj != null) {
                             String n = obj.optString("name", "").trim();
                             String d = obj.optString("description", "").trim();
                             if (!n.isEmpty()) displayName = n;
                             if (!d.isEmpty()) desc = d;
+                        } else {
+                            desc = "theme.json 解析失败，请检查语法";
                         }
                     }
                     list.add(new ThemeOption(EXTERNAL_PREFIX + folderName, displayName + " (外部)", desc, true));
@@ -166,6 +174,7 @@ public final class ThemeManager {
     }
 
     public static UiTheme loadActiveThemeForMode(Context context, boolean isNight) {
+        sLastLoadError = "";
         String id = getSelectedThemeId();
 
         if (id.startsWith(EXTERNAL_PREFIX)) {
@@ -174,6 +183,8 @@ public final class ThemeManager {
             if (themeDir.exists() && themeDir.isDirectory()) {
                 UiTheme ext = loadExternalTheme(themeDir, dirName, isNight);
                 if (ext != null) return ext;
+            } else {
+                sLastLoadError = "未找到外部主题目录: " + dirName;
             }
         }
         return buildBuiltinTheme(id, isNight);
@@ -191,7 +202,7 @@ public final class ThemeManager {
             String template = "{\n"
                     + "  \"version\": 1,\n"
                     + "  \"name\": \"示例液态玻璃主题\",\n"
-                    + "  \"description\": \"支持 bg_login_portrait/landscape.jpg 与 icons/ic_back,ic_login_go,ic_phone,ic_register,ic_zzz.png\",\n"
+                    + "  \"description\": \"支持 bg_login/bg_country/bg_global 与 icons/ic_logo,ic_back,ic_login_go,ic_phone,ic_account,ic_qr,ic_other_login,ic_register,ic_zzz；可选 force_mode: light|dark\",\n"
                     + "  \"glass_blur_radius\": 5,\n"
                     + "  \"glass_saturation\": 1.6,\n"
                     + "  \"card_radius_dp\": 22,\n"
@@ -199,24 +210,58 @@ public final class ThemeManager {
                     + "  \"action_btn_size_dp\": 64,\n"
                     + "  \"tint_custom_icons\": false,\n"
                     + "  \"day\": {\n"
-                    + "    \"glass_tint\": \"#24FFFFFF\",\n"
-                    + "    \"glass_edge\": \"#5AFFFFFF\",\n"
-                    + "    \"glass_specular\": \"#8CFFFFFF\",\n"
+                    + "    \"bg_top\": \"#CFE4FF\",\n"
+                    + "    \"bg_mid\": \"#EAF2FF\",\n"
+                    + "    \"bg_bottom\": \"#F8FBFF\",\n"
+                    + "    \"scrim_top\": \"#08FFFFFF\",\n"
+                    + "    \"scrim_bottom\": \"#52EDF4FF\",\n"
+                    + "    \"glass_tint\": \"#48FFFFFF\",\n"
+                    + "    \"sheet_tint\": \"#48FFFFFF\",\n"
+                    + "    \"glass_edge\": \"#78FFFFFF\",\n"
+                    + "    \"glass_specular\": \"#9CFFFFFF\",\n"
                     + "    \"input_bg\": \"#6EEFF6FF\",\n"
                     + "    \"input_stroke\": \"#78FFFFFF\",\n"
+                    + "    \"divider_color\": \"#2A182234\",\n"
+                    + "    \"danger_color\": \"#FFFF453A\",\n"
                     + "    \"primary_start\": \"#6652A4FF\",\n"
                     + "    \"primary_end\": \"#667E8EFF\",\n"
-                    + "    \"accent_text\": \"#FF246CE8\"\n"
+                    + "    \"primary_stroke\": \"#CCFFFFFF\",\n"
+                    + "    \"primary_icon\": \"#FFFFFFFF\",\n"
+                    + "    \"text_primary\": \"#FF182438\",\n"
+                    + "    \"text_secondary\": \"#FF2B3E59\",\n"
+                    + "    \"text_hint\": \"#FF5C7294\",\n"
+                    + "    \"accent_text\": \"#FF408CFF\",\n"
+                    + "    \"link_text\": \"#FF408CFF\",\n"
+                    + "    \"bottom_icon\": \"#FF1E304A\",\n"
+                    + "    \"bottom_label\": \"#FF182942\",\n"
+                    + "    \"text_shadow\": \"#B8FFFFFF\"\n"
                     + "  },\n"
                     + "  \"night\": {\n"
+                    + "    \"bg_top\": \"#18233A\",\n"
+                    + "    \"bg_mid\": \"#1E2C47\",\n"
+                    + "    \"bg_bottom\": \"#121A2C\",\n"
+                    + "    \"scrim_top\": \"#0D0D172B\",\n"
+                    + "    \"scrim_bottom\": \"#6E0F182B\",\n"
                     + "    \"glass_tint\": \"#52141418\",\n"
+                    + "    \"sheet_tint\": \"#52141418\",\n"
                     + "    \"glass_edge\": \"#2EFFFFFF\",\n"
                     + "    \"glass_specular\": \"#4DFFFFFF\",\n"
                     + "    \"input_bg\": \"#47131D30\",\n"
                     + "    \"input_stroke\": \"#38FFFFFF\",\n"
+                    + "    \"divider_color\": \"#44FFFFFF\",\n"
+                    + "    \"danger_color\": \"#FFFF453A\",\n"
                     + "    \"primary_start\": \"#5858B2FF\",\n"
                     + "    \"primary_end\": \"#588C82FF\",\n"
-                    + "    \"accent_text\": \"#FFA6D8FF\"\n"
+                    + "    \"primary_stroke\": \"#88FFFFFF\",\n"
+                    + "    \"primary_icon\": \"#FFFFFFFF\",\n"
+                    + "    \"text_primary\": \"#FFF6FAFF\",\n"
+                    + "    \"text_secondary\": \"#FFE2ECFA\",\n"
+                    + "    \"text_hint\": \"#FFC2D1E8\",\n"
+                    + "    \"accent_text\": \"#FFA6D8FF\",\n"
+                    + "    \"link_text\": \"#FFA6D8FF\",\n"
+                    + "    \"bottom_icon\": \"#F5FFFFFF\",\n"
+                    + "    \"bottom_label\": \"#F5FFFFFF\",\n"
+                    + "    \"text_shadow\": \"#B0000000\"\n"
                     + "  }\n"
                     + "}\n";
             try (FileOutputStream fos = new FileOutputStream(jsonFile, false);
@@ -278,19 +323,22 @@ public final class ThemeManager {
                 .build();
     }
 
-    private static UiTheme loadExternalTheme(File themeDir, String dirName, boolean isNight) {
+    private static UiTheme loadExternalTheme(File themeDir, String dirName, boolean requestedNight) {
         try {
             String fullId = EXTERNAL_PREFIX + dirName;
-            JSONObject root = readJsonSafe(new File(themeDir, "theme.json"));
+            File jsonFile = new File(themeDir, "theme.json");
+            JSONObject root = jsonFile.isFile() ? readJsonSafe(jsonFile, true) : null;
+            boolean effectiveNight = resolveEffectiveExternalNight(root, requestedNight);
+
             String name = (root != null && !root.optString("name", "").trim().isEmpty())
                     ? root.optString("name").trim()
                     : dirName;
             String desc = root != null ? root.optString("description", "") : "";
 
-            UiTheme.Builder b = UiTheme.builder(fullId, name, isNight)
+            UiTheme.Builder b = UiTheme.builder(fullId, name, effectiveNight)
                     .description(desc)
                     .external(true)
-                    .assets(new ThemeAssetResolver(fullId, themeDir, isNight));
+                    .assets(new ThemeAssetResolver(fullId, themeDir, effectiveNight));
 
             if (root != null) {
                 int blur = clampInt(root.optInt("glass_blur_radius", 5), 0, 14);
@@ -301,20 +349,43 @@ public final class ThemeManager {
                 b.radii(cardR, inputR, btnSize);
                 b.tintCustomIcons(root.optBoolean("tint_custom_icons", false));
 
-                JSONObject palette = root.optJSONObject(isNight ? "night" : "day");
+                JSONObject palette = root.optJSONObject(effectiveNight ? "night" : "day");
                 if (palette == null) {
-                    palette = root.optJSONObject(isNight ? "day" : "night");
+                    palette = root.optJSONObject(effectiveNight ? "day" : "night");
                 }
-                applyJsonPalette(b, palette, isNight, blur, sat);
+                List<String> badKeys = new ArrayList<>();
+                applyJsonPalette(b, palette, effectiveNight, blur, sat, badKeys);
+                if (!badKeys.isEmpty()) {
+                    sLastLoadError = "无效色值字段: " + joinKeys(badKeys);
+                }
             }
             return b.build();
         } catch (Throwable t) {
+            sLastLoadError = "加载失败: " + t.getMessage();
             PLog.w(TAG, "加载外部主题 [" + dirName + "] 失败，回退默认主题: " + t.getMessage());
             return null;
         }
     }
 
-    private static void applyJsonPalette(UiTheme.Builder b, JSONObject p, boolean isNight, int rootBlur, float rootSat) {
+    private static boolean resolveEffectiveExternalNight(JSONObject root, boolean fallbackNight) {
+        if (root != null) {
+            String forceMode = root.optString("force_mode", "").trim().toLowerCase(Locale.ROOT);
+            if ("dark".equals(forceMode) || "night".equals(forceMode)) {
+                return true;
+            }
+            if ("light".equals(forceMode) || "day".equals(forceMode)) {
+                return false;
+            }
+            boolean hasDay = root.optJSONObject("day") != null;
+            boolean hasNight = root.optJSONObject("night") != null;
+            if (!hasDay && hasNight) return true;
+            if (hasDay && !hasNight) return false;
+        }
+        return fallbackNight;
+    }
+
+    private static void applyJsonPalette(
+            UiTheme.Builder b, JSONObject p, boolean isNight, int rootBlur, float rootSat, List<String> badKeys) {
         UiTheme def = UiTheme.builder("tmp", "tmp", isNight).build();
         if (p == null) {
             b.glassStyle(def.glassTintColor, def.glassEdgeColor, def.glassSpecularColor, rootBlur, rootSat);
@@ -322,55 +393,97 @@ public final class ThemeManager {
         }
 
         b.bgColors(
-                UiTheme.parseColorSafe(p.optString("bg_top", ""), def.bgTopColor),
-                UiTheme.parseColorSafe(p.optString("bg_mid", ""), def.bgMidColor),
-                UiTheme.parseColorSafe(p.optString("bg_bottom", ""), def.bgBottomColor)
+                parseColorChecked(p, "bg_top", def.bgTopColor, badKeys),
+                parseColorChecked(p, "bg_mid", def.bgMidColor, badKeys),
+                parseColorChecked(p, "bg_bottom", def.bgBottomColor, badKeys)
         );
         b.scrimColors(
-                UiTheme.parseColorSafe(p.optString("scrim_top", ""), def.scrimTopColor),
-                UiTheme.parseColorSafe(p.optString("scrim_bottom", ""), def.scrimBottomColor)
+                parseColorChecked(p, "scrim_top", def.scrimTopColor, badKeys),
+                parseColorChecked(p, "scrim_bottom", def.scrimBottomColor, badKeys)
         );
 
-        int gTint = UiTheme.parseColorSafe(
-                firstNonEmpty(p.optString("glass_tint", ""), p.optString("card_bg", "")),
-                def.glassTintColor);
-        int gEdge = UiTheme.parseColorSafe(
-                firstNonEmpty(p.optString("glass_edge", ""), p.optString("card_stroke", "")),
-                def.glassEdgeColor);
-        int gSpec = UiTheme.parseColorSafe(p.optString("glass_specular", ""), def.glassSpecularColor);
+        String tintKey = hasNonEmpty(p, "glass_tint") ? "glass_tint" : "card_bg";
+        String edgeKey = hasNonEmpty(p, "glass_edge") ? "glass_edge" : "card_stroke";
+        int gTint = parseColorChecked(p, tintKey, def.glassTintColor, badKeys);
+        int gEdge = parseColorChecked(p, edgeKey, def.glassEdgeColor, badKeys);
+        int gSpec = parseColorChecked(p, "glass_specular", def.glassSpecularColor, badKeys);
         int blur = clampInt(p.optInt("glass_blur_radius", rootBlur), 0, 14);
         float sat = clampFloat((float) p.optDouble("glass_saturation", rootSat), 0.5f, 2.5f);
         b.glassStyle(gTint, gEdge, gSpec, blur, sat);
 
+        if (hasNonEmpty(p, "sheet_tint")) {
+            b.sheetTintColor(parseColorChecked(p, "sheet_tint", gTint, badKeys));
+        }
+
         b.inputColors(
-                UiTheme.parseColorSafe(p.optString("input_bg", ""), def.inputBgColor),
-                UiTheme.parseColorSafe(p.optString("input_stroke", ""), def.inputStrokeColor)
+                parseColorChecked(p, "input_bg", def.inputBgColor, badKeys),
+                parseColorChecked(p, "input_stroke", def.inputStrokeColor, badKeys)
         );
+        b.dividerColor(parseColorChecked(p, "divider_color", def.dividerColor, badKeys));
+        b.dangerColor(parseColorChecked(p, "danger_color", def.dangerColor, badKeys));
+
         b.primaryColors(
-                UiTheme.parseColorSafe(p.optString("primary_start", ""), def.primaryStartColor),
-                UiTheme.parseColorSafe(p.optString("primary_end", ""), def.primaryEndColor),
-                UiTheme.parseColorSafe(p.optString("primary_stroke", ""), def.primaryStrokeColor),
-                UiTheme.parseColorSafe(p.optString("primary_icon", ""), def.primaryIconColor)
+                parseColorChecked(p, "primary_start", def.primaryStartColor, badKeys),
+                parseColorChecked(p, "primary_end", def.primaryEndColor, badKeys),
+                parseColorChecked(p, "primary_stroke", def.primaryStrokeColor, badKeys),
+                parseColorChecked(p, "primary_icon", def.primaryIconColor, badKeys)
         );
+
+        int accent = parseColorChecked(p, "accent_text", def.accentTextColor, badKeys);
         b.textColors(
-                UiTheme.parseColorSafe(p.optString("text_primary", ""), def.textPrimary),
-                UiTheme.parseColorSafe(p.optString("text_secondary", ""), def.textSecondary),
-                UiTheme.parseColorSafe(p.optString("text_hint", ""), def.textHint),
-                UiTheme.parseColorSafe(p.optString("accent_text", ""), def.accentTextColor)
+                parseColorChecked(p, "text_primary", def.textPrimary, badKeys),
+                parseColorChecked(p, "text_secondary", def.textSecondary, badKeys),
+                parseColorChecked(p, "text_hint", def.textHint, badKeys),
+                accent
         );
+        if (hasNonEmpty(p, "link_text")) {
+            b.linkTextColor(parseColorChecked(p, "link_text", accent, badKeys));
+        }
+
         b.bottomColors(
-                UiTheme.parseColorSafe(p.optString("bottom_icon", ""), def.bottomIconColor),
-                UiTheme.parseColorSafe(p.optString("bottom_label", ""), def.bottomLabelColor),
-                UiTheme.parseColorSafe(p.optString("text_shadow", ""), def.textShadowColor)
+                parseColorChecked(p, "bottom_icon", def.bottomIconColor, badKeys),
+                parseColorChecked(p, "bottom_label", def.bottomLabelColor, badKeys),
+                parseColorChecked(p, "text_shadow", def.textShadowColor, badKeys)
         );
     }
 
-    private static String firstNonEmpty(String a, String b) {
-        return (a != null && !a.trim().isEmpty()) ? a : b;
+    private static boolean hasNonEmpty(JSONObject obj, String key) {
+        return obj.has(key) && !obj.optString(key, "").trim().isEmpty();
     }
 
-    private static JSONObject readJsonSafe(File f) {
-        if (f == null || !f.isFile() || f.length() == 0 || f.length() > 512 * 1024) return null;
+    private static int parseColorChecked(JSONObject p, String key, int fallback, List<String> badKeys) {
+        if (p == null || !p.has(key)) return fallback;
+        String raw = p.optString(key, "").trim();
+        if (raw.isEmpty()) return fallback;
+        try {
+            return Color.parseColor(raw);
+        } catch (Throwable ignored) {
+            if (badKeys != null && !badKeys.contains(key)) {
+                badKeys.add(key);
+            }
+            PLog.w(TAG, "theme.json 颜色值无效 [" + key + "] = \"" + raw + "\"");
+            return fallback;
+        }
+    }
+
+    private static String joinKeys(List<String> keys) {
+        StringBuilder sb = new StringBuilder();
+        int limit = Math.min(keys.size(), 3);
+        for (int i = 0; i < limit; i++) {
+            if (i > 0) sb.append(", ");
+            sb.append(keys.get(i));
+        }
+        if (keys.size() > limit) sb.append(" 等");
+        return sb.toString();
+    }
+
+    private static JSONObject readJsonSafe(File f, boolean recordError) {
+        if (f == null || !f.isFile()) return null;
+        if (f.length() == 0 || f.length() > 512 * 1024) {
+            if (recordError) sLastLoadError = "theme.json 文件为空或超过 512KB";
+            PLog.w(TAG, "theme.json 大小异常: " + f.getAbsolutePath() + " (" + f.length() + ")");
+            return null;
+        }
         try (BufferedReader br = new BufferedReader(new InputStreamReader(new FileInputStream(f), StandardCharsets.UTF_8))) {
             StringBuilder sb = new StringBuilder();
             String line;
@@ -378,7 +491,10 @@ public final class ThemeManager {
             String raw = sb.toString().trim();
             if (raw.startsWith("\uFEFF")) raw = raw.substring(1).trim();
             return new JSONObject(raw);
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
+            String msg = "theme.json 解析失败: " + t.getMessage();
+            if (recordError) sLastLoadError = msg;
+            PLog.w(TAG, msg + " [" + f.getAbsolutePath() + "]");
             return null;
         }
     }

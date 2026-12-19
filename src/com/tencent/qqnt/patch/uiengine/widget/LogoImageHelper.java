@@ -13,17 +13,21 @@ import android.graphics.drawable.Drawable;
 import android.util.LruCache;
 
 import com.tencent.qqnt.patch.AppContext;
+import com.tencent.qqnt.patch.uiengine.theme.UiTheme;
 import com.tencent.qqnt.patch.util.PLog;
 
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.util.Collections;
+import java.util.Map;
+import java.util.WeakHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
  * 登录页顶部头像加载器：
- * - 默认加载 QQ 原生企鹅圆形头像
+ * - 支持通过主题包 icons/ic_logo.* 自定义默认头像（未提供时回退 QQ 原生企鹅圆形头像）
  * - 输入有效 QQ 号时异步拉取官方高清头像并内存缓存（LruCache），零主线程阻塞
  */
 public final class LogoImageHelper {
@@ -38,6 +42,9 @@ public final class LogoImageHelper {
         }
     };
 
+    private static final Map<Bitmap, Bitmap> sCustomLogoCircles =
+            Collections.synchronizedMap(new WeakHashMap<Bitmap, Bitmap>());
+
     private static final ExecutorService sNetPool = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "ZzzUi-Avatar");
         t.setDaemon(true);
@@ -51,6 +58,29 @@ public final class LogoImageHelper {
     }
 
     private LogoImageHelper() {}
+
+    /**
+     * 优先加载当前主题包 icons/ic_logo.*（裁为圆形并按源图弱引用缓存），未提供时回退默认 QQ 企鹅头像。
+     */
+    public static Bitmap loadDefaultLogoAvatar(Context ctx, UiTheme theme) {
+        if (ctx != null && theme != null) {
+            try {
+                Bitmap rawIcon = theme.resolveIcon(ctx, "ic_logo", AVATAR_OUTPUT_PX);
+                if (rawIcon != null && !rawIcon.isRecycled()) {
+                    Bitmap cachedCircle = sCustomLogoCircles.get(rawIcon);
+                    if (cachedCircle != null && !cachedCircle.isRecycled()) {
+                        return cachedCircle;
+                    }
+                    Bitmap circle = makeCircleBitmap(rawIcon, AVATAR_OUTPUT_PX);
+                    sCustomLogoCircles.put(rawIcon, circle);
+                    return circle;
+                }
+            } catch (Throwable t) {
+                PLog.w(TAG, "加载自定义 ic_logo 异常: " + t.getMessage());
+            }
+        }
+        return loadDefaultPenguinAvatar(ctx);
+    }
 
     /**
      * 获取默认原生 QQ 企鹅圆形头像（直接读取 applicationInfo 原生图标，不受别名换图标影响）

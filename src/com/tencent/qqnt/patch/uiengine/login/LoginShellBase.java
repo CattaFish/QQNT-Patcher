@@ -642,8 +642,8 @@ abstract class LoginShellBase implements LoginUiController.LoginRenderer {
     }
 
     private void applyUniformSpanColorsIfNeeded(final TextView tv, int plainColor) {
-        int accentColor = (mCurrentTheme != null) ? mCurrentTheme.accentTextColor : plainColor;
-        Runnable restore = GlassSupport.applySpanColors(tv, plainColor, accentColor, true, false);
+        int linkColor = (mCurrentTheme != null) ? mCurrentTheme.linkTextColor : plainColor;
+        Runnable restore = GlassSupport.applySpanColors(tv, plainColor, linkColor, true, false);
         if (restore != null) {
             mSnapshot.addCleanup(restore);
         }

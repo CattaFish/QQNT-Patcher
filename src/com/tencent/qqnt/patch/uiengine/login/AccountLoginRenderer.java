@@ -57,6 +57,7 @@ final class AccountLoginRenderer extends LoginShellBase {
 
     private final Handler mUiHandler = new Handler(Looper.getMainLooper());
     private final AtomicInteger mAvatarReqSeq = new AtomicInteger(0);
+    private UiTheme mTheme;
     private String mDisplayedUin = "";
     private Runnable mPendingAvatarTask = null;
 
@@ -234,6 +235,7 @@ final class AccountLoginRenderer extends LoginShellBase {
 
     @Override
     protected void onApplyChildTheme(Context ctx, UiTheme theme) {
+        mTheme = theme;
         if (mAvatarRing != null) {
             mAvatarRing.setBackground(UiDsl.roundedRect(ctx, Color.TRANSPARENT, 999f, theme.primaryStrokeColor, 1.5f));
         }
@@ -274,6 +276,7 @@ final class AccountLoginRenderer extends LoginShellBase {
             mPendingAvatarTask = null;
         }
         mDisplayedUin = "";
+        mTheme = null;
     }
 
     private void scheduleAvatarSync(final String rawInput) {
@@ -324,9 +327,9 @@ final class AccountLoginRenderer extends LoginShellBase {
 
     private void showDefaultPenguin(Context ctx) {
         if (mAvatarIv == null || ctx == null) return;
-        Bitmap penguin = LogoImageHelper.loadDefaultPenguinAvatar(ctx);
-        if (penguin != null) {
-            setAvatarWithFade(penguin);
+        Bitmap logo = LogoImageHelper.loadDefaultLogoAvatar(ctx, mTheme);
+        if (logo != null) {
+            setAvatarWithFade(logo);
         }
     }
 

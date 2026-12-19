@@ -284,14 +284,14 @@ public final class SelectAccountDialogStyler {
     private static void styleUnbindTipText(TextView tv, UiTheme theme) {
         if (tv.getText() instanceof Spanned) {
             tv.setTextColor(theme.textSecondary);
-            tv.setLinkTextColor(theme.accentTextColor);
+            tv.setLinkTextColor(theme.linkTextColor);
             tv.setHighlightColor(Color.TRANSPARENT);
-            GlassSupport.applySpanColors(tv, theme.textSecondary, theme.accentTextColor, false, false);
+            GlassSupport.applySpanColors(tv, theme.textSecondary, theme.linkTextColor, false, false);
             if (tv.getTag(GlassSupport.TAG_ORIG_SPANNED) != null) {
                 return;
             }
         }
-        tv.setTextColor(tv.hasOnClickListeners() ? theme.accentTextColor : theme.textSecondary);
+        tv.setTextColor(tv.hasOnClickListeners() ? theme.linkTextColor : theme.textSecondary);
     }
 
     private static void attachRowThemeSync(final Context ctx, final ViewGroup rv, final UiTheme theme) {
@@ -498,7 +498,7 @@ public final class SelectAccountDialogStyler {
         private final Paint mDividerPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final android.graphics.Path mPath = new android.graphics.Path();
         private final android.graphics.RectF mRectF = new android.graphics.RectF();
-        private final boolean mIsNight;
+        private final int mDividerMidColor;
         private boolean mPressed = false;
         private int mLastWidth = -1;
 
@@ -506,7 +506,7 @@ public final class SelectAccountDialogStyler {
             this.mDrawDivider = !roundBottom;
             this.mHairlinePx = UiDsl.hairlinePx(ctx);
             this.mInsetPx = UiDsl.dp(ctx, 16f);
-            this.mIsNight = theme.isNight;
+            this.mDividerMidColor = theme.dividerColor;
             float r = UiDsl.dp(ctx, 16f);
             float rt = roundTop ? r : 0f;
             float rb = roundBottom ? r : 0f;
@@ -546,8 +546,8 @@ public final class SelectAccountDialogStyler {
                 mPath.addRoundRect(mRectF, mRadii, android.graphics.Path.Direction.CW);
                 if (mDrawDivider && mLastWidth != bounds.width()) {
                     mLastWidth = bounds.width();
-                    int edge = mIsNight ? 0x00FFFFFF : 0x00182234;
-                    int mid = mIsNight ? Color.argb(56, 255, 255, 255) : Color.argb(38, 24, 34, 52);
+                    int mid = mDividerMidColor;
+                    int edge = mid & 0x00FFFFFF;
                     mDividerPaint.setShader(new LinearGradient(
                             bounds.left, 0f, bounds.right, 0f,
                             new int[]{edge, mid, mid, edge},

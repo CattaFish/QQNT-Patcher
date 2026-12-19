@@ -191,8 +191,8 @@ public final class QQCustomDialogStyler {
         }
 
         int msgColor = hasTitle ? theme.textSecondary : theme.textPrimary;
-        styleMessageText(snap, msgTv, msgColor, theme.accentTextColor);
-        styleMessageText(snap, plainMsgTv, msgColor, theme.accentTextColor);
+        styleMessageText(snap, msgTv, msgColor, theme.linkTextColor);
+        styleMessageText(snap, plainMsgTv, msgColor, theme.linkTextColor);
 
         if (countTv != null && countTv.getVisibility() == View.VISIBLE) {
             snap.recordStyleOnly(countTv);
@@ -295,7 +295,7 @@ public final class QQCustomDialogStyler {
         int[] divIds = new int[]{
                 FALLBACK_DIV_MAIN, FALLBACK_DIV_1, FALLBACK_DIV_2, FALLBACK_DIV_3, FALLBACK_DIV_4
         };
-        int solidVertical = theme.isNight ? Color.argb(56, 255, 255, 255) : Color.argb(38, 24, 34, 52);
+        int solidVertical = theme.dividerColor;
         int maxThin = UiDsl.dp(ctx, 2.5f);
 
         for (int id : divIds) {
@@ -359,7 +359,7 @@ public final class QQCustomDialogStyler {
         if (!GlassSupport.isDangerRed(btn.getCurrentTextColor())) {
             btn.setTextColor(defaultTextColor);
         }
-        btn.setBackground(new DialogRowDrawable(0f, bl, br, pressColor, false, false, hairlinePx));
+        btn.setBackground(new DialogRowDrawable(0f, bl, br, pressColor, false, 0, hairlinePx));
     }
 
     private static boolean isVerticalPair(View a, View b) {
@@ -459,7 +459,7 @@ public final class QQCustomDialogStyler {
             float rt = (roundTop && pos == 0) ? r : 0f;
             float rb = (pos >= count - 1) ? r : 0f;
             int pressColor = theme.isNight ? Color.argb(30, 255, 255, 255) : Color.argb(20, 0, 0, 0);
-            Drawable bg = new DialogRowDrawable(rt, rb, rb, pressColor, pos < count - 1, theme.isNight, UiDsl.hairlinePx(ctx));
+            Drawable bg = new DialogRowDrawable(rt, rb, rb, pressColor, pos < count - 1, theme.dividerColor, UiDsl.hairlinePx(ctx));
 
             targetTv.setTag(TAG_LIST_ROW_BG, bg);
             targetTv.setTag(TAG_LIST_ROW_STATE, stateKey);
@@ -551,14 +551,14 @@ public final class QQCustomDialogStyler {
         private final Path mPath = new Path();
         private final RectF mRectF = new RectF();
         private final boolean mDrawDivider;
-        private final boolean mIsNight;
+        private final int mDividerMidColor;
         private boolean mPressed = false;
         private int mLastWidth = -1;
 
-        DialogRowDrawable(float rTop, float rBotL, float rBotR, int pressColor, boolean drawDivider, boolean isNight, float hairlinePx) {
+        DialogRowDrawable(float rTop, float rBotL, float rBotR, int pressColor, boolean drawDivider, int dividerColor, float hairlinePx) {
             this.mRadii = new float[]{rTop, rTop, rTop, rTop, rBotR, rBotR, rBotL, rBotL};
             this.mDrawDivider = drawDivider;
-            this.mIsNight = isNight;
+            this.mDividerMidColor = dividerColor;
             this.mHairlinePx = Math.max(1f, hairlinePx);
             mPressPaint.setStyle(Paint.Style.FILL);
             mPressPaint.setColor(pressColor);
@@ -595,8 +595,8 @@ public final class QQCustomDialogStyler {
                 mPath.addRoundRect(mRectF, mRadii, Path.Direction.CW);
                 if (mDrawDivider && mLastWidth != bounds.width()) {
                     mLastWidth = bounds.width();
-                    int edge = mIsNight ? 0x00FFFFFF : 0x00182234;
-                    int mid = mIsNight ? Color.argb(56, 255, 255, 255) : Color.argb(36, 24, 34, 52);
+                    int mid = mDividerMidColor;
+                    int edge = mid & 0x00FFFFFF;
                     mDividerPaint.setShader(new LinearGradient(
                             bounds.left, 0f, bounds.right, 0f,
                             new int[]{edge, mid, mid, edge},

@@ -67,7 +67,7 @@ public class ScreenGlassSheetDrawable extends Drawable {
 
     public void applyTheme(UiTheme theme) {
         if (theme == null) return;
-        mTintPaint.setColor(theme.glassTintColor);
+        mTintPaint.setColor(theme.sheetTintColor);
         mFallbackBgPaint.setColor(theme.isNight ? Color.argb(206, 20, 24, 34) : Color.argb(208, 245, 249, 255));
         mEdgePaint.setColor(theme.glassEdgeColor);
         mSpecularColor = theme.glassSpecularColor;

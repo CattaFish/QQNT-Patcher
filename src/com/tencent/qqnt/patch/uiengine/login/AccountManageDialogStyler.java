@@ -570,7 +570,7 @@ final class AccountManageDialogStyler {
                     delTv.setBackground(delBg);
                     delTv.setTag(TAG_KEY_DEL_BTN_BG, delBg);
                 }
-                int targetDelText = theme.isNight ? Color.argb(245, 255, 240, 238) : Color.rgb(217, 48, 37);
+                int targetDelText = theme.isNight ? Color.argb(245, 255, 240, 238) : theme.dangerColor;
                 if (delTv.getCurrentTextColor() != targetDelText) {
                     delTv.setTextColor(targetDelText);
                 }
@@ -595,9 +595,15 @@ final class AccountManageDialogStyler {
     }
 
     private static Drawable buildDangerDeleteBg(Context ctx, UiTheme theme) {
-        int normalFill = theme.isNight ? Color.argb(124, 232, 64, 54) : Color.argb(36, 232, 64, 54);
-        int pressedFill = theme.isNight ? Color.argb(176, 255, 82, 70) : Color.argb(66, 232, 64, 54);
-        int stroke = theme.isNight ? Color.argb(150, 255, 138, 128) : Color.argb(140, 224, 56, 48);
+        int dc = theme.dangerColor;
+        int r = Color.red(dc);
+        int g = Color.green(dc);
+        int b = Color.blue(dc);
+        int normalFill = Color.argb(theme.isNight ? 124 : 36, r, g, b);
+        int pressedFill = Color.argb(theme.isNight ? 176 : 66,
+                Math.min(255, r + 20), Math.min(255, g + 18), Math.min(255, b + 16));
+        int stroke = Color.argb(theme.isNight ? 150 : 140,
+                Math.min(255, r + 23), Math.min(255, g + 74), Math.min(255, b + 74));
 
         GradientDrawable normal = UiDsl.roundedRect(ctx, normalFill, 12f, stroke, 0.9f);
         GradientDrawable pressed = UiDsl.roundedRect(ctx, pressedFill, 12f, stroke, 0.9f);

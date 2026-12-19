@@ -44,6 +44,7 @@ final class CountryRowCardDrawable extends Drawable {
 
     private boolean mPressed = false;
     private boolean mIsNight = false;
+    private int mDividerMidColor;
     private int mDividerWidth = -1;
 
     CountryRowCardDrawable(Context ctx, UiTheme theme, int posType) {
@@ -63,7 +64,7 @@ final class CountryRowCardDrawable extends Drawable {
 
     void applyTheme(UiTheme theme) {
         if (theme == null) return;
-        mIsNight = theme.isNight;
+        mDividerMidColor = theme.dividerColor;
         mFillPaint.setColor(theme.inputBgColor);
         mStrokePaint.setColor(theme.inputStrokeColor);
         mPressPaint.setColor(theme.isNight ? Color.argb(36, 255, 255, 255) : Color.argb(24, 0, 0, 0));
@@ -130,8 +131,8 @@ final class CountryRowCardDrawable extends Drawable {
         if (mDividerWidth == b.width() && mDividerPaint.getShader() != null) return;
         mDividerWidth = b.width();
 
-        int edge = mIsNight ? 0x00FFFFFF : 0x00182234;
-        int mid = mIsNight ? Color.argb(56, 255, 255, 255) : Color.argb(38, 24, 34, 52);
+        int mid = mDividerMidColor;
+        int edge = mid & 0x00FFFFFF;
         mDividerPaint.setShader(new LinearGradient(
                 b.left, 0f, b.right, 0f,
                 new int[]{ edge, mid, mid, edge },

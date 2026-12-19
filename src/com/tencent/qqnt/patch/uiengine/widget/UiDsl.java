@@ -91,12 +91,11 @@ public final class UiDsl {
     }
 
     /**
-     * 无色极细光学发丝分割线：左右两端透明渐隐，融入液态玻璃材质
+     * 极细光学发丝分割线：取 theme.dividerColor 并在左右两端渐隐至透明，融入液态玻璃材质
      */
     public static GradientDrawable hairlineDividerDrawable(UiTheme theme) {
-        boolean isNight = (theme == null || theme.isNight);
-        int edge = isNight ? 0x00FFFFFF : 0x00182234;
-        int mid = isNight ? Color.argb(68, 255, 255, 255) : Color.argb(42, 24, 34, 52);
+        int mid = (theme != null) ? theme.dividerColor : Color.argb(68, 255, 255, 255);
+        int edge = mid & 0x00FFFFFF;
         GradientDrawable gd = new GradientDrawable(
                 GradientDrawable.Orientation.LEFT_RIGHT,
                 new int[]{ edge, mid, edge }

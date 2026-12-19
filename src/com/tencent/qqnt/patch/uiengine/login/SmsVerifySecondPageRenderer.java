@@ -42,7 +42,7 @@ final class SmsVerifySecondPageRenderer extends LoginShellBase {
     private static final int FALLBACK_OTHER_BTN = 0x7f0a0dc7;
     private static final int FALLBACK_BACK_BTN = 0x7f0a0943;
 
-    private static final int ERROR_COLOR = Color.parseColor("#FFFF453A");
+    private static final int DEFAULT_ERROR_COLOR = Color.parseColor("#FFFF453A");
 
     private TextView mCardTitleTv;
     private View mTitleHairline;
@@ -67,6 +67,7 @@ final class SmsVerifySecondPageRenderer extends LoginShellBase {
     private GradientDrawable mCellNormalBg;
     private GradientDrawable mCellActiveBg;
     private GradientDrawable mCellErrorBg;
+    private int mErrorColor = DEFAULT_ERROR_COLOR;
     private UiTheme mTheme;
 
     SmsVerifySecondPageRenderer() {
@@ -248,7 +249,8 @@ final class SmsVerifySecondPageRenderer extends LoginShellBase {
         if (digitTv != null && digitTv.getBackground() != null) {
             digitTv.setBackground(null);
         }
-        boolean isError = (digitTv != null && digitTv.getCurrentTextColor() == ERROR_COLOR);
+        boolean isError = (digitTv != null && (digitTv.getCurrentTextColor() == mErrorColor
+                || digitTv.getCurrentTextColor() == DEFAULT_ERROR_COLOR));
         int activeIdx = readActiveIndex();
         GradientDrawable expected = isError ? mCellErrorBg : (index == activeIdx ? mCellActiveBg : mCellNormalBg);
         if (cell.getBackground() != expected) {
@@ -351,6 +353,7 @@ final class SmsVerifySecondPageRenderer extends LoginShellBase {
     @Override
     protected void onApplyChildTheme(Context ctx, UiTheme theme) {
         mTheme = theme;
+        mErrorColor = theme.dangerColor;
         if (mCardTitleTv != null) mCardTitleTv.setTextColor(theme.textPrimary);
         if (mTitleHairline != null) mTitleHairline.setBackground(UiDsl.hairlineDividerDrawable(theme));
 
@@ -358,9 +361,12 @@ final class SmsVerifySecondPageRenderer extends LoginShellBase {
 
         mCellNormalBg = UiDsl.roundedRect(ctx, theme.inputBgColor, 12f, theme.inputStrokeColor, 1f);
         mCellActiveBg = UiDsl.roundedRect(ctx, theme.inputBgColor, 12f, theme.accentTextColor, 1.8f);
-        mCellErrorBg = UiDsl.roundedRect(ctx, Color.argb(38, 255, 69, 58), 12f, ERROR_COLOR, 1.8f);
+        mCellErrorBg = UiDsl.roundedRect(
+                ctx,
+                Color.argb(38, Color.red(mErrorColor), Color.green(mErrorColor), Color.blue(mErrorColor)),
+                12f, mErrorColor, 1.8f);
 
-        applyVerifyCodeColors(theme.textPrimary, ERROR_COLOR);
+        applyVerifyCodeColors(theme.textPrimary, mErrorColor);
         for (int i = 0; i < mVerifyCells.size(); i++) {
             syncSingleCellAppearance(i, mVerifyCells.get(i), mVerifyCellTvs.get(i));
         }

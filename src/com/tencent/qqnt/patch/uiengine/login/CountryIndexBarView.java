@@ -43,6 +43,7 @@ final class CountryIndexBarView extends View {
     private final int mSlotH;
     private final int mPadV;
     private final float mMaxTextPx;
+    private int mActiveTextColor = Color.WHITE;
 
     private int mActiveIdx = -1;
     private int mNormalColor = Color.GRAY;
@@ -68,6 +69,9 @@ final class CountryIndexBarView extends View {
         mNormalColor = theme.textSecondary;
         mActiveDotPaint.setColor(theme.accentTextColor);
         invalidate();
+        int ac = theme.accentTextColor;
+        double lum = (0.299 * Color.red(ac) + 0.587 * Color.green(ac) + 0.114 * Color.blue(ac)) / 255.0;
+        mActiveTextColor = (lum > 0.62) ? Color.parseColor("#FF182438") : Color.WHITE;
     }
 
     boolean updateFromMap(LinkedHashMap<String, Integer> map) {
@@ -114,7 +118,7 @@ final class CountryIndexBarView extends View {
             float cy = mPadV + step * (i + 0.5f);
             if (i == mActiveIdx) {
                 canvas.drawCircle(cx, cy, dotR, mActiveDotPaint);
-                mTextPaint.setColor(Color.WHITE);
+                mTextPaint.setColor(mActiveTextColor);
             } else {
                 mTextPaint.setColor(mNormalColor);
             }

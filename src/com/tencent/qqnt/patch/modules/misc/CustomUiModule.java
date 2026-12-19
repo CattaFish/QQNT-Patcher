@@ -150,9 +150,11 @@ public class CustomUiModule implements IPatchModule {
                 ThemeManager.setSelectedThemeId(options.get(selectedIdx[0]).id);
             }
             ThemeManager.setAppearanceMode(appearanceMode[0]);
-            d.dismiss();
-            ToastHelper.show(activity, "已应用主题配置");
-            if (onSaved != null) onSaved.run();
+         ThemeManager.loadActiveTheme(ctx);
+         String err = ThemeManager.getLastLoadError();
+         d.dismiss();
+         ToastHelper.show(activity, err.isEmpty() ? "已应用主题配置" : ("已应用 (警告: " + err + ")"));
+         if (onSaved != null) onSaved.run();
         });
 
         dlg.show();
