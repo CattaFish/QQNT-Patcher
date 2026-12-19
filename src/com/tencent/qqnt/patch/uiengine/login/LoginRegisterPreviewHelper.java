@@ -54,11 +54,11 @@ public final class LoginRegisterPreviewHelper {
         cards.add(new SettingDialogBuilder.OptionCard("3. 手机号登录页", "PhoneNumLoginFragment"));
         cards.add(new SettingDialogBuilder.OptionCard("4. 手机号注册页", "RegisterPhoneNumFragment"));
         cards.add(new SettingDialogBuilder.OptionCard("5. 短信确认前置页", "SmsVerifyFirstPageFragment"));
-        cards.add(new SettingDialogBuilder.OptionCard("6. 短信验证码输入页 (离线倒计时)", "SmsVerifySecondPageFragment"));
+        cards.add(new SettingDialogBuilder.OptionCard("6. 短信验证码输入页", "SmsVerifySecondPageFragment"));
         cards.add(new SettingDialogBuilder.OptionCard("7. 上行短信发送页", "RegisterSendUpSms Activity"));
-        cards.add(new SettingDialogBuilder.OptionCard("8. 设头像/昵称/密码页 (含头像弹窗)", "RegisterNickAndPwdFragment"));
+        cards.add(new SettingDialogBuilder.OptionCard("8. 设头像/昵称/密码页", "RegisterNickAndPwdFragment"));
         cards.add(new SettingDialogBuilder.OptionCard("9. 注册失败页", "RegisterFailedFragment"));
-        cards.add(new SettingDialogBuilder.OptionCard("10. 多账号选择弹窗 (假数据)", "widget/cu 短信/一键登录多号"));
+        cards.add(new SettingDialogBuilder.OptionCard("10. 多账号选择弹窗", "widget/cu 短信/一键登录多号"));
         cards.add(new SettingDialogBuilder.OptionCard("11. 全局确认弹窗", "QQCustomDialog 双按钮模式"));
         cards.add(new SettingDialogBuilder.OptionCard("12. 全局列表弹窗", "QQCustomDialog setItems 列表模式"));
 

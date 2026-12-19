@@ -120,7 +120,7 @@ public class CustomUiModule implements IPatchModule {
             }
         });
 
-        dlg.addTip("[页面预览入口] 点击直接打开登录、注册、短信验证及头像编辑页 (无需退出账号)", v ->
+        dlg.addTip("[页面预览入口] 点击直接打开登录、注册、短信验证及头像编辑页", v ->
                 LoginRegisterPreviewHelper.showPreviewChooser(activity));
 
         dlg.addSwitch("登录页新样式", "覆盖登录、注册、短信验证页及半屏弹窗", loginEnabled[0], checked -> loginEnabled[0] = checked);
