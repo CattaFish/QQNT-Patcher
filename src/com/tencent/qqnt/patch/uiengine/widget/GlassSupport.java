@@ -4,6 +4,8 @@ import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.text.TextPaint;
@@ -21,7 +23,7 @@ import java.lang.ref.WeakReference;
 import java.lang.reflect.Method;
 
 /**
- * 共享液态玻璃运行时辅助（折射追踪、半屏贴底守护、头像铺满、返回键图标刷新、富文本重着色）。
+ * 共享液态玻璃运行时辅助（折射追踪、半屏贴底守护、遮罩柔化、头像铺满、返回键图标刷新、富文本重着色）。
  */
 public final class GlassSupport {
 
@@ -117,6 +119,24 @@ public final class GlassSupport {
         if (currentBottom < floatH - UiDsl.dp(ctx, 6f)) {
             sheetPanel.setY(floatH - panelH);
             sheetPanel.invalidate();
+        }
+    }
+
+    /**
+     * 柔化 QUSHalfScreenFloatingView 自带的 #80000000 黑遮罩，避免叠在窗口 dimAmount 上压暗背景。
+     */
+    public static void softenFloatingDimMask(ViewGroup floatingView, ViewGroup panelContainer, UiTheme theme) {
+        if (floatingView == null || theme == null) return;
+        for (int i = 0; i < floatingView.getChildCount(); i++) {
+            View c = floatingView.getChildAt(i);
+            if (c == null || c == panelContainer) continue;
+            Drawable bg = c.getBackground();
+            if (bg instanceof ColorDrawable) {
+                int color = ((ColorDrawable) bg).getColor();
+                if ((color & 0x00FFFFFF) == 0 && Color.alpha(color) > 64) {
+                    c.setBackgroundColor(Color.argb(theme.isNight ? 56 : 36, 0, 0, 0));
+                }
+            }
         }
     }
 

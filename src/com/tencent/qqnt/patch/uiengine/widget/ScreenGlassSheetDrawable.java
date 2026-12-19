@@ -67,14 +67,8 @@ public class ScreenGlassSheetDrawable extends Drawable {
 
     public void applyTheme(UiTheme theme) {
         if (theme == null) return;
-        // 弹窗内容文字需要稍高对比度，适当强化磨砂着色的最小不透明度
-        int tint = theme.glassTintColor;
-        int minAlpha = theme.isNight ? 132 : 168;
-        int boostedTint = Color.argb(
-                Math.max(Color.alpha(tint), minAlpha),
-                Color.red(tint), Color.green(tint), Color.blue(tint));
-        mTintPaint.setColor(boostedTint);
-        mFallbackBgPaint.setColor(theme.isNight ? Color.argb(226, 22, 30, 46) : Color.argb(236, 245, 249, 255));
+        mTintPaint.setColor(theme.glassTintColor);
+        mFallbackBgPaint.setColor(theme.isNight ? Color.argb(206, 20, 24, 34) : Color.argb(208, 245, 249, 255));
         mEdgePaint.setColor(theme.glassEdgeColor);
         mSpecularColor = theme.glassSpecularColor;
         updateSpecularShader(getBounds());

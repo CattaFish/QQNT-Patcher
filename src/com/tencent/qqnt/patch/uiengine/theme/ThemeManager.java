@@ -30,6 +30,11 @@ public final class ThemeManager {
 
     private static final String TAG = "ThemeManager";
     private static final String KEY_ACTIVE_THEME = "zzz_custom_ui_theme_id";
+    private static final String KEY_APPEARANCE_MODE = "zzz_custom_ui_appearance_mode";
+
+    public static final String MODE_FOLLOW_QQ = "follow";
+    public static final String MODE_FORCE_LIGHT = "light";
+    public static final String MODE_FORCE_DARK = "dark";
 
     public static final String BUILTIN_GLACIER = "builtin_glacier";
     public static final String BUILTIN_SAKURA = "builtin_sakura";
@@ -73,6 +78,29 @@ public final class ThemeManager {
         String target = (themeId == null || themeId.trim().isEmpty()) ? BUILTIN_GLACIER : themeId.trim();
         ConfigManager.setString(KEY_ACTIVE_THEME, target);
         notifyChanged();
+    }
+
+    public static String getAppearanceMode() {
+        String mode = ConfigManager.getString(KEY_APPEARANCE_MODE, MODE_FOLLOW_QQ);
+        if (MODE_FORCE_LIGHT.equals(mode) || MODE_FORCE_DARK.equals(mode)) {
+            return mode;
+        }
+        return MODE_FOLLOW_QQ;
+    }
+
+    public static void setAppearanceMode(String mode) {
+        String target = (MODE_FORCE_LIGHT.equals(mode) || MODE_FORCE_DARK.equals(mode))
+                ? mode
+                : MODE_FOLLOW_QQ;
+        ConfigManager.setString(KEY_APPEARANCE_MODE, target);
+        notifyChanged();
+    }
+
+    public static boolean isEffectiveNightMode() {
+        String mode = getAppearanceMode();
+        if (MODE_FORCE_DARK.equals(mode)) return true;
+        if (MODE_FORCE_LIGHT.equals(mode)) return false;
+        return isNightModeSafe();
     }
 
     public static File getThemesRootDir(Context context, boolean autoCreate) {
@@ -134,7 +162,10 @@ public final class ThemeManager {
     }
 
     public static UiTheme loadActiveTheme(Context context) {
-        boolean isNight = isNightModeSafe();
+        return loadActiveThemeForMode(context, isEffectiveNightMode());
+    }
+
+    public static UiTheme loadActiveThemeForMode(Context context, boolean isNight) {
         String id = getSelectedThemeId();
 
         if (id.startsWith(EXTERNAL_PREFIX)) {

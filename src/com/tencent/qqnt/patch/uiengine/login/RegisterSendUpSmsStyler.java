@@ -32,7 +32,6 @@ import com.tencent.qqnt.patch.uiengine.widget.PressMotion;
 import com.tencent.qqnt.patch.uiengine.widget.SystemBarsHelper;
 import com.tencent.qqnt.patch.uiengine.widget.UiDsl;
 import com.tencent.qqnt.patch.uiengine.widget.ViewSnapshot;
-import com.tencent.qqnt.patch.util.ThemeHelper;
 import com.tencent.qqnt.patch.util.ToastHelper;
 import com.tencent.qqnt.patch.util.UiUtils;
 
@@ -621,7 +620,7 @@ public final class RegisterSendUpSmsStyler {
 
     private static boolean isNightSafe() {
         try {
-            return ThemeHelper.isNightMode();
+            return ThemeManager.isEffectiveNightMode();
         } catch (Throwable ignored) {
             return false;
         }

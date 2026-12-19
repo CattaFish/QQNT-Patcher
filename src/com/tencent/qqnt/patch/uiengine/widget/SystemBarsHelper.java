@@ -117,7 +117,7 @@ public final class SystemBarsHelper {
             window.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION);
             window.setNavigationBarColor(Color.TRANSPARENT);
             window.setStatusBarColor(Color.TRANSPARENT);
-            window.setDimAmount(isNight ? 0.30f : 0.22f);
+            window.setDimAmount(isNight ? 0.14f : 0.06f);
             if (Build.VERSION.SDK_INT >= 29) {
                 window.setNavigationBarContrastEnforced(false);
                 window.setStatusBarContrastEnforced(false);

@@ -10,7 +10,6 @@ import android.graphics.Paint;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.graphics.Shader;
-import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
@@ -88,7 +87,7 @@ public final class SelectAccountDialogStyler {
                     : null;
 
             if (floatingView instanceof ViewGroup) {
-                softenFloatingDimMask((ViewGroup) floatingView, panelContainer, theme);
+                GlassSupport.softenFloatingDimMask((ViewGroup) floatingView, panelContainer, theme);
             }
 
             if (panelContainer != null) {
@@ -223,20 +222,6 @@ public final class SelectAccountDialogStyler {
             View c = headerContainer.getChildAt(i);
             if (c instanceof ViewGroup) {
                 c.setBackground(null);
-            }
-        }
-    }
-
-    private static void softenFloatingDimMask(ViewGroup floatingView, ViewGroup panelContainer, UiTheme theme) {
-        for (int i = 0; i < floatingView.getChildCount(); i++) {
-            View c = floatingView.getChildAt(i);
-            if (c == null || c == panelContainer) continue;
-            Drawable bg = c.getBackground();
-            if (bg instanceof ColorDrawable) {
-                int color = ((ColorDrawable) bg).getColor();
-                if ((color & 0x00FFFFFF) == 0 && Color.alpha(color) > 64) {
-                    c.setBackgroundColor(Color.argb(theme.isNight ? 56 : 36, 0, 0, 0));
-                }
             }
         }
     }

@@ -38,7 +38,7 @@ import java.util.WeakHashMap;
 
 /**
  * 全局 QQCustomDialog 液态玻璃适配器：
- * - 登录/注册页对齐折射缓存壁纸，非登录页抓取真实窗口画面折射，与主界面保持一致透光度
+ * - 登录/注册页对齐折射缓存壁纸并跟随 custom_ui 外观模式；非登录页抓取真实窗口画面并严格跟随 QQ 内部日夜
  * - 代理重着色消息区 ClickableSpan / ForegroundColorSpan（保留危险红语义色），支持免重启热切换与复原
  */
 public final class QQCustomDialogStyler {
@@ -122,12 +122,15 @@ public final class QQCustomDialogStyler {
         Context ctx = dialog.getContext();
         if (ctx == null) return;
 
-        UiTheme theme = ThemeManager.loadActiveTheme(ctx);
-        int curVer = ThemeManager.getVersion();
-        boolean curNight = isNightSafe();
         Activity hostAct = UiDsl.unwrapActivity(ctx);
-        String resolvedScene = SceneBackdropRegistry.resolveSceneKey(hostAct, theme);
+        UiTheme probeTheme = ThemeManager.loadActiveTheme(ctx);
+        String resolvedScene = SceneBackdropRegistry.resolveSceneKey(hostAct, probeTheme);
         boolean allowSceneCache = (resolvedScene != null);
+        boolean curNight = allowSceneCache ? ThemeManager.isEffectiveNightMode() : isNightSafe();
+        UiTheme theme = allowSceneCache
+                ? probeTheme
+                : ThemeManager.loadActiveThemeForMode(ctx, curNight);
+        int curVer = ThemeManager.getVersion();
 
         DialogState st = sStates.get(dialog);
         if (st == null) {

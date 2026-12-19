@@ -148,171 +148,176 @@ abstract class LoginShellBase implements LoginUiController.LoginRenderer {
             mSysBarsSnapshot = LoginInPlaceRouter.consumeInheritedSysBars();
         }
 
-        setupRootContainer();
+        try {
+            setupRootContainer();
 
-        Context ctx = mRootView.getContext();
-        int statusH = UiDsl.getStatusBarHeight(ctx);
-        int navH = UiDsl.getNavigationBarHeight(ctx);
+            Context ctx = mRootView.getContext();
+            int statusH = UiDsl.getStatusBarHeight(ctx);
+            int navH = UiDsl.getNavigationBarHeight(ctx);
 
-        mShellRoot = new FrameLayout(ctx) {
-            @Override
-            protected void onAttachedToWindow() {
-                super.onAttachedToWindow();
-                if (mAttached) {
-                    enforceRootFullBleed();
-                    applySystemBars(mActivity, mCurrentTheme);
+            mShellRoot = new FrameLayout(ctx) {
+                @Override
+                protected void onAttachedToWindow() {
+                    super.onAttachedToWindow();
+                    if (mAttached) {
+                        enforceRootFullBleed();
+                        applySystemBars(mActivity, mCurrentTheme);
+                    }
                 }
+
+                @Override
+                public void onWindowFocusChanged(boolean hasWindowFocus) {
+                    super.onWindowFocusChanged(hasWindowFocus);
+                    if (hasWindowFocus && mAttached && mOnWindowFocusRegained != null) {
+                        mOnWindowFocusRegained.run();
+                    }
+                }
+            };
+            mShellRoot.setTag(mShellTag);
+            mShellRoot.setClickable(true);
+            mShellRoot.setFocusable(true);
+            UiDsl.disableClipping(mShellRoot);
+
+            mBackdrop = new BackdropStageView(ctx, "login");
+            if (forwardSnap != null && forwardSnap.stageWidth > 0 && forwardSnap.stageHeight > 0) {
+                mBackdrop.setExpectedStageSize(forwardSnap.stageWidth, forwardSnap.stageHeight);
+            }
+            mBackdrop.addBlurListener(mBlurReadyCallback);
+            mShellRoot.addView(mBackdrop, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+            ScrollView scrollView = new ScrollView(ctx);
+            scrollView.setFillViewport(true);
+            scrollView.setVerticalScrollBarEnabled(false);
+            scrollView.setOverScrollMode(View.OVER_SCROLL_NEVER);
+            UiDsl.disableClipping(scrollView);
+            scrollView.setOnScrollChangeListener((v, sx, sy, osx, osy) -> refreshAllGlassViews());
+
+            mPageColumn = new LinearLayout(ctx);
+            mPageColumn.setOrientation(LinearLayout.VERTICAL);
+            mPageColumn.setGravity(android.view.Gravity.CENTER_HORIZONTAL);
+            UiDsl.disableClipping(mPageColumn);
+            mPageColumn.setOnClickListener(v -> hideKeyboard(activity, v));
+
+            mTopSpacer = new View(ctx);
+            mPageColumn.addView(mTopSpacer, new LinearLayout.LayoutParams(1, 0, 1.0f));
+
+            mHeaderView = buildHeaderView(ctx, theme);
+            if (mHeaderView != null) {
+                mPageColumn.addView(mHeaderView);
             }
 
-            @Override
-            public void onWindowFocusChanged(boolean hasWindowFocus) {
-                super.onWindowFocusChanged(hasWindowFocus);
-                if (hasWindowFocus && mAttached && mOnWindowFocusRegained != null) {
-                    mOnWindowFocusRegained.run();
+            mCardContainer = new GlassTiltCardLayout(ctx);
+            mCardContainer.setOrientation(LinearLayout.VERTICAL);
+            int cardPad = UiDsl.dp(ctx, 18f);
+            mCardContainer.setPadding(cardPad, UiDsl.dp(ctx, 20f), cardPad, UiDsl.dp(ctx, 16f));
+            mCardContainer.setOnEmptyClickListener(() -> hideKeyboard(activity, mCardContainer));
+            UiDsl.disableClipping(mCardContainer);
+            mPageColumn.addView(mCardContainer, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+            populateCard(ctx, mCardContainer, theme);
+
+            int btnSize = UiDsl.dp(ctx, theme.actionBtnSizeDp);
+            mRoundBtn = new RoundActionButtonHost(ctx, theme);
+            mRoundBtn.bindBackdrop(mBackdrop);
+            LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(btnSize, btnSize);
+            btnLp.topMargin = UiDsl.dp(ctx, 24f);
+            btnLp.bottomMargin = UiDsl.dp(ctx, 10f);
+            btnLp.gravity = android.view.Gravity.CENTER_HORIZONTAL;
+            mPageColumn.addView(mRoundBtn, btnLp);
+
+            if (useRoundActionButton()) {
+                View nativeBtn = getNativeLoginButton();
+                if (nativeBtn != null) {
+                    mSnapshot.recordMovedOutside(nativeBtn);
+                    mRoundBtn.attachNativeButton(nativeBtn);
+                } else {
+                    mRoundBtn.setVisibility(View.GONE);
                 }
-            }
-        };
-        mShellRoot.setTag(mShellTag);
-        mShellRoot.setClickable(true);
-        mShellRoot.setFocusable(true);
-        UiDsl.disableClipping(mShellRoot);
-
-        mBackdrop = new BackdropStageView(ctx, "login");
-        if (forwardSnap != null && forwardSnap.stageWidth > 0 && forwardSnap.stageHeight > 0) {
-            mBackdrop.setExpectedStageSize(forwardSnap.stageWidth, forwardSnap.stageHeight);
-        }
-        mBackdrop.addBlurListener(mBlurReadyCallback);
-        mShellRoot.addView(mBackdrop, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
-        ScrollView scrollView = new ScrollView(ctx);
-        scrollView.setFillViewport(true);
-        scrollView.setVerticalScrollBarEnabled(false);
-        scrollView.setOverScrollMode(View.OVER_SCROLL_NEVER);
-        UiDsl.disableClipping(scrollView);
-        scrollView.setOnScrollChangeListener((v, sx, sy, osx, osy) -> refreshAllGlassViews());
-
-        mPageColumn = new LinearLayout(ctx);
-        mPageColumn.setOrientation(LinearLayout.VERTICAL);
-        mPageColumn.setGravity(android.view.Gravity.CENTER_HORIZONTAL);
-        UiDsl.disableClipping(mPageColumn);
-        mPageColumn.setOnClickListener(v -> hideKeyboard(activity, v));
-
-        mTopSpacer = new View(ctx);
-        mPageColumn.addView(mTopSpacer, new LinearLayout.LayoutParams(1, 0, 1.0f));
-
-        mHeaderView = buildHeaderView(ctx, theme);
-        if (mHeaderView != null) {
-            mPageColumn.addView(mHeaderView);
-        }
-
-        mCardContainer = new GlassTiltCardLayout(ctx);
-        mCardContainer.setOrientation(LinearLayout.VERTICAL);
-        int cardPad = UiDsl.dp(ctx, 18f);
-        mCardContainer.setPadding(cardPad, UiDsl.dp(ctx, 20f), cardPad, UiDsl.dp(ctx, 16f));
-        mCardContainer.setOnEmptyClickListener(() -> hideKeyboard(activity, mCardContainer));
-        UiDsl.disableClipping(mCardContainer);
-        mPageColumn.addView(mCardContainer, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        populateCard(ctx, mCardContainer, theme);
-
-        int btnSize = UiDsl.dp(ctx, theme.actionBtnSizeDp);
-        mRoundBtn = new RoundActionButtonHost(ctx, theme);
-        mRoundBtn.bindBackdrop(mBackdrop);
-        LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(btnSize, btnSize);
-        btnLp.topMargin = UiDsl.dp(ctx, 24f);
-        btnLp.bottomMargin = UiDsl.dp(ctx, 10f);
-        btnLp.gravity = android.view.Gravity.CENTER_HORIZONTAL;
-        mPageColumn.addView(mRoundBtn, btnLp);
-
-        if (useRoundActionButton()) {
-            View nativeBtn = getNativeLoginButton();
-            if (nativeBtn != null) {
-                mSnapshot.recordMovedOutside(nativeBtn);
-                mRoundBtn.attachNativeButton(nativeBtn);
             } else {
                 mRoundBtn.setVisibility(View.GONE);
             }
-        } else {
-            mRoundBtn.setVisibility(View.GONE);
-        }
 
-        mBottomSpacer = new View(ctx);
-        mPageColumn.addView(mBottomSpacer, new LinearLayout.LayoutParams(1, UiDsl.dp(ctx, 80f)));
+            mBottomSpacer = new View(ctx);
+            mPageColumn.addView(mBottomSpacer, new LinearLayout.LayoutParams(1, UiDsl.dp(ctx, 80f)));
 
-        View nativeBottom = getNativeBottomActions();
-        if (nativeBottom != null) {
-            mBottomBar = new LoginBottomBarView(ctx);
-            mBottomBar.bindBackdrop(mBackdrop);
-            mBottomBar.bindNativeActionsView(nativeBottom, theme);
-            mPageColumn.addView(mBottomBar, UiDsl.linearLp(
-                    ctx, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 8f, 0f));
-        } else {
-            mCustomBottomView = buildCustomBottomView(ctx, theme);
-            if (mCustomBottomView != null) {
-                mPageColumn.addView(mCustomBottomView, UiDsl.linearLp(
+            View nativeBottom = getNativeBottomActions();
+            if (nativeBottom != null) {
+                mBottomBar = new LoginBottomBarView(ctx);
+                mBottomBar.bindBackdrop(mBackdrop);
+                mBottomBar.bindNativeActionsView(nativeBottom, theme);
+                mPageColumn.addView(mBottomBar, UiDsl.linearLp(
                         ctx, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 8f, 0f));
+            } else {
+                mCustomBottomView = buildCustomBottomView(ctx, theme);
+                if (mCustomBottomView != null) {
+                    mPageColumn.addView(mCustomBottomView, UiDsl.linearLp(
+                            ctx, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 8f, 0f));
+                }
             }
-        }
 
-        scrollView.addView(mPageColumn, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        mShellRoot.addView(scrollView, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            scrollView.addView(mPageColumn, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            mShellRoot.addView(scrollView, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        boolean forceShowBack = LoginInPlaceRouter.hasInPlaceBackStack(activity);
-        View topBar = mTopBarBuilder.build(ctx, activity, statusH, getNativeBackButton(), getNativeTopRightAction(), forceShowBack);
-        if (topBar != null) {
-            mShellRoot.addView(topBar);
-        }
-
-        mountShellIntoRoot(ctx);
-
-        View.OnLayoutChangeListener layoutListener = (v, l, t, r, b, ol, ot, or, ob) -> {
-            enforceRootFullBleed();
-            int w = r - l;
-            int h = b - t;
-            if (w > 0 && h > 0) {
-                mLayoutHelper.update(
-                        ctx, w, h, statusH, navH, mTransitionAnimator.isRunning(), mCurrentTheme,
-                        mPageColumn, mTopSpacer, mHeaderView, mCardContainer,
-                        mRoundBtn, mBottomSpacer, mBottomBar, mCustomBottomView
-                );
-                refreshAllGlassViews();
+            boolean forceShowBack = LoginInPlaceRouter.hasInPlaceBackStack(activity);
+            View topBar = mTopBarBuilder.build(ctx, activity, statusH, getNativeBackButton(), getNativeTopRightAction(), forceShowBack);
+            if (topBar != null) {
+                mShellRoot.addView(topBar);
             }
-        };
-        mShellRoot.addOnLayoutChangeListener(layoutListener);
-        mSnapshot.addCleanup(() -> {
-            if (mShellRoot != null) mShellRoot.removeOnLayoutChangeListener(layoutListener);
-        });
 
-        int[] initSize = new int[2];
-        UiDsl.getRealWindowSize(ctx, activity, initSize);
-        int initW = (forwardSnap != null && forwardSnap.stageWidth > 0 && ((forwardSnap.stageWidth > forwardSnap.stageHeight) == (initSize[0] > initSize[1])))
-                ? forwardSnap.stageWidth : initSize[0];
-        int initH = (forwardSnap != null && forwardSnap.stageHeight > 0 && ((forwardSnap.stageWidth > forwardSnap.stageHeight) == (initSize[0] > initSize[1])))
-                ? forwardSnap.stageHeight : initSize[1];
-        mLayoutHelper.reset(initW > initH);
+            mountShellIntoRoot(ctx);
 
-        mAttached = true;
-        mJustAttached = true;
-        applyTheme(theme);
-        mLayoutHelper.update(
-                ctx, initW, initH, statusH, navH, false, mCurrentTheme,
-                mPageColumn, mTopSpacer, mHeaderView, mCardContainer,
-                mRoundBtn, mBottomSpacer, mBottomBar, mCustomBottomView
-        );
-        applySystemBars(activity, theme);
+            View.OnLayoutChangeListener layoutListener = (v, l, t, r, b, ol, ot, or, ob) -> {
+                enforceRootFullBleed();
+                int w = r - l;
+                int h = b - t;
+                if (w > 0 && h > 0) {
+                    mLayoutHelper.update(
+                            ctx, w, h, statusH, navH, mTransitionAnimator.isRunning(), mCurrentTheme,
+                            mPageColumn, mTopSpacer, mHeaderView, mCardContainer,
+                            mRoundBtn, mBottomSpacer, mBottomBar, mCustomBottomView
+                    );
+                    refreshAllGlassViews();
+                }
+            };
+            mShellRoot.addOnLayoutChangeListener(layoutListener);
+            mSnapshot.addCleanup(() -> {
+                if (mShellRoot != null) mShellRoot.removeOnLayoutChangeListener(layoutListener);
+            });
 
-        if (forwardSnap != null) {
-            mTransitionAnimator.play(
-                    forwardSnap, mLayoutHelper.getLastMeasuredCardH(),
-                    mShellRoot, mCardContainer, mHeaderView, mTopBarBuilder,
-                    mBottomBar, mCustomBottomView, mAnimatorCallback
+            int[] initSize = new int[2];
+            UiDsl.getRealWindowSize(ctx, activity, initSize);
+            int initW = (forwardSnap != null && forwardSnap.stageWidth > 0 && ((forwardSnap.stageWidth > forwardSnap.stageHeight) == (initSize[0] > initSize[1])))
+                    ? forwardSnap.stageWidth : initSize[0];
+            int initH = (forwardSnap != null && forwardSnap.stageHeight > 0 && ((forwardSnap.stageWidth > forwardSnap.stageHeight) == (initSize[0] > initSize[1])))
+                    ? forwardSnap.stageHeight : initSize[1];
+            mLayoutHelper.reset(initW > initH);
+
+            mAttached = true;
+            mJustAttached = true;
+            applyTheme(theme);
+            mLayoutHelper.update(
+                    ctx, initW, initH, statusH, navH, false, mCurrentTheme,
+                    mPageColumn, mTopSpacer, mHeaderView, mCardContainer,
+                    mRoundBtn, mBottomSpacer, mBottomBar, mCustomBottomView
             );
+            applySystemBars(activity, theme);
+
+            if (forwardSnap != null) {
+                mTransitionAnimator.play(
+                        forwardSnap, mLayoutHelper.getLastMeasuredCardH(),
+                        mShellRoot, mCardContainer, mHeaderView, mTopBarBuilder,
+                        mBottomBar, mCustomBottomView, mAnimatorCallback
+                );
+            }
+            return true;
+        } catch (Throwable t) {
+            performDetachCleanup();
+            throw t;
         }
-        return true;
     }
 
     private void setupRootContainer() {
@@ -477,11 +482,17 @@ abstract class LoginShellBase implements LoginUiController.LoginRenderer {
     @Override
     public final void detach() {
         if (!mAttached) return;
+        performDetachCleanup();
+    }
+
+    private void performDetachCleanup() {
         mAttached = false;
         mJustAttached = false;
         mTransitionAnimator.cancel();
-        SystemBarsHelper.restore(mActivity, mSysBarsSnapshot);
-        mSysBarsSnapshot = null;
+        if (mSysBarsSnapshot != null) {
+            SystemBarsHelper.restore(mActivity, mSysBarsSnapshot);
+            mSysBarsSnapshot = null;
+        }
         if (mCardContainer != null) mCardContainer.cancelTiltAnim();
         if (mRoundBtn != null) mRoundBtn.pauseAnim();
         if (mBottomBar != null) mBottomBar.detach();
@@ -489,7 +500,9 @@ abstract class LoginShellBase implements LoginUiController.LoginRenderer {
             mBackdrop.removeBlurListener(mBlurReadyCallback);
             mBackdrop.release();
         }
-        onDetachChild();
+        try {
+            onDetachChild();
+        } catch (Throwable ignored) {}
         mSnapshot.restoreAll();
         if (mShellRoot != null && mShellRoot.getParent() instanceof ViewGroup) {
             ((ViewGroup) mShellRoot.getParent()).removeView(mShellRoot);
@@ -497,7 +510,9 @@ abstract class LoginShellBase implements LoginUiController.LoginRenderer {
         mTopBarBuilder.reset();
         mShellRoot = null;
         mBackdrop = null;
+        mPageColumn = null;
         mTopSpacer = null;
+        mHeaderView = null;
         mBottomSpacer = null;
         mCardContainer = null;
         mCardGlassDrawable = null;
@@ -505,6 +520,7 @@ abstract class LoginShellBase implements LoginUiController.LoginRenderer {
         mBottomBar = null;
         mCustomBottomView = null;
         mOnWindowFocusRegained = null;
+        mRootView = null;
         mActivity = null;
     }
 
@@ -609,9 +625,12 @@ abstract class LoginShellBase implements LoginUiController.LoginRenderer {
 
     protected void tintChildTextViews(View root, int color) {
         if (root == null) return;
-        if (root instanceof TextView && !(root instanceof android.widget.EditText)) {
+        if (root instanceof TextView
+                && !(root instanceof android.widget.EditText)
+                && !(root instanceof android.widget.CompoundButton)) {
             TextView tv = (TextView) root;
             mSnapshot.recordStyleOnly(tv);
+            LoginViewFinder.setTextSizeSpIfNeeded(tv, 13.5f);
             applyUniformSpanColorsIfNeeded(tv, color);
             tv.setTextColor(color);
         } else if (root instanceof ViewGroup) {

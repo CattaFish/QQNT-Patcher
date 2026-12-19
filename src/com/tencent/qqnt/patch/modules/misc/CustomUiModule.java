@@ -3,8 +3,12 @@ package com.tencent.qqnt.patch.modules.misc;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.Color;
 import android.os.Bundle;
+import android.view.Gravity;
 import android.view.View;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 
 import com.tencent.qqnt.patch.AppContext;
 import com.tencent.qqnt.patch.IPatchModule;
@@ -22,8 +26,9 @@ import com.tencent.qqnt.patch.uiengine.login.LoginUiController;
 import com.tencent.qqnt.patch.uiengine.login.RegisterAvatarDialogStyler;
 import com.tencent.qqnt.patch.uiengine.login.RegisterSendUpSmsStyler;
 import com.tencent.qqnt.patch.uiengine.login.SelectAccountDialogStyler;
-import com.tencent.qqnt.patch.uiengine.widget.QQCustomDialogStyler;
 import com.tencent.qqnt.patch.uiengine.theme.ThemeManager;
+import com.tencent.qqnt.patch.uiengine.widget.QQCustomDialogStyler;
+import com.tencent.qqnt.patch.uiengine.widget.UiDsl;
 import com.tencent.qqnt.patch.util.ToastHelper;
 import com.tencent.qqnt.patch.util.UiUtils;
 
@@ -109,6 +114,7 @@ public class CustomUiModule implements IPatchModule {
 
         final int[] selectedIdx = new int[]{ initialIdx };
         final boolean[] loginEnabled = new boolean[]{ !ConfigManager.hasFlag(KEY_LOGIN_PAGE_OFF) };
+        final String[] appearanceMode = new String[]{ ThemeManager.getAppearanceMode() };
 
         SettingDialogBuilder dlg = SettingDialogBuilder.build(activity, "自定义界面 (实验性)")
                 .setSubTitle("切换主题与页面开关，返回后立即生效");
@@ -121,10 +127,11 @@ public class CustomUiModule implements IPatchModule {
             }
         });
 
-        dlg.addTip("[页面预览入口] 点击直接打开登录、注册、短信验证及头像编辑页", v ->
+        dlg.addTip("[页面预览入口] 点击直接打开登录、注册、短信验证及头像编辑页 (无需退出账号)", v ->
                 LoginRegisterPreviewHelper.showPreviewChooser(activity));
 
         dlg.addSwitch("登录页新样式", "覆盖登录、注册、短信验证页及半屏弹窗", loginEnabled[0], checked -> loginEnabled[0] = checked);
+        dlg.addCustomView(buildAppearanceSelector(activity, dlg, appearanceMode));
         dlg.addRadioCards(cards, initialIdx, idx -> selectedIdx[0] = idx);
 
         dlg.setNeutralButton("生成示例主题", d -> {
@@ -141,15 +148,63 @@ public class CustomUiModule implements IPatchModule {
             ConfigManager.setFlag(KEY_LOGIN_PAGE_OFF, !loginEnabled[0]);
             if (selectedIdx[0] >= 0 && selectedIdx[0] < options.size()) {
                 ThemeManager.setSelectedThemeId(options.get(selectedIdx[0]).id);
-            } else {
-                ThemeManager.notifyChanged();
             }
+            ThemeManager.setAppearanceMode(appearanceMode[0]);
             d.dismiss();
             ToastHelper.show(activity, "已应用主题配置");
             if (onSaved != null) onSaved.run();
         });
 
         dlg.show();
+    }
+
+    private static View buildAppearanceSelector(
+            Context ctx, SettingDialogBuilder dlg, final String[] selectedMode) {
+        LinearLayout row = new LinearLayout(ctx);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        int pad = UiDsl.dp(ctx, 3f);
+        row.setPadding(pad, pad, pad, pad);
+        row.setBackground(UiDsl.roundedRect(ctx, dlg.cardBgColor, 10f, dlg.strokeColor, 1f));
+
+        final String[] modes = new String[]{
+                ThemeManager.MODE_FOLLOW_QQ,
+                ThemeManager.MODE_FORCE_LIGHT,
+                ThemeManager.MODE_FORCE_DARK
+        };
+        final String[] labels = new String[]{ "跟随 QQ", "始终浅色", "始终深色" };
+        final TextView[] pills = new TextView[3];
+
+        final Runnable refreshPills = () -> {
+            for (int i = 0; i < 3; i++) {
+                boolean active = modes[i].equals(selectedMode[0]);
+                pills[i].setTextColor(active ? Color.WHITE : dlg.subTextColor);
+                pills[i].setBackground(active
+                        ? UiDsl.roundedRect(ctx, dlg.accentColor, 8f, 0, 0f)
+                        : null);
+            }
+        };
+
+        for (int i = 0; i < 3; i++) {
+            final int idx = i;
+            TextView tv = new TextView(ctx);
+            tv.setText(labels[i]);
+            tv.setTextSize(12.5f);
+            tv.setGravity(Gravity.CENTER);
+            tv.setOnClickListener(v -> {
+                selectedMode[0] = modes[idx];
+                refreshPills.run();
+            });
+            pills[i] = tv;
+            row.addView(tv, new LinearLayout.LayoutParams(0, UiDsl.dp(ctx, 34f), 1f));
+        }
+
+        LinearLayout.LayoutParams wrapLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        wrapLp.topMargin = UiDsl.dp(ctx, 4f);
+        wrapLp.bottomMargin = UiDsl.dp(ctx, 8f);
+        row.setLayoutParams(wrapLp);
+        refreshPills.run();
+        return row;
     }
 
     public static boolean isModuleActive() {
@@ -199,6 +254,17 @@ public class CustomUiModule implements IPatchModule {
     public static void onRegisterAvatarDialogShown(Object dialog) {
         PatchBootstrap.ensureStarted();
         RegisterAvatarDialogStyler.onDialogShown(dialog);
+    }
+
+    public static void onSelectAccountDialogCreated(Object dialog) {
+        PatchBootstrap.ensureStarted();
+        SelectAccountDialogStyler.onDialogCreated(dialog);
+    }
+
+    public static void onCustomDialogShown(Object dialog) {
+        PatchBootstrap.ensureStarted();
+        LoginSceneRegistry.ensureBackdropResolverRegistered();
+        QQCustomDialogStyler.onDialogShown(dialog);
     }
 
     public static boolean tryHandleInPlaceLoginJump(Activity activity, int targetType, Bundle mergedBundle, boolean forceLoginActivity) {
@@ -266,15 +332,4 @@ public class CustomUiModule implements IPatchModule {
         if (!isLoginUiActive()) return;
         RegisterSendUpSmsStyler.onActivityCreated(activity);
     }
-    
-    public static void onSelectAccountDialogCreated(Object dialog) {
-        PatchBootstrap.ensureStarted();
-        SelectAccountDialogStyler.onDialogCreated(dialog);
-    }
-
-    public static void onCustomDialogShown(Object dialog) {
-      PatchBootstrap.ensureStarted();
-      LoginSceneRegistry.ensureBackdropResolverRegistered();
-      QQCustomDialogStyler.onDialogShown(dialog);
-  }
 }

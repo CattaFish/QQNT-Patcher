@@ -10,7 +10,6 @@ import com.tencent.qqnt.patch.modules.misc.CustomUiModule;
 import com.tencent.qqnt.patch.uiengine.theme.ThemeManager;
 import com.tencent.qqnt.patch.uiengine.theme.UiTheme;
 import com.tencent.qqnt.patch.util.PLog;
-import com.tencent.qqnt.patch.util.ThemeHelper;
 
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
@@ -390,7 +389,7 @@ public final class LoginUiController {
 
     private static boolean isNightSafe() {
         try {
-            return ThemeHelper.isNightMode();
+            return ThemeManager.isEffectiveNightMode();
         } catch (Throwable ignored) {
             return false;
         }

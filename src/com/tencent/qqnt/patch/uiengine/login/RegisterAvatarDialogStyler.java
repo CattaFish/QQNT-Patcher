@@ -58,6 +58,10 @@ public final class RegisterAvatarDialogStyler {
             if (contentContainer == null) return;
 
             ViewGroup sheetPanel = resolveSheetPanel(floatingView, contentContainer);
+            if (floatingView instanceof ViewGroup) {
+                GlassSupport.softenFloatingDimMask((ViewGroup) floatingView, sheetPanel, theme);
+            }
+
             if (sheetPanel != null) {
                 clearIntermediateBackgrounds(sheetPanel, contentContainer);
                 sheetPanel.setBackground(new ScreenGlassSheetDrawable(ctx, sheetPanel, theme, "login", 24f));

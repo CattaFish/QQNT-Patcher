@@ -14,6 +14,7 @@ import android.widget.TextView;
 import com.tencent.qqnt.patch.modules.misc.CustomUiModule;
 import com.tencent.qqnt.patch.uiengine.theme.ThemeManager;
 import com.tencent.qqnt.patch.uiengine.theme.UiTheme;
+import com.tencent.qqnt.patch.uiengine.widget.GlassSupport;
 import com.tencent.qqnt.patch.uiengine.widget.ScreenGlassSheetDrawable;
 import com.tencent.qqnt.patch.uiengine.widget.SystemBarsHelper;
 import com.tencent.qqnt.patch.uiengine.widget.UiDsl;
@@ -49,6 +50,10 @@ public final class LoginDialogDecorator {
             final View floatingView = DialogHeaderStyler.findFloatingView(dialog);
             final View headerView = DialogHeaderStyler.findHeaderView(dialog);
             final ViewGroup panelContainer = DialogHeaderStyler.resolvePanelContainer(headerView);
+
+            if (floatingView instanceof ViewGroup) {
+                GlassSupport.softenFloatingDimMask((ViewGroup) floatingView, panelContainer, theme);
+            }
 
             if (panelContainer != null) {
                 panelContainer.setBackground(new ScreenGlassSheetDrawable(ctx, panelContainer, theme, "login", 24f));

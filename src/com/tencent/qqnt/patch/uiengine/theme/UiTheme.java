@@ -95,7 +95,7 @@ public final class UiTheme {
     public ThemeAssetResolver.BgSource resolveBackground(Context ctx, String sceneKey, boolean isLandscape) {
         return assets.resolveBackground(ctx, sceneKey, isLandscape);
     }
-    
+
     public boolean hasSceneBackground(String sceneKey) {
         return assets != null && assets.hasSceneBackground(sceneKey);
     }
@@ -200,10 +200,10 @@ public final class UiTheme {
                 scrimTopColor = Color.parseColor("#08FFFFFF");
                 scrimBottomColor = Color.parseColor("#52EDF4FF");
 
-                // 对齐浅色 CSS 液态玻璃规范: tint 14%, edge 35%, specular 55%
-                glassTintColor = Color.argb(36, 255, 255, 255);
-                glassEdgeColor = Color.argb(90, 255, 255, 255);
-                glassSpecularColor = Color.argb(140, 255, 255, 255);
+                // 对齐浅色液态玻璃：适当抬升柔白基底保证暗区壁纸上文字清晰，同时保持通透
+                glassTintColor = Color.argb(72, 255, 255, 255);
+                glassEdgeColor = Color.argb(120, 255, 255, 255);
+                glassSpecularColor = Color.argb(156, 255, 255, 255);
 
                 inputBgColor = Color.parseColor("#6EEFF6FF");
                 inputStrokeColor = Color.parseColor("#78FFFFFF");
@@ -212,9 +212,9 @@ public final class UiTheme {
                 primaryStrokeColor = Color.parseColor("#CCFFFFFF");
 
                 textPrimary = Color.parseColor("#FF182438");
-                textSecondary = Color.parseColor("#FF384C69");
+                textSecondary = Color.parseColor("#FF2B3E59");
                 textHint = Color.parseColor("#FF5C7294");
-                accentTextColor = Color.parseColor("#FF246CE8");
+                accentTextColor = Color.parseColor("#FF408CFF");
                 bottomIconColor = Color.parseColor("#FF1E304A");
                 bottomLabelColor = Color.parseColor("#FF182942");
                 textShadowColor = Color.parseColor("#B8FFFFFF");

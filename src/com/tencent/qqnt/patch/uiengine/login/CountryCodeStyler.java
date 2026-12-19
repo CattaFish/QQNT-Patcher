@@ -36,7 +36,6 @@ import com.tencent.qqnt.patch.uiengine.widget.PressMotion;
 import com.tencent.qqnt.patch.uiengine.widget.SystemBarsHelper;
 import com.tencent.qqnt.patch.uiengine.widget.UiDsl;
 import com.tencent.qqnt.patch.uiengine.widget.ViewSnapshot;
-import com.tencent.qqnt.patch.util.ThemeHelper;
 
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
@@ -651,7 +650,7 @@ public final class CountryCodeStyler {
 
     private static boolean isNightSafe() {
         try {
-            return ThemeHelper.isNightMode();
+            return ThemeManager.isEffectiveNightMode();
         } catch (Throwable ignored) {
             return false;
         }
