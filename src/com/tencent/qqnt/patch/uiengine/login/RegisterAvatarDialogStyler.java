@@ -14,13 +14,13 @@ import android.widget.TextView;
 import com.tencent.qqnt.patch.modules.misc.CustomUiModule;
 import com.tencent.qqnt.patch.uiengine.theme.ThemeManager;
 import com.tencent.qqnt.patch.uiengine.theme.UiTheme;
+import com.tencent.qqnt.patch.uiengine.widget.GlassSupport;
 import com.tencent.qqnt.patch.uiengine.widget.PressMotion;
 import com.tencent.qqnt.patch.uiengine.widget.ScreenGlassSheetDrawable;
 import com.tencent.qqnt.patch.uiengine.widget.SystemBarsHelper;
 import com.tencent.qqnt.patch.uiengine.widget.UiDsl;
 import com.tencent.qqnt.patch.util.PLog;
 
-import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 
@@ -30,7 +30,6 @@ import java.lang.reflect.Modifier;
 public final class RegisterAvatarDialogStyler {
 
     private static final String TAG = "RegAvatarDlg";
-    private static final int TAG_LAYOUT_GUARD = 0x5A5A4002;
 
     private static final int FALLBACK_TITLE_TV = 0x7f0a6ab7;
     private static final int FALLBACK_RECYCLER = 0x7f0a6ab8;
@@ -63,9 +62,9 @@ public final class RegisterAvatarDialogStyler {
                 clearIntermediateBackgrounds(sheetPanel, contentContainer);
                 sheetPanel.setBackground(new ScreenGlassSheetDrawable(ctx, sheetPanel, theme, "login", 24f));
                 DialogHeaderStyler.attachLiveRefractionTracker(sheetPanel);
-                installSheetPositionGuard(ctx, floatingView, sheetPanel);
+                GlassSupport.installSheetPositionGuard(ctx, floatingView, sheetPanel);
                 sheetPanel.post(sheetPanel::invalidate);
-                sheetPanel.postDelayed(() -> ensureSheetBottomAligned(ctx, floatingView, sheetPanel), 380L);
+                sheetPanel.postDelayed(() -> GlassSupport.ensureSheetBottomAligned(ctx, floatingView, sheetPanel), 380L);
             }
 
             contentContainer.setBackground(null);
@@ -101,53 +100,6 @@ public final class RegisterAvatarDialogStyler {
             styleBottomActionBtn(ctx, contentContainer.findViewById(FALLBACK_ALBUM_BTN), theme);
         } catch (Throwable t) {
             PLog.w(TAG, "美化头像选择弹窗异常，保留原版: " + t.getMessage());
-        }
-    }
-
-    private static void installSheetPositionGuard(final Context ctx, final View floatingView, final ViewGroup sheetPanel) {
-        if (floatingView == null || sheetPanel == null) return;
-        if (Boolean.TRUE.equals(floatingView.getTag(TAG_LAYOUT_GUARD))) return;
-        floatingView.setTag(TAG_LAYOUT_GUARD, Boolean.TRUE);
-
-        final WeakReference<View> floatRef = new WeakReference<>(floatingView);
-        final WeakReference<ViewGroup> panelRef = new WeakReference<>(sheetPanel);
-        final View.OnLayoutChangeListener listener = (v, l, t, r, b, ol, ot, or, ob) -> {
-            if ((r - l) != (or - ol) || (b - t) != (ob - ot)) {
-                View fv = floatRef.get();
-                ViewGroup sp = panelRef.get();
-                if (fv != null && sp != null) {
-                    fv.post(() -> {
-                        try {
-                            fv.getClass().getMethod("G").invoke(fv);
-                        } catch (Throwable ignored) {}
-                        fv.post(() -> ensureSheetBottomAligned(ctx, fv, sp));
-                    });
-                }
-            }
-        };
-        floatingView.addOnLayoutChangeListener(listener);
-        floatingView.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
-            @Override public void onViewAttachedToWindow(View v) {}
-            @Override
-            public void onViewDetachedFromWindow(View v) {
-                v.removeOnLayoutChangeListener(listener);
-                v.setTag(TAG_LAYOUT_GUARD, null);
-                v.removeOnAttachStateChangeListener(this);
-            }
-        });
-    }
-
-    private static void ensureSheetBottomAligned(Context ctx, View floatingView, ViewGroup sheetPanel) {
-        if (floatingView == null || sheetPanel == null || !sheetPanel.isAttachedToWindow()) return;
-        int floatH = floatingView.getHeight();
-        int panelH = sheetPanel.getHeight();
-        if (floatH <= 0 || panelH <= 0 || panelH >= floatH) return;
-
-        float currentBottom = sheetPanel.getY() + panelH;
-        // 若底边悬空高于容器底边（横转竖后旧坐标残留），重新贴底对齐
-        if (currentBottom < floatH - UiDsl.dp(ctx, 6f)) {
-            sheetPanel.setY(floatH - panelH);
-            sheetPanel.invalidate();
         }
     }
 

@@ -2,12 +2,7 @@ package com.tencent.qqnt.patch.uiengine.login;
 
 import android.app.Activity;
 import android.content.Context;
-import android.graphics.Canvas;
 import android.graphics.Color;
-import android.graphics.ColorFilter;
-import android.graphics.Paint;
-import android.graphics.Path;
-import android.graphics.PixelFormat;
 import android.graphics.drawable.Drawable;
 import android.text.TextUtils;
 import android.util.TypedValue;
@@ -20,6 +15,7 @@ import android.widget.RelativeLayout;
 import android.widget.TextView;
 
 import com.tencent.qqnt.patch.uiengine.theme.UiTheme;
+import com.tencent.qqnt.patch.uiengine.widget.GlassIcons;
 import com.tencent.qqnt.patch.uiengine.widget.UiDsl;
 import com.tencent.qqnt.patch.util.PLog;
 
@@ -373,7 +369,7 @@ final class CountryListHelper {
             if (checkIv != null) {
                 if (isSelected) {
                     int checkSize = UiDsl.dp(ctx, 16f);
-                    checkIv.setImageDrawable(new CheckMarkDrawable(theme.accentTextColor));
+                    checkIv.setImageDrawable(new GlassIcons.CheckMarkDrawable(theme.accentTextColor, checkSize));
                     checkIv.setScaleType(ImageView.ScaleType.FIT_CENTER);
                     ViewGroup.LayoutParams clp = checkIv.getLayoutParams();
                     if (clp != null) {
@@ -543,38 +539,5 @@ final class CountryListHelper {
         } catch (Throwable ignored) {
             return "";
         }
-    }
-
-    private static final class CheckMarkDrawable extends Drawable {
-        private final Paint mPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Path mPath = new Path();
-
-        CheckMarkDrawable(int color) {
-            mPaint.setStyle(Paint.Style.STROKE);
-            mPaint.setStrokeCap(Paint.Cap.ROUND);
-            mPaint.setStrokeJoin(Paint.Join.ROUND);
-            mPaint.setColor(color);
-        }
-
-        @Override
-        public void draw(Canvas canvas) {
-            android.graphics.Rect b = getBounds();
-            int w = b.width();
-            int h = b.height();
-            if (w <= 0 || h <= 0) return;
-            float s = Math.min(w, h);
-            float ox = b.left + (w - s) * 0.5f;
-            float oy = b.top + (h - s) * 0.5f;
-            mPaint.setStrokeWidth(Math.max(2.2f, s * 0.135f));
-            mPath.reset();
-            mPath.moveTo(ox + s * 0.18f, oy + s * 0.52f);
-            mPath.lineTo(ox + s * 0.42f, oy + s * 0.75f);
-            mPath.lineTo(ox + s * 0.84f, oy + s * 0.28f);
-            canvas.drawPath(mPath, mPaint);
-        }
-
-        @Override public void setAlpha(int alpha) { mPaint.setAlpha(alpha); }
-        @Override public void setColorFilter(ColorFilter cf) { mPaint.setColorFilter(cf); }
-        @Override @SuppressWarnings("deprecation") public int getOpacity() { return PixelFormat.TRANSLUCENT; }
     }
 }

@@ -3,7 +3,6 @@ package com.tencent.qqnt.patch.uiengine.widget;
 import android.app.Activity;
 import android.app.Dialog;
 import android.content.Context;
-import android.content.res.ColorStateList;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.ColorFilter;
@@ -17,11 +16,6 @@ import android.graphics.Shader;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
-import android.text.SpannableStringBuilder;
-import android.text.Spanned;
-import android.text.TextPaint;
-import android.text.style.ClickableSpan;
-import android.text.style.ForegroundColorSpan;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
@@ -32,8 +26,6 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import com.tencent.qqnt.patch.modules.misc.CustomUiModule;
-import com.tencent.qqnt.patch.uiengine.login.LoginTransitionManager;
-import com.tencent.qqnt.patch.uiengine.login.ViewSnapshot;
 import com.tencent.qqnt.patch.uiengine.theme.ThemeManager;
 import com.tencent.qqnt.patch.uiengine.theme.UiTheme;
 import com.tencent.qqnt.patch.util.PLog;
@@ -63,7 +55,6 @@ public final class QQCustomDialogStyler {
     private static final int FALLBACK_DIV_3 = 0x7f0a1947;
     private static final int FALLBACK_DIV_4 = 0x7f0a0c79;
 
-    private static final int TAG_LIVE_TRACKER = 0x5A5A7001;
     private static final int TAG_LIST_GUARD = 0x5A5A7002;
     private static final int TAG_LIST_ROW_GUARD = 0x5A5A7003;
     private static final int TAG_LIST_ROW_BG = 0x5A5A7004;
@@ -135,7 +126,8 @@ public final class QQCustomDialogStyler {
         int curVer = ThemeManager.getVersion();
         boolean curNight = isNightSafe();
         Activity hostAct = UiDsl.unwrapActivity(ctx);
-        boolean allowSceneCache = CustomUiModule.isLoginUiActive() && isLoginContext(hostAct);
+        String resolvedScene = SceneBackdropRegistry.resolveSceneKey(hostAct, theme);
+        boolean allowSceneCache = (resolvedScene != null);
 
         DialogState st = sStates.get(dialog);
         if (st == null) {
@@ -159,7 +151,7 @@ public final class QQCustomDialogStyler {
         st.decorated = true;
 
         configureDialogWindow(dialog, st, theme, allowSceneCache);
-        String sceneKey = resolveSceneKey(hostAct, theme);
+        String sceneKey = allowSceneCache ? resolvedScene : "login";
 
         snap.recordStyleOnly(rootView);
         final boolean origClipToOutline = rootView.getClipToOutline();
@@ -175,7 +167,7 @@ public final class QQCustomDialogStyler {
         try {
             rootView.setClipToOutline(true);
         } catch (Throwable ignored) {}
-        attachLiveRefractionTracker(rootView);
+        GlassSupport.attachLiveRefractionTracker(rootView);
 
         TextView titleTv = getFieldOrNull(dialog, "title", TextView.class);
         TextView msgTv = getFieldOrNull(dialog, "text", TextView.class);
@@ -278,84 +270,8 @@ public final class QQCustomDialogStyler {
         tv.setTextColor(textColor);
         tv.setLinkTextColor(linkColor);
         tv.setHighlightColor(Color.TRANSPARENT);
-
-        CharSequence cur = tv.getText();
-        if (!(cur instanceof Spanned)) return;
-        Spanned sp = (Spanned) cur;
-        ClickableSpan[] clicks = sp.getSpans(0, sp.length(), ClickableSpan.class);
-        ForegroundColorSpan[] fgs = sp.getSpans(0, sp.length(), ForegroundColorSpan.class);
-        if ((clicks == null || clicks.length == 0) && (fgs == null || fgs.length == 0)) {
-            return;
-        }
-
-        final CharSequence origText = cur;
-        final ColorStateList origLinkColors = tv.getLinkTextColors();
-        final int origHighlight = tv.getHighlightColor();
-        snap.addCleanup(() -> {
-            try {
-                tv.setText(origText);
-                if (origLinkColors != null) tv.setLinkTextColor(origLinkColors);
-                tv.setHighlightColor(origHighlight);
-            } catch (Throwable ignored) {}
-        });
-
-        SpannableStringBuilder ssb = new SpannableStringBuilder(sp);
-        if (fgs != null) {
-            for (ForegroundColorSpan f : fgs) {
-                int c = f.getForegroundColor();
-                if (isDangerRed(c)) continue;
-                int s = ssb.getSpanStart(f);
-                int e = ssb.getSpanEnd(f);
-                int flags = ssb.getSpanFlags(f);
-                ssb.removeSpan(f);
-                if (s >= 0 && e > s && !overlapsAnyClickable(ssb, s, e, clicks) && isBlueAccent(c)) {
-                    ssb.setSpan(new ForegroundColorSpan(linkColor), s, e, flags);
-                }
-            }
-        }
-        if (clicks != null) {
-            for (final ClickableSpan cs : clicks) {
-                int s = ssb.getSpanStart(cs);
-                int e = ssb.getSpanEnd(cs);
-                int flags = ssb.getSpanFlags(cs);
-                if (s < 0 || e <= s) continue;
-                String seg = ssb.subSequence(s, e).toString();
-                boolean isPlainPrefix = seg.contains("阅读") || seg.contains("同意");
-                final int targetColor = isPlainPrefix ? textColor : linkColor;
-                ssb.removeSpan(cs);
-                ssb.setSpan(new ClickableSpan() {
-                    @Override
-                    public void onClick(View widget) {
-                        cs.onClick(widget);
-                    }
-
-                    @Override
-                    public void updateDrawState(TextPaint ds) {
-                        ds.setColor(targetColor);
-                        ds.setUnderlineText(false);
-                    }
-                }, s, e, flags);
-            }
-        }
-        tv.setText(ssb, TextView.BufferType.SPANNABLE);
-    }
-
-    private static boolean overlapsAnyClickable(Spanned sp, int start, int end, ClickableSpan[] clicks) {
-        if (clicks == null) return false;
-        for (ClickableSpan cs : clicks) {
-            int csStart = sp.getSpanStart(cs);
-            int csEnd = sp.getSpanEnd(cs);
-            if (csStart < end && csEnd > start) return true;
-        }
-        return false;
-    }
-
-    private static boolean isBlueAccent(int color) {
-        if (Color.alpha(color) < 100) return false;
-        int r = Color.red(color);
-        int g = Color.green(color);
-        int b = Color.blue(color);
-        return b > r + 40 && b >= g;
+        Runnable restore = GlassSupport.applySpanColors(tv, textColor, linkColor, true, true);
+        if (restore != null) snap.addCleanup(restore);
     }
 
     private static void tintSwitchTexts(ViewSnapshot snap, ViewGroup vg, int primary, int secondary) {
@@ -437,7 +353,7 @@ public final class QQCustomDialogStyler {
             ViewSnapshot snap, TextView btn, int defaultTextColor, int pressColor,
             float bl, float br, int hairlinePx) {
         snap.recordStyleOnly(btn);
-        if (!isDangerRed(btn.getCurrentTextColor())) {
+        if (!GlassSupport.isDangerRed(btn.getCurrentTextColor())) {
             btn.setTextColor(defaultTextColor);
         }
         btn.setBackground(new DialogRowDrawable(0f, bl, br, pressColor, false, false, hairlinePx));
@@ -448,14 +364,6 @@ public final class QQCustomDialogStyler {
             return ((LinearLayout) a.getParent()).getOrientation() == LinearLayout.VERTICAL;
         }
         return false;
-    }
-
-    private static boolean isDangerRed(int color) {
-        if (Color.alpha(color) < 100) return false;
-        int r = Color.red(color);
-        int g = Color.green(color);
-        int b = Color.blue(color);
-        return r >= 180 && (r - g) >= 80 && (r - b) >= 80;
     }
 
     private static void styleListSection(
@@ -556,7 +464,7 @@ public final class QQCustomDialogStyler {
             targetTv.setPadding(pL, pT, pR, pB);
         }
 
-        if (!isDangerRed(targetTv.getCurrentTextColor()) && targetTv.getCurrentTextColor() != theme.textPrimary) {
+        if (!GlassSupport.isDangerRed(targetTv.getCurrentTextColor()) && targetTv.getCurrentTextColor() != theme.textPrimary) {
             targetTv.setTextColor(theme.textPrimary);
         }
     }
@@ -597,47 +505,6 @@ public final class QQCustomDialogStyler {
         return -1;
     }
 
-    private static void attachLiveRefractionTracker(final View target) {
-        if (target == null) return;
-        if (Boolean.TRUE.equals(target.getTag(TAG_LIVE_TRACKER))) {
-            target.invalidate();
-            return;
-        }
-        target.setTag(TAG_LIVE_TRACKER, Boolean.TRUE);
-
-        final int[] loc = new int[2];
-        final int[] lastXY = new int[]{Integer.MIN_VALUE, Integer.MIN_VALUE};
-        final ViewTreeObserver vto = target.getViewTreeObserver();
-        final ViewTreeObserver.OnPreDrawListener preDraw = () -> {
-            target.getLocationOnScreen(loc);
-            if (loc[0] != lastXY[0] || loc[1] != lastXY[1]) {
-                lastXY[0] = loc[0];
-                lastXY[1] = loc[1];
-                target.invalidate();
-            }
-            return true;
-        };
-        vto.addOnPreDrawListener(preDraw);
-        target.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
-            @Override
-            public void onViewAttachedToWindow(View v) {
-                lastXY[0] = Integer.MIN_VALUE;
-                lastXY[1] = Integer.MIN_VALUE;
-                v.invalidate();
-            }
-
-            @Override
-            public void onViewDetachedFromWindow(View v) {
-                try {
-                    if (vto.isAlive()) vto.removeOnPreDrawListener(preDraw);
-                    else v.getViewTreeObserver().removeOnPreDrawListener(preDraw);
-                } catch (Throwable ignored) {}
-                v.setTag(TAG_LIVE_TRACKER, null);
-                v.removeOnAttachStateChangeListener(this);
-            }
-        });
-    }
-
     private static View resolveRootView(Dialog dialog) {
         View rv = getFieldOrNull(dialog, "rootView", View.class);
         if (rv != null) return rv;
@@ -647,25 +514,6 @@ public final class QQCustomDialogStyler {
     private static TextView findTextViewById(Dialog dialog, int id) {
         View v = dialog.findViewById(id);
         return (v instanceof TextView) ? (TextView) v : null;
-    }
-
-    private static boolean isLoginContext(Activity act) {
-        if (act == null) return false;
-        String cls = act.getClass().getName();
-        if ("com.tencent.mobileqq.activity.LoginActivity".equals(cls)
-                || "com.tencent.mobileqq.activity.RegisterSendUpSms".equals(cls)
-                || "com.tencent.mobileqq.activity.phone.NewStyleCountryActivity".equals(cls)) {
-            return true;
-        }
-        return LoginTransitionManager.hasActiveShellForActivity(act);
-    }
-
-    private static String resolveSceneKey(Activity act, UiTheme theme) {
-        if (act != null && act.getClass().getName().endsWith(".NewStyleCountryActivity")
-                && theme.hasSceneBackground("country")) {
-            return "country";
-        }
-        return "login";
     }
 
     @SuppressWarnings("unchecked")

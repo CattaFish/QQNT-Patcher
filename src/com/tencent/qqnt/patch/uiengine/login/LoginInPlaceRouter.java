@@ -29,21 +29,12 @@ public final class LoginInPlaceRouter {
     private static final int FALLBACK_CONTAINER_PUBLIC = 0x7f0a2471;
     private static final int MAX_STACK_DEPTH = 16;
 
-    private static final String LOGIN_ACTIVITY_CLS = "com.tencent.mobileqq.activity.LoginActivity";
-    private static final String LOGIN_PUBLIC_CLS = "com.tencent.mobileqq.activity.LoginPublicFragmentActivity";
     private static final String BASE_LOGIN_FRAG_CLS = "com.tencent.mobileqq.login.fragment.BaseLoginFragment";
     private static final String QPUBLIC_BASE_FRAG_CLS = "com.tencent.mobileqq.fragment.QPublicBaseFragment";
 
     private static final String ANDROIDX_FRAG_CLS = "androidx.fragment.app.Fragment";
     private static final String ANDROIDX_FM_CLS = "androidx.fragment.app.FragmentManager";
     private static final String ANDROIDX_FT_CLS = "androidx.fragment.app.FragmentTransaction";
-
-    private static final String FRAG_GUIDE = "com.tencent.mobileqq.login.fragment.LoginRegisterGuideFragment";
-    private static final String FRAG_GATEWAY = "com.tencent.mobileqq.login.fragment.GatewayLoginFragment";
-    private static final String FRAG_PHONE = "com.tencent.mobileqq.login.fragment.PhoneNumLoginFragment";
-    private static final String FRAG_ACCOUNT = "com.tencent.mobileqq.login.fragment.AccountLoginFragment";
-    private static final String FRAG_RELOGIN = "com.tencent.mobileqq.login.relogin.fragment.ReLoginFragment";
-    
 
     private static final class StackFrame {
         final Intent intent;
@@ -70,14 +61,14 @@ public final class LoginInPlaceRouter {
             return false;
         }
 
-        String targetClsName = resolveClassNameForType(targetType);
+        String targetClsName = LoginSceneRegistry.resolveFragmentClassForType(targetType);
         if (targetClsName == null) {
             return false;
         }
 
         String hostName = activity.getClass().getName();
-        boolean isLoginAct = LOGIN_ACTIVITY_CLS.equals(hostName);
-        boolean isPublicAct = LOGIN_PUBLIC_CLS.equals(hostName);
+        boolean isLoginAct = LoginSceneRegistry.ACT_LOGIN.equals(hostName);
+        boolean isPublicAct = LoginSceneRegistry.ACT_LOGIN_PUBLIC.equals(hostName);
         if (!isLoginAct && !isPublicAct) {
             return false;
         }
@@ -86,7 +77,7 @@ public final class LoginInPlaceRouter {
         }
 
         LoginTransitionManager.ActiveSnapshot srcInfo = LoginTransitionManager.captureActiveLoginShell(activity);
-        if (srcInfo == null || !isLoginFragmentClass(srcInfo.fragmentClassName)) {
+        if (srcInfo == null || !LoginSceneRegistry.isInPlaceLoginFragment(srcInfo.fragmentClassName)) {
             return false;
         }
 
@@ -97,7 +88,7 @@ public final class LoginInPlaceRouter {
 
         Intent curIntent = activity.getIntent();
         Intent savedOldIntent = (curIntent != null) ? new Intent(curIntent) : new Intent();
-        int curType = resolveTypeForClassName(srcInfo.fragmentClassName);
+        int curType = LoginSceneRegistry.resolveTypeForFragmentClass(srcInfo.fragmentClassName);
 
         Intent newIntent = (curIntent != null) ? new Intent(curIntent) : new Intent();
         Bundle newExtras = (mergedBundle != null) ? new Bundle(mergedBundle) : new Bundle();
@@ -131,8 +122,8 @@ public final class LoginInPlaceRouter {
         }
 
         String hostName = activity.getClass().getName();
-        boolean isLoginAct = LOGIN_ACTIVITY_CLS.equals(hostName);
-        boolean isPublicAct = LOGIN_PUBLIC_CLS.equals(hostName);
+        boolean isLoginAct = LoginSceneRegistry.ACT_LOGIN.equals(hostName);
+        boolean isPublicAct = LoginSceneRegistry.ACT_LOGIN_PUBLIC.equals(hostName);
         if (!isLoginAct && !isPublicAct) {
             return false;
         }
@@ -331,31 +322,5 @@ public final class LoginInPlaceRouter {
             stack.remove(stack.size() - 1);
             if (stack.isEmpty()) sStacks.remove(activity);
         }
-    }
-
-    private static String resolveClassNameForType(int type) {
-        if (type == 1) return FRAG_GUIDE;
-        if (type == 3) return FRAG_GATEWAY;
-        if (type == 4) return FRAG_PHONE;
-        if (type == 5) return FRAG_ACCOUNT;
-        if (type == 6) return FRAG_RELOGIN;
-        return null;
-    }
-
-    private static int resolveTypeForClassName(String clsName) {
-        if (FRAG_GUIDE.equals(clsName)) return 1;
-        if (FRAG_GATEWAY.equals(clsName)) return 3;
-        if (FRAG_PHONE.equals(clsName)) return 4;
-        if (FRAG_ACCOUNT.equals(clsName)) return 5;
-        if (FRAG_RELOGIN.equals(clsName)) return 6;
-        return 0;
-    }
-
-    private static boolean isLoginFragmentClass(String clsName) {
-        return FRAG_GUIDE.equals(clsName)
-                || FRAG_ACCOUNT.equals(clsName)
-                || FRAG_PHONE.equals(clsName)
-                || FRAG_GATEWAY.equals(clsName)
-                || FRAG_RELOGIN.equals(clsName);
     }
 }

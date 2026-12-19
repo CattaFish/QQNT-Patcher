@@ -36,14 +36,15 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * 通用场景背景舞台 + 全局缓存液态玻璃模糊引擎：
- * - 首帧支持同步对齐前页实测舞台宽高及 RealMetrics，确保 100% 命中 cacheKey
- * - 未命中精确缓存时先用 getLatest 瞬时占位，杜绝首帧闪屏
+ * 通用场景背景舞台 + 内存/磁盘双层缓存液态玻璃模糊引擎：
+ * - 首帧无任何内存兜底图时，同步秒读预缩放/预模糊磁盘缓存（首次未命中则同步生成并异步落盘），消除冷启动黑/纯色闪烁帧
+ * - 已有画面切换方向/参数时维持异步线程刷新，避免阻塞 UI
  */
 public class BackdropStageView extends FrameLayout {
 
     private static final String TAG = "BackdropStage";
     private static final int BLUR_BUFFER_MAX_SIDE = 240;
+    private static final int FULL_MAX_SIDE = 1920;
 
     private static final ExecutorService sImgPool = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "ZzzUi-Backdrop");
@@ -229,6 +230,15 @@ public class BackdropStageView extends FrameLayout {
                 + "|s" + Math.round(theme.glassSaturation * 100f)
                 + "|" + targetStageW + "x" + targetStageH;
 
+        final String diskKey = mSceneKey
+                + "|" + srcKey
+                + "|r" + theme.glassBlurRadius
+                + "|s" + Math.round(theme.glassSaturation * 100f)
+                + "|st" + theme.scrimTopColor
+                + "|sb" + theme.scrimBottomColor
+                + "|bg" + theme.bgTopColor + ":" + theme.bgMidColor + ":" + theme.bgBottomColor
+                + "|" + targetStageW + "x" + targetStageH;
+
         if (cacheKey.equals(mLoadedKey) && mBlurredBitmap != null && !mBlurredBitmap.isRecycled()) {
             return;
         }
@@ -240,27 +250,63 @@ public class BackdropStageView extends FrameLayout {
             return;
         }
 
-        if (mCurrentBitmap == null || mCurrentBitmap.isRecycled()) {
+        boolean hasFallback = (mCurrentBitmap != null && !mCurrentBitmap.isRecycled());
+        if (!hasFallback) {
             ThemeBackdropCache.BackdropPair latest = ThemeBackdropCache.getLatest(mSceneKey, mIsLandscape);
             if (latest != null) {
                 applyLoadedPair(latest.fullBitmap, latest.blurredBitmap);
+                hasFallback = true;
             }
         }
 
         final UiTheme snapTheme = theme;
+        final boolean isLand = targetStageW > targetStageH;
+
+        // 冷启动且无任何兜底图时同步准备首帧，杜绝前几帧空背景闪烁
+        if (!hasFallback) {
+            ThemeBackdropCache.BackdropPair diskHit = (src != null)
+                    ? BackdropDiskCache.loadPair(appCtx, diskKey)
+                    : null;
+            if (diskHit != null) {
+                ThemeBackdropCache.put(cacheKey, mSceneKey, isLand, diskHit.fullBitmap, diskHit.blurredBitmap);
+                applyLoadedPair(diskHit.fullBitmap, diskHit.blurredBitmap);
+                return;
+            }
+
+            Bitmap fullBmp = decodeSource(appCtx, src);
+            Bitmap blurBmp = buildBlurredBackdrop(fullBmp, snapTheme, targetStageW, targetStageH);
+            if (blurBmp != null) {
+                ThemeBackdropCache.put(cacheKey, mSceneKey, isLand, fullBmp, blurBmp);
+                applyLoadedPair(fullBmp, blurBmp);
+                if (src != null && fullBmp != null && !fullBmp.isRecycled()) {
+                    final Bitmap saveFull = fullBmp;
+                    final Bitmap saveBlur = blurBmp;
+                    sImgPool.execute(() -> BackdropDiskCache.savePair(appCtx, diskKey, saveFull, saveBlur));
+                }
+                return;
+            }
+        }
+
         sImgPool.execute(() -> {
-            Bitmap fullBmp = null;
             if (src != null) {
-                if (src.isFile()) {
-                    fullBmp = decodeSampledFile(src.file, 1920);
-                } else if (src.isAsset()) {
-                    fullBmp = decodeSampledAsset(appCtx, src.assetPath, 1920);
+                ThemeBackdropCache.BackdropPair diskHit = BackdropDiskCache.loadPair(appCtx, diskKey);
+                if (diskHit != null) {
+                    ThemeBackdropCache.put(cacheKey, mSceneKey, isLand, diskHit.fullBitmap, diskHit.blurredBitmap);
+                    AppContext.runOnUIThread(() -> {
+                        if (!cacheKey.equals(mLoadedKey)) return;
+                        applyLoadedPair(diskHit.fullBitmap, diskHit.blurredBitmap);
+                    });
+                    return;
                 }
             }
 
+            Bitmap fullBmp = decodeSource(appCtx, src);
             Bitmap blurBmp = buildBlurredBackdrop(fullBmp, snapTheme, targetStageW, targetStageH);
             if (blurBmp != null) {
-                ThemeBackdropCache.put(cacheKey, mSceneKey, targetStageW > targetStageH, fullBmp, blurBmp);
+                ThemeBackdropCache.put(cacheKey, mSceneKey, isLand, fullBmp, blurBmp);
+                if (src != null && fullBmp != null && !fullBmp.isRecycled()) {
+                    BackdropDiskCache.savePair(appCtx, diskKey, fullBmp, blurBmp);
+                }
             }
 
             final Bitmap finalFull = fullBmp;
@@ -270,6 +316,17 @@ public class BackdropStageView extends FrameLayout {
                 applyLoadedPair(finalFull, finalBlur);
             });
         });
+    }
+
+    private static Bitmap decodeSource(Context appCtx, ThemeAssetResolver.BgSource src) {
+        if (src == null) return null;
+        if (src.isFile()) {
+            return decodeSampledFile(src.file, FULL_MAX_SIDE);
+        }
+        if (src.isAsset()) {
+            return decodeSampledAsset(appCtx, src.assetPath, FULL_MAX_SIDE);
+        }
+        return null;
     }
 
     @Override
@@ -358,119 +415,13 @@ public class BackdropStageView extends FrameLayout {
             }
 
             if (theme.glassBlurRadius > 0) {
-                stackBlurInPlace(out, theme.glassBlurRadius);
+                ImageBlurUtil.stackBlurInPlace(out, theme.glassBlurRadius);
             }
             return out;
         } catch (Throwable t) {
             PLog.w(TAG, "生成液态玻璃模糊底图异常: " + t.getMessage());
             return null;
         }
-    }
-
-    public static void stackBlurInPlace(Bitmap bitmap, int radius) {
-        if (radius < 1) return;
-        int w = bitmap.getWidth();
-        int h = bitmap.getHeight();
-        int[] pix = new int[w * h];
-        bitmap.getPixels(pix, 0, w, 0, 0, w, h);
-
-        int wm = w - 1;
-        int hm = h - 1;
-        int wh = w * h;
-        int div = radius + radius + 1;
-
-        int[] r = new int[wh];
-        int[] g = new int[wh];
-        int[] b = new int[wh];
-        int[] vmin = new int[Math.max(w, h)];
-
-        int divsum = (div + 1) >> 1;
-        divsum *= divsum;
-        int[] dv = new int[256 * divsum];
-        for (int i = 0; i < dv.length; i++) dv[i] = i / divsum;
-
-        int[][] stack = new int[div][3];
-        int r1 = radius + 1;
-        int yw = 0, yi = 0;
-
-        for (int y = 0; y < h; y++) {
-            int rsum = 0, gsum = 0, bsum = 0;
-            int routsum = 0, goutsum = 0, boutsum = 0;
-            int rinsum = 0, ginsum = 0, binsum = 0;
-
-            for (int i = -radius; i <= radius; i++) {
-                int p = pix[yi + Math.min(wm, Math.max(i, 0))];
-                int[] sir = stack[i + radius];
-                sir[0] = (p >> 16) & 0xFF;
-                sir[1] = (p >> 8) & 0xFF;
-                sir[2] = p & 0xFF;
-                int rbs = r1 - Math.abs(i);
-                rsum += sir[0] * rbs; gsum += sir[1] * rbs; bsum += sir[2] * rbs;
-                if (i > 0) { rinsum += sir[0]; ginsum += sir[1]; binsum += sir[2]; }
-                else { routsum += sir[0]; goutsum += sir[1]; boutsum += sir[2]; }
-            }
-
-            int stackpointer = radius;
-            for (int x = 0; x < w; x++) {
-                r[yi] = dv[rsum]; g[yi] = dv[gsum]; b[yi] = dv[bsum];
-                rsum -= routsum; gsum -= goutsum; bsum -= boutsum;
-                int[] sir = stack[(stackpointer - radius + div) % div];
-                routsum -= sir[0]; goutsum -= sir[1]; boutsum -= sir[2];
-
-                if (y == 0) vmin[x] = Math.min(x + radius + 1, wm);
-                int p = pix[yw + vmin[x]];
-                sir[0] = (p >> 16) & 0xFF; sir[1] = (p >> 8) & 0xFF; sir[2] = p & 0xFF;
-                rinsum += sir[0]; ginsum += sir[1]; binsum += sir[2];
-                rsum += rinsum; gsum += ginsum; bsum += binsum;
-
-                stackpointer = (stackpointer + 1) % div;
-                sir = stack[stackpointer % div];
-                routsum += sir[0]; goutsum += sir[1]; boutsum += sir[2];
-                rinsum -= sir[0]; ginsum -= sir[1]; binsum -= sir[2];
-                yi++;
-            }
-            yw += w;
-        }
-
-        for (int x = 0; x < w; x++) {
-            int rsum = 0, gsum = 0, bsum = 0;
-            int routsum = 0, goutsum = 0, boutsum = 0;
-            int rinsum = 0, ginsum = 0, binsum = 0;
-            int yp = -radius * w;
-
-            for (int i = -radius; i <= radius; i++) {
-                yi = Math.max(0, yp) + x;
-                int[] sir = stack[i + radius];
-                sir[0] = r[yi]; sir[1] = g[yi]; sir[2] = b[yi];
-                int rbs = r1 - Math.abs(i);
-                rsum += r[yi] * rbs; gsum += g[yi] * rbs; bsum += b[yi] * rbs;
-                if (i > 0) { rinsum += sir[0]; ginsum += sir[1]; binsum += sir[2]; }
-                else { routsum += sir[0]; goutsum += sir[1]; boutsum += sir[2]; }
-                if (i < hm) yp += w;
-            }
-
-            yi = x;
-            int stackpointer = radius;
-            for (int y = 0; y < h; y++) {
-                pix[yi] = (0xFF000000) | (dv[rsum] << 16) | (dv[gsum] << 8) | dv[bsum];
-                rsum -= routsum; gsum -= goutsum; bsum -= boutsum;
-                int[] sir = stack[(stackpointer - radius + div) % div];
-                routsum -= sir[0]; goutsum -= sir[1]; boutsum -= sir[2];
-
-                if (x == 0) vmin[y] = Math.min(y + r1, hm) * w;
-                int p = x + vmin[y];
-                sir[0] = r[p]; sir[1] = g[p]; sir[2] = b[p];
-                rinsum += sir[0]; ginsum += sir[1]; binsum += sir[2];
-                rsum += rinsum; gsum += ginsum; bsum += binsum;
-
-                stackpointer = (stackpointer + 1) % div;
-                sir = stack[stackpointer];
-                routsum += sir[0]; goutsum += sir[1]; boutsum += sir[2];
-                rinsum -= sir[0]; ginsum -= sir[1]; binsum -= sir[2];
-                yi += w;
-            }
-        }
-        bitmap.setPixels(pix, 0, w, 0, 0, w, h);
     }
 
     private static Bitmap decodeSampledFile(File file, int maxSide) {

@@ -19,11 +19,11 @@ import android.widget.RelativeLayout;
 import android.widget.TextView;
 
 import com.tencent.qqnt.patch.uiengine.theme.UiTheme;
+import com.tencent.qqnt.patch.uiengine.widget.GlassSupport;
 import com.tencent.qqnt.patch.uiengine.widget.PressMotion;
 import com.tencent.qqnt.patch.uiengine.widget.UiDsl;
 
 import java.lang.reflect.Field;
-import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.List;
@@ -491,28 +491,13 @@ final class RegisterNickAndPwdRenderer extends LoginShellBase {
         for (int i = 0; i < vg.getChildCount(); i++) {
             View c = vg.getChildAt(i);
             if (c.getClass().getName().endsWith("QQProAvatarView")) {
-                setAvatarDrawAreaMode(c, 0);
-                clearAvatarNativeFrame(c);
+                GlassSupport.normalizeAvatarView(c);
                 if (registerCleanup) {
-                    mSnapshot.addCleanup(() -> setAvatarDrawAreaMode(c, 1));
+                    mSnapshot.addCleanup(() -> GlassSupport.setAvatarDrawAreaMode(c, 1));
                 }
             } else if (c instanceof ViewGroup) {
                 applyFullBleedRecursive((ViewGroup) c, registerCleanup);
             }
         }
-    }
-
-    private static void setAvatarDrawAreaMode(View avatarView, int mode) {
-        try {
-            Method m = avatarView.getClass().getMethod("setDrawAreaMode", int.class);
-            m.invoke(avatarView, mode);
-        } catch (Throwable ignored) {}
-    }
-
-    private static void clearAvatarNativeFrame(View avatarView) {
-        try {
-            Method m = avatarView.getClass().getMethod("setEnableFrame", int.class, int.class);
-            m.invoke(avatarView, 0, 0);
-        } catch (Throwable ignored) {}
     }
 }

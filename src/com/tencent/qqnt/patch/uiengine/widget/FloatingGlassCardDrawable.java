@@ -33,7 +33,7 @@ import java.util.concurrent.Executors;
 /**
  * 四角圆角浮动液态玻璃卡片 Drawable（面向居中弹窗等独立 Dialog 窗口）：
  * - 登录/注册页：直接对齐采样 ThemeBackdropCache 模糊壁纸并叠加 theme.glassTintColor（1:1 对齐登录卡片透光度）
- * - 非登录页：抓取宿主 Activity 真实画面做轻量模糊，并按区域亮度与主题明暗极性自动校准对比度，防止文字发灰
+ * - 非登录页：抓取宿主 Activity 真实画面做轻量模糊，极性失配时跳过底图改用高对比玻璃底，避免发灰糊字
  */
 public class FloatingGlassCardDrawable extends Drawable {
 
@@ -324,7 +324,7 @@ public class FloatingGlassCardDrawable extends Drawable {
         final int radius = mBlurRadius;
         sCapturePool.execute(() -> {
             if (radius > 0 && !raw.isRecycled()) {
-                BackdropStageView.stackBlurInPlace(raw, radius);
+                ImageBlurUtil.stackBlurInPlace(raw, radius);
             }
             AppContext.runOnUIThread(() -> {
                 if (raw.isRecycled()) return;

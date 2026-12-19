@@ -27,12 +27,9 @@ import com.tencent.qqnt.patch.uiengine.widget.UiDsl;
 
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collections;
-import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
-import java.util.Set;
 
 /**
  * 登录与注册页转场快照与外部 Activity 过渡协调中心：
@@ -43,26 +40,13 @@ public final class LoginTransitionManager {
 
     private static final String EXTRA_PUBLIC_FRAGMENT_CLASS = "public_fragment_class";
     private static final String EXTRA_LOGIN_FRAGMENT_TYPE = "loginFragmentType";
-    private static final String LOGIN_ACTIVITY_CLASS = "com.tencent.mobileqq.activity.LoginActivity";
-    private static final String LOGIN_PUBLIC_ACTIVITY_CLASS = "com.tencent.mobileqq.activity.LoginPublicFragmentActivity";
-    private static final String REGISTER_SEND_UP_SMS_CLASS = "com.tencent.mobileqq.activity.RegisterSendUpSms";
 
     private static final long SNAPSHOT_TTL_MS = 1800L;
     private static final long CLEAR_STACK_GUARD_MS = 1500L;
 
-    private static final Set<String> SUPPORTED_FRAGMENTS = new HashSet<>(Arrays.asList(
-            "com.tencent.mobileqq.login.fragment.LoginRegisterGuideFragment",
-            "com.tencent.mobileqq.login.fragment.AccountLoginFragment",
-            "com.tencent.mobileqq.login.fragment.PhoneNumLoginFragment",
-            "com.tencent.mobileqq.login.fragment.GatewayLoginFragment",
-            "com.tencent.mobileqq.login.relogin.fragment.ReLoginFragment",
-            "com.tencent.mobileqq.register.fragment.RegisterPhoneNumFragment",
-            "com.tencent.mobileqq.register.fragment.GatewayRegisterFragment",
-            "com.tencent.mobileqq.register.fragment.RegisterNickAndPwdFragment",
-            "com.tencent.mobileqq.register.fragment.RegisterFailedFragment",
-            "com.tencent.mobileqq.loginregister.sms.fragment.SmsVerifyFirstPageFragment",
-            "com.tencent.mobileqq.loginregister.sms.fragment.SmsVerifySecondPageFragment"
-    ));
+    static {
+        LoginSceneRegistry.ensureBackdropResolverRegistered();
+    }
 
     static final class Snapshot {
         final boolean isBack;
@@ -150,6 +134,7 @@ public final class LoginTransitionManager {
 
     public static synchronized void registerActiveShell(Activity activity, Object fragment, LoginShellBase shell) {
         if (activity == null || fragment == null || shell == null) return;
+        LoginSceneRegistry.ensureBackdropResolverRegistered();
         pruneDeadEntries();
         String clsName = fragment.getClass().getName();
         Iterator<ActiveEntry> it = sActivePages.iterator();
@@ -231,7 +216,7 @@ public final class LoginTransitionManager {
         if (srcActivity == null || intent == null || !CustomUiModule.isLoginUiActive() || isStackClearingActive()) {
             return;
         }
-        if (!isLoginHostActivity(srcActivity) || !isSupportedTargetIntent(intent)) {
+        if (!LoginSceneRegistry.isLoginHostActivity(srcActivity) || !isSupportedTargetIntent(intent)) {
             return;
         }
 
@@ -256,7 +241,7 @@ public final class LoginTransitionManager {
             sSuppressNextOpenAnim = false;
             return;
         }
-        if (isLoginHostActivity(srcActivity) && isSupportedTargetIntent(intent)) {
+        if (LoginSceneRegistry.isLoginHostActivity(srcActivity) && isSupportedTargetIntent(intent)) {
             try {
                 srcActivity.overridePendingTransition(0, 0);
             } catch (Throwable ignored) {}
@@ -271,7 +256,7 @@ public final class LoginTransitionManager {
         if (expired || !CustomUiModule.isLoginUiActive() || isStackClearingActive()) {
             return;
         }
-        if (isLoginHostActivity(targetActivity) && isSupportedTargetIntent(targetActivity.getIntent())) {
+        if (LoginSceneRegistry.isLoginHostActivity(targetActivity) && isSupportedTargetIntent(targetActivity.getIntent())) {
             try {
                 targetActivity.overridePendingTransition(0, 0);
             } catch (Throwable ignored) {}
@@ -292,7 +277,7 @@ public final class LoginTransitionManager {
         if (closingActivity == null || !CustomUiModule.isLoginUiActive() || isStackClearingActive()) {
             return;
         }
-        if (!isLoginHostActivity(closingActivity)) {
+        if (!LoginSceneRegistry.isLoginHostActivity(closingActivity)) {
             return;
         }
 
@@ -340,13 +325,13 @@ public final class LoginTransitionManager {
         Snapshot snap = sPendingForwardSnap;
         if (snap == null) return null;
         sPendingForwardSnap = null;
-        if (snap.isExpired() || !isLoginHostActivity(activity)) {
+        if (snap.isExpired() || !LoginSceneRegistry.isLoginHostActivity(activity)) {
             return null;
         }
         if (!CustomUiModule.isLoginUiActive() && !LoginInPlaceRouter.hasInheritedSysBars()) {
             return null;
         }
-        if (fragment == null || !SUPPORTED_FRAGMENTS.contains(fragment.getClass().getName())) {
+        if (fragment == null || !LoginSceneRegistry.isSupportedFragment(fragment.getClass().getName())) {
             return null;
         }
         return snap;
@@ -372,6 +357,11 @@ public final class LoginTransitionManager {
         sPendingBackSnap = null;
         sSuppressNextOpenAnim = false;
         sSuppressCloseAnimActivityRef = null;
+    }
+
+    public static synchronized boolean hasActiveShellForActivity(Activity activity) {
+        if (activity == null) return false;
+        return findShellForActivity(activity) != null;
     }
 
     private static void preconfigureWindowVisuals(Activity activity) {
@@ -432,11 +422,6 @@ public final class LoginTransitionManager {
         }
         return null;
     }
-    
-    public static synchronized boolean hasActiveShellForActivity(Activity activity) {
-        if (activity == null) return false;
-        return findShellForActivity(activity) != null;
-    }
 
     private static int indexOfActivity(Activity activity) {
         for (int i = sActivePages.size() - 1; i >= 0; i--) {
@@ -459,29 +444,20 @@ public final class LoginTransitionManager {
         }
     }
 
-    private static boolean isLoginHostActivity(Activity activity) {
-        if (activity == null) return false;
-        String cls = activity.getClass().getName();
-        return LOGIN_PUBLIC_ACTIVITY_CLASS.equals(cls)
-                || LOGIN_ACTIVITY_CLASS.equals(cls)
-                || REGISTER_SEND_UP_SMS_CLASS.equals(cls);
-    }
-
     private static boolean isSupportedTargetIntent(Intent intent) {
         if (intent == null) return false;
         String pubFrag = intent.getStringExtra(EXTRA_PUBLIC_FRAGMENT_CLASS);
-        if (pubFrag != null && SUPPORTED_FRAGMENTS.contains(pubFrag)) {
+        if (LoginSceneRegistry.isSupportedFragment(pubFrag)) {
             return true;
         }
         ComponentName cn = intent.getComponent();
         if (cn != null) {
             String targetName = cn.getClassName();
-            if (REGISTER_SEND_UP_SMS_CLASS.equals(targetName)) {
+            if (LoginSceneRegistry.ACT_REG_UP_SMS.equals(targetName)) {
                 return true;
             }
-            if (LOGIN_ACTIVITY_CLASS.equals(targetName)) {
-                int type = intent.getIntExtra(EXTRA_LOGIN_FRAGMENT_TYPE, 0);
-                return type == 1 || type == 3 || type == 4 || type == 5 || type == 6;
+            if (LoginSceneRegistry.ACT_LOGIN.equals(targetName)) {
+                return LoginSceneRegistry.isSupportedInPlaceType(intent.getIntExtra(EXTRA_LOGIN_FRAGMENT_TYPE, 0));
             }
         }
         return false;

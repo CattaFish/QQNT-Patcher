@@ -13,11 +13,11 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import com.tencent.qqnt.patch.uiengine.theme.UiTheme;
+import com.tencent.qqnt.patch.uiengine.widget.GlassSupport;
 import com.tencent.qqnt.patch.uiengine.widget.PressMotion;
 import com.tencent.qqnt.patch.uiengine.widget.UiDsl;
 
 import java.lang.reflect.Field;
-import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 
 /**
@@ -163,7 +163,7 @@ final class ReLoginRenderer extends LoginShellBase {
         mNativeAvatar.setVisibility(View.VISIBLE);
 
         final View avatarView = mNativeAvatar;
-        mSnapshot.addCleanup(() -> setAvatarDrawAreaMode(avatarView, 1));
+        mSnapshot.addCleanup(() -> GlassSupport.setAvatarDrawAreaMode(avatarView, 1));
         enforceAvatarFullBleed();
 
         mSnapshot.moveTo(mNativeNicknameTv, card,
@@ -210,29 +210,12 @@ final class ReLoginRenderer extends LoginShellBase {
 
     private void enforceAvatarFullBleed() {
         if (mNativeAvatar == null) return;
-        setAvatarDrawAreaMode(mNativeAvatar, 0);
-        clearAvatarNativeFrame(mNativeAvatar);
+        GlassSupport.normalizeAvatarView(mNativeAvatar);
         if (mNativeAvatar.getPaddingLeft() != 0 || mNativeAvatar.getPaddingTop() != 0
                 || mNativeAvatar.getPaddingRight() != 0 || mNativeAvatar.getPaddingBottom() != 0) {
             mNativeAvatar.setPadding(0, 0, 0, 0);
         }
         mNativeAvatar.requestLayout();
-    }
-
-    private static void setAvatarDrawAreaMode(View avatarView, int mode) {
-        if (avatarView == null) return;
-        try {
-            Method m = avatarView.getClass().getMethod("setDrawAreaMode", int.class);
-            m.invoke(avatarView, mode);
-        } catch (Throwable ignored) {}
-    }
-
-    private static void clearAvatarNativeFrame(View avatarView) {
-        if (avatarView == null) return;
-        try {
-            Method m = avatarView.getClass().getMethod("setEnableFrame", int.class, int.class);
-            m.invoke(avatarView, 0, 0);
-        } catch (Throwable ignored) {}
     }
 
     private static Object findFieldByTypeSuffix(Object target, String suffix) {

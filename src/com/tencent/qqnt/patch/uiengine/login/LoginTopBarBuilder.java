@@ -2,11 +2,7 @@ package com.tencent.qqnt.patch.uiengine.login;
 
 import android.app.Activity;
 import android.content.Context;
-import android.graphics.Bitmap;
-import android.graphics.Canvas;
 import android.graphics.Color;
-import android.graphics.Paint;
-import android.graphics.Path;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
@@ -18,6 +14,8 @@ import android.widget.TextView;
 
 import com.tencent.qqnt.patch.uiengine.theme.UiTheme;
 import com.tencent.qqnt.patch.uiengine.widget.BackdropStageView;
+import com.tencent.qqnt.patch.uiengine.widget.GlassIcons;
+import com.tencent.qqnt.patch.uiengine.widget.GlassSupport;
 import com.tencent.qqnt.patch.uiengine.widget.LiquidGlassDrawable;
 import com.tencent.qqnt.patch.uiengine.widget.PressMotion;
 import com.tencent.qqnt.patch.uiengine.widget.UiDsl;
@@ -33,7 +31,7 @@ final class LoginTopBarBuilder {
 
     private FrameLayout mBackCircleBtn;
     private ImageView mBackCustomIv;
-    private BackChevronView mBackIconView;
+    private GlassIcons.BackChevronView mBackIconView;
     private TextView mTopRightGlassBtn;
 
     View build(
@@ -72,7 +70,7 @@ final class LoginTopBarBuilder {
             mBackCircleBtn.addView(mBackCustomIv, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-            mBackIconView = new BackChevronView(ctx, Color.WHITE);
+            mBackIconView = new GlassIcons.BackChevronView(ctx, Color.WHITE);
             mBackCircleBtn.addView(mBackIconView, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -177,7 +175,7 @@ final class LoginTopBarBuilder {
     void applyTheme(Context ctx, BackdropStageView backdrop, UiTheme theme) {
         if (mBackCircleBtn != null) {
             mBackCircleBtn.setBackground(new LiquidGlassDrawable(ctx, backdrop, mBackCircleBtn, theme, 0f, true));
-            refreshBackButtonIcon(ctx, theme);
+            GlassSupport.refreshBackButtonIcon(ctx, theme, mBackCircleBtn, mBackCustomIv, mBackIconView);
         }
         if (mTopRightGlassBtn != null) {
             mTopRightGlassBtn.setBackground(new LiquidGlassDrawable(ctx, backdrop, mTopRightGlassBtn, theme, 999f, false));
@@ -196,73 +194,5 @@ final class LoginTopBarBuilder {
         mBackCustomIv = null;
         mBackIconView = null;
         mTopRightGlassBtn = null;
-    }
-
-    private void refreshBackButtonIcon(Context ctx, UiTheme theme) {
-        if (mBackCircleBtn == null || mBackCustomIv == null || mBackIconView == null) return;
-        Bitmap customBack = theme.resolveIcon(ctx, "ic_back", UiDsl.dp(ctx, 26f));
-        if (customBack != null && !customBack.isRecycled()) {
-            int pad = UiDsl.dp(ctx, 8f);
-            mBackCircleBtn.setPadding(pad, pad, pad, pad);
-            mBackCustomIv.setImageBitmap(customBack);
-            if (theme.tintCustomIcons) {
-                mBackCustomIv.setColorFilter(theme.textPrimary);
-            } else {
-                mBackCustomIv.clearColorFilter();
-            }
-            mBackCustomIv.setVisibility(View.VISIBLE);
-            mBackIconView.setVisibility(View.GONE);
-        } else {
-            int pad = UiDsl.dp(ctx, 9f);
-            mBackCircleBtn.setPadding(pad, pad, pad, pad);
-            mBackCustomIv.setImageDrawable(null);
-            mBackCustomIv.setVisibility(View.GONE);
-            mBackIconView.setColor(theme.textPrimary);
-            mBackIconView.setVisibility(View.VISIBLE);
-        }
-    }
-
-    private static final class BackChevronView extends View {
-        private final Paint mPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Path mPath = new Path();
-
-        BackChevronView(Context context, int color) {
-            super(context);
-            mPaint.setStyle(Paint.Style.STROKE);
-            mPaint.setStrokeCap(Paint.Cap.ROUND);
-            mPaint.setStrokeJoin(Paint.Join.ROUND);
-            mPaint.setColor(color);
-        }
-
-        void setColor(int color) {
-            if (mPaint.getColor() != color) {
-                mPaint.setColor(color);
-                invalidate();
-            }
-        }
-
-        @Override
-        protected void onDraw(Canvas canvas) {
-            int w = getWidth();
-            int h = getHeight();
-            if (w <= 0 || h <= 0) return;
-
-            float s = Math.min(w, h);
-            float ox = (w - s) * 0.5f;
-            float oy = (h - s) * 0.5f;
-            mPaint.setStrokeWidth(Math.max(2.2f, s * 0.105f));
-
-            float xRight = ox + s * 0.62f;
-            float xLeft = ox + s * 0.35f;
-            float yTop = oy + s * 0.24f;
-            float yMid = oy + s * 0.50f;
-            float yBot = oy + s * 0.76f;
-
-            mPath.reset();
-            mPath.moveTo(xRight, yTop);
-            mPath.lineTo(xLeft, yMid);
-            mPath.lineTo(xRight, yBot);
-            canvas.drawPath(mPath, mPaint);
-        }
     }
 }

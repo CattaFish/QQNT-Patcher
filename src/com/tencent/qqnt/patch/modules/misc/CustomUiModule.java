@@ -16,6 +16,7 @@ import com.tencent.qqnt.patch.uiengine.login.CountryCodeStyler;
 import com.tencent.qqnt.patch.uiengine.login.LoginDialogDecorator;
 import com.tencent.qqnt.patch.uiengine.login.LoginInPlaceRouter;
 import com.tencent.qqnt.patch.uiengine.login.LoginRegisterPreviewHelper;
+import com.tencent.qqnt.patch.uiengine.login.LoginSceneRegistry;
 import com.tencent.qqnt.patch.uiengine.login.LoginTransitionManager;
 import com.tencent.qqnt.patch.uiengine.login.LoginUiController;
 import com.tencent.qqnt.patch.uiengine.login.RegisterAvatarDialogStyler;
@@ -272,7 +273,8 @@ public class CustomUiModule implements IPatchModule {
     }
 
     public static void onCustomDialogShown(Object dialog) {
-        PatchBootstrap.ensureStarted();
-        QQCustomDialogStyler.onDialogShown(dialog);
-    }
+      PatchBootstrap.ensureStarted();
+      LoginSceneRegistry.ensureBackdropResolverRegistered();
+      QQCustomDialogStyler.onDialogShown(dialog);
+  }
 }

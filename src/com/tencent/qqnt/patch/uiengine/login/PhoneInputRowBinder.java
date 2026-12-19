@@ -14,6 +14,7 @@ import android.widget.TextView;
 
 import com.tencent.qqnt.patch.uiengine.theme.UiTheme;
 import com.tencent.qqnt.patch.uiengine.widget.UiDsl;
+import com.tencent.qqnt.patch.uiengine.widget.ViewSnapshot;
 
 /**
  * 手机号输入行 (N) 独立绑定与几何守护器：

@@ -14,11 +14,7 @@ import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
-import android.text.SpannableStringBuilder;
 import android.text.Spanned;
-import android.text.TextPaint;
-import android.text.style.ClickableSpan;
-import android.text.style.ForegroundColorSpan;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewParent;
@@ -32,12 +28,12 @@ import android.widget.TextView;
 import com.tencent.qqnt.patch.modules.misc.CustomUiModule;
 import com.tencent.qqnt.patch.uiengine.theme.ThemeManager;
 import com.tencent.qqnt.patch.uiengine.theme.UiTheme;
+import com.tencent.qqnt.patch.uiengine.widget.GlassSupport;
 import com.tencent.qqnt.patch.uiengine.widget.ScreenGlassSheetDrawable;
 import com.tencent.qqnt.patch.uiengine.widget.SystemBarsHelper;
 import com.tencent.qqnt.patch.uiengine.widget.UiDsl;
 import com.tencent.qqnt.patch.util.PLog;
 
-import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
@@ -58,7 +54,6 @@ public final class SelectAccountDialogStyler {
     private static final int FALLBACK_TIP_TV = 0x7f0a1815;
     private static final int FALLBACK_ROW_LOGIN_BTN = 0x7f0a419c;
 
-    private static final int TAG_LAYOUT_GUARD = 0x5A5A6001;
     private static final int TAG_ROW_GUARD = 0x5A5A6002;
     private static final int TAG_ROW_BG = 0x5A5A6003;
     private static final int TAG_ROW_STATE = 0x5A5A6004;
@@ -100,9 +95,9 @@ public final class SelectAccountDialogStyler {
                 clearIntermediateBackgrounds(panelContainer, contentRoot);
                 panelContainer.setBackground(new ScreenGlassSheetDrawable(ctx, panelContainer, theme, "login", 24f));
                 DialogHeaderStyler.attachLiveRefractionTracker(panelContainer);
-                installSheetPositionGuard(ctx, floatingView, panelContainer);
+                GlassSupport.installSheetPositionGuard(ctx, floatingView, panelContainer);
                 panelContainer.post(panelContainer::invalidate);
-                panelContainer.postDelayed(() -> ensureSheetBottomAligned(ctx, floatingView, panelContainer), 380L);
+                panelContainer.postDelayed(() -> GlassSupport.ensureSheetBottomAligned(ctx, floatingView, panelContainer), 380L);
             }
 
             View listAnchor = (bounceScroll != null) ? bounceScroll : recyclerView;
@@ -254,7 +249,7 @@ public final class SelectAccountDialogStyler {
             p = p.getParent();
         }
     }
-    
+
     private static TextView resolveTitleTv(ViewGroup contentRoot, View listAnchor) {
         View byId = contentRoot.findViewById(FALLBACK_TITLE_TV);
         if (byId instanceof TextView) return (TextView) byId;
@@ -302,42 +297,12 @@ public final class SelectAccountDialogStyler {
     }
 
     private static void styleUnbindTipText(TextView tv, UiTheme theme) {
-        CharSequence cur = tv.getText();
-        if (cur instanceof Spanned) {
-            Spanned sp = (Spanned) cur;
-            ClickableSpan[] clicks = sp.getSpans(0, sp.length(), ClickableSpan.class);
-            ForegroundColorSpan[] fgs = sp.getSpans(0, sp.length(), ForegroundColorSpan.class);
-            if ((clicks != null && clicks.length > 0) || (fgs != null && fgs.length > 0)) {
-                SpannableStringBuilder ssb = new SpannableStringBuilder(sp);
-                if (fgs != null) {
-                    for (ForegroundColorSpan f : fgs) ssb.removeSpan(f);
-                }
-                if (clicks != null) {
-                    final int accent = theme.accentTextColor;
-                    for (final ClickableSpan cs : clicks) {
-                        int s = ssb.getSpanStart(cs);
-                        int e = ssb.getSpanEnd(cs);
-                        int flags = ssb.getSpanFlags(cs);
-                        if (s < 0 || e <= s) continue;
-                        ssb.removeSpan(cs);
-                        ssb.setSpan(new ClickableSpan() {
-                            @Override
-                            public void onClick(View widget) {
-                                cs.onClick(widget);
-                            }
-
-                            @Override
-                            public void updateDrawState(TextPaint ds) {
-                                ds.setColor(accent);
-                                ds.setUnderlineText(false);
-                            }
-                        }, s, e, flags);
-                    }
-                }
-                tv.setTextColor(theme.textSecondary);
-                tv.setLinkTextColor(theme.accentTextColor);
-                tv.setHighlightColor(Color.TRANSPARENT);
-                tv.setText(ssb, TextView.BufferType.SPANNABLE);
+        if (tv.getText() instanceof Spanned) {
+            tv.setTextColor(theme.textSecondary);
+            tv.setLinkTextColor(theme.accentTextColor);
+            tv.setHighlightColor(Color.TRANSPARENT);
+            GlassSupport.applySpanColors(tv, theme.textSecondary, theme.accentTextColor, false, false);
+            if (tv.getTag(GlassSupport.TAG_ORIG_SPANNED) != null) {
                 return;
             }
         }
@@ -415,7 +380,7 @@ public final class SelectAccountDialogStyler {
         }
 
         hideThinNativeDividers(ctx, rowGroup);
-        normalizeAvatarViews(rowGroup);
+        GlassSupport.normalizeAvatarViews(rowGroup);
 
         List<TextView> texts = new ArrayList<>();
         collectRowTexts(rowGroup, texts);
@@ -497,22 +462,6 @@ public final class SelectAccountDialogStyler {
         }
     }
 
-    private static void normalizeAvatarViews(ViewGroup vg) {
-        for (int i = 0; i < vg.getChildCount(); i++) {
-            View c = vg.getChildAt(i);
-            if (c.getClass().getName().endsWith("QQProAvatarView")) {
-                try {
-                    c.getClass().getMethod("setDrawAreaMode", int.class).invoke(c, 0);
-                } catch (Throwable ignored) {}
-                try {
-                    c.getClass().getMethod("setEnableFrame", int.class, int.class).invoke(c, 0, 0);
-                } catch (Throwable ignored) {}
-            } else if (c instanceof ViewGroup) {
-                normalizeAvatarViews((ViewGroup) c);
-            }
-        }
-    }
-
     private static int getChildAdapterPosition(ViewGroup rv, View child) {
         try {
             Method m = rv.getClass().getMethod("getChildAdapterPosition", View.class);
@@ -531,52 +480,6 @@ public final class SelectAccountDialogStyler {
             }
         } catch (Throwable ignored) {}
         return -1;
-    }
-
-    private static void installSheetPositionGuard(final Context ctx, final View floatingView, final ViewGroup sheetPanel) {
-        if (floatingView == null || sheetPanel == null) return;
-        if (Boolean.TRUE.equals(floatingView.getTag(TAG_LAYOUT_GUARD))) return;
-        floatingView.setTag(TAG_LAYOUT_GUARD, Boolean.TRUE);
-
-        final WeakReference<View> floatRef = new WeakReference<>(floatingView);
-        final WeakReference<ViewGroup> panelRef = new WeakReference<>(sheetPanel);
-        final View.OnLayoutChangeListener listener = (v, l, t, r, b, ol, ot, or, ob) -> {
-            if ((r - l) != (or - ol) || (b - t) != (ob - ot)) {
-                View fv = floatRef.get();
-                ViewGroup sp = panelRef.get();
-                if (fv != null && sp != null) {
-                    fv.post(() -> {
-                        try {
-                            fv.getClass().getMethod("G").invoke(fv);
-                        } catch (Throwable ignored) {}
-                        fv.post(() -> ensureSheetBottomAligned(ctx, fv, sp));
-                    });
-                }
-            }
-        };
-        floatingView.addOnLayoutChangeListener(listener);
-        floatingView.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
-            @Override public void onViewAttachedToWindow(View v) {}
-            @Override
-            public void onViewDetachedFromWindow(View v) {
-                v.removeOnLayoutChangeListener(listener);
-                v.setTag(TAG_LAYOUT_GUARD, null);
-                v.removeOnAttachStateChangeListener(this);
-            }
-        });
-    }
-
-    private static void ensureSheetBottomAligned(Context ctx, View floatingView, ViewGroup sheetPanel) {
-        if (floatingView == null || sheetPanel == null || !sheetPanel.isAttachedToWindow()) return;
-        int floatH = floatingView.getHeight();
-        int panelH = sheetPanel.getHeight();
-        if (floatH <= 0 || panelH <= 0 || panelH >= floatH) return;
-
-        float currentBottom = sheetPanel.getY() + panelH;
-        if (currentBottom < floatH - UiDsl.dp(ctx, 6f)) {
-            sheetPanel.setY(floatH - panelH);
-            sheetPanel.invalidate();
-        }
     }
 
     private static ImageView findFirstClickableImage(ViewGroup vg) {

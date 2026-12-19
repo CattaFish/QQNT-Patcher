@@ -302,56 +302,37 @@ public final class LoginUiController {
     }
 
     private static boolean isSupportedFragment(Object fragment) {
-        String name = fragment.getClass().getName();
-        return name.endsWith(".LoginRegisterGuideFragment")
-                || name.endsWith(".AccountLoginFragment")
-                || name.endsWith(".ReLoginFragment")
-                || name.endsWith(".PhoneNumLoginFragment")
-                || name.endsWith(".GatewayLoginFragment")
-                || name.endsWith(".RegisterPhoneNumFragment")
-                || name.endsWith(".GatewayRegisterFragment")
-                || name.endsWith(".RegisterNickAndPwdFragment")
-                || name.endsWith(".RegisterFailedFragment")
-                || name.endsWith(".SmsVerifyFirstPageFragment")
-                || name.endsWith(".SmsVerifySecondPageFragment");
+        return fragment != null && LoginSceneRegistry.isSupportedFragment(fragment.getClass().getName());
     }
 
     private static LoginRenderer createRenderer(Object fragment) {
-        String name = fragment.getClass().getName();
-        if (name.endsWith(".LoginRegisterGuideFragment")) {
-            return new LoginRegisterGuideRenderer();
+        if (fragment == null) return null;
+        switch (fragment.getClass().getName()) {
+            case LoginSceneRegistry.FRAG_GUIDE:
+                return new LoginRegisterGuideRenderer();
+            case LoginSceneRegistry.FRAG_ACCOUNT:
+                return new AccountLoginRenderer();
+            case LoginSceneRegistry.FRAG_RELOGIN:
+                return new ReLoginRenderer();
+            case LoginSceneRegistry.FRAG_PHONE:
+                return new PhoneNumLoginRenderer();
+            case LoginSceneRegistry.FRAG_GATEWAY:
+                return new GatewayLoginRenderer();
+            case LoginSceneRegistry.FRAG_REG_PHONE:
+                return new RegisterPhoneNumRenderer();
+            case LoginSceneRegistry.FRAG_GATEWAY_REG:
+                return new GatewayRegisterRenderer();
+            case LoginSceneRegistry.FRAG_REG_NICK_PWD:
+                return new RegisterNickAndPwdRenderer();
+            case LoginSceneRegistry.FRAG_REG_FAILED:
+                return new RegisterFailedRenderer();
+            case LoginSceneRegistry.FRAG_SMS_FIRST:
+                return new SmsVerifyFirstPageRenderer();
+            case LoginSceneRegistry.FRAG_SMS_SECOND:
+                return new SmsVerifySecondPageRenderer();
+            default:
+                return null;
         }
-        if (name.endsWith(".AccountLoginFragment")) {
-            return new AccountLoginRenderer();
-        }
-        if (name.endsWith(".ReLoginFragment")) {
-            return new ReLoginRenderer();
-        }
-        if (name.endsWith(".PhoneNumLoginFragment")) {
-            return new PhoneNumLoginRenderer();
-        }
-        if (name.endsWith(".GatewayLoginFragment")) {
-            return new GatewayLoginRenderer();
-        }
-        if (name.endsWith(".RegisterPhoneNumFragment")) {
-            return new RegisterPhoneNumRenderer();
-        }
-        if (name.endsWith(".GatewayRegisterFragment")) {
-            return new GatewayRegisterRenderer();
-        }
-        if (name.endsWith(".RegisterNickAndPwdFragment")) {
-            return new RegisterNickAndPwdRenderer();
-        }
-        if (name.endsWith(".RegisterFailedFragment")) {
-            return new RegisterFailedRenderer();
-        }
-        if (name.endsWith(".SmsVerifyFirstPageFragment")) {
-            return new SmsVerifyFirstPageRenderer();
-        }
-        if (name.endsWith(".SmsVerifySecondPageFragment")) {
-            return new SmsVerifySecondPageRenderer();
-        }
-        return null;
     }
 
     private static void setPolarLightPaused(Object fragment, boolean pause) {

@@ -1,4 +1,4 @@
-package com.tencent.qqnt.patch.uiengine.login;
+package com.tencent.qqnt.patch.uiengine.widget;
 
 import android.content.res.ColorStateList;
 import android.graphics.drawable.Drawable;

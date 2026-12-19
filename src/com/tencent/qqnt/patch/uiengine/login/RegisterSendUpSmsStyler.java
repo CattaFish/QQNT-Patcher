@@ -3,12 +3,8 @@ package com.tencent.qqnt.patch.uiengine.login;
 import android.app.Activity;
 import android.app.Application;
 import android.content.Context;
-import android.graphics.Bitmap;
-import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
-import android.graphics.Paint;
-import android.graphics.Path;
 import android.os.Bundle;
 import android.text.SpannableString;
 import android.text.Spanned;
@@ -28,11 +24,14 @@ import com.tencent.qqnt.patch.modules.misc.CustomUiModule;
 import com.tencent.qqnt.patch.uiengine.theme.ThemeManager;
 import com.tencent.qqnt.patch.uiengine.theme.UiTheme;
 import com.tencent.qqnt.patch.uiengine.widget.BackdropStageView;
+import com.tencent.qqnt.patch.uiengine.widget.GlassIcons;
+import com.tencent.qqnt.patch.uiengine.widget.GlassSupport;
 import com.tencent.qqnt.patch.uiengine.widget.GlassTiltCardLayout;
 import com.tencent.qqnt.patch.uiengine.widget.LiquidGlassDrawable;
 import com.tencent.qqnt.patch.uiengine.widget.PressMotion;
 import com.tencent.qqnt.patch.uiengine.widget.SystemBarsHelper;
 import com.tencent.qqnt.patch.uiengine.widget.UiDsl;
+import com.tencent.qqnt.patch.uiengine.widget.ViewSnapshot;
 import com.tencent.qqnt.patch.util.ThemeHelper;
 import com.tencent.qqnt.patch.util.ToastHelper;
 import com.tencent.qqnt.patch.util.UiUtils;
@@ -70,7 +69,7 @@ public final class RegisterSendUpSmsStyler {
 
     private FrameLayout mBackCircleBtn;
     private ImageView mBackCustomIv;
-    private BackChevronView mBackIconView;
+    private GlassIcons.BackChevronView mBackIconView;
 
     private GlassTiltCardLayout mCardContainer;
     private LiquidGlassDrawable mCardGlassDrawable;
@@ -309,7 +308,7 @@ public final class RegisterSendUpSmsStyler {
         mBackCircleBtn.addView(mBackCustomIv, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        mBackIconView = new BackChevronView(ctx, Color.WHITE);
+        mBackIconView = new GlassIcons.BackChevronView(ctx, Color.WHITE);
         mBackCircleBtn.addView(mBackIconView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -482,7 +481,7 @@ public final class RegisterSendUpSmsStyler {
 
         if (mBackCircleBtn != null) {
             mBackCircleBtn.setBackground(new LiquidGlassDrawable(ctx, mBackdrop, mBackCircleBtn, theme, 0f, true));
-            refreshBackIcon(ctx, theme);
+            GlassSupport.refreshBackButtonIcon(ctx, theme, mBackCircleBtn, mBackCustomIv, mBackIconView);
         }
         if (mCardContainer != null) {
             mCardGlassDrawable = new LiquidGlassDrawable(ctx, mBackdrop, mCardContainer, theme, theme.cardRadiusDp, false);
@@ -547,30 +546,6 @@ public final class RegisterSendUpSmsStyler {
                 }
                 mNativeHintTv.setText(clean);
             }
-        }
-    }
-
-    private void refreshBackIcon(Context ctx, UiTheme theme) {
-        if (mBackCircleBtn == null || mBackCustomIv == null || mBackIconView == null) return;
-        Bitmap customBack = theme.resolveIcon(ctx, "ic_back", UiDsl.dp(ctx, 26f));
-        if (customBack != null && !customBack.isRecycled()) {
-            int pad = UiDsl.dp(ctx, 8f);
-            mBackCircleBtn.setPadding(pad, pad, pad, pad);
-            mBackCustomIv.setImageBitmap(customBack);
-            if (theme.tintCustomIcons) {
-                mBackCustomIv.setColorFilter(theme.textPrimary);
-            } else {
-                mBackCustomIv.clearColorFilter();
-            }
-            mBackCustomIv.setVisibility(View.VISIBLE);
-            mBackIconView.setVisibility(View.GONE);
-        } else {
-            int pad = UiDsl.dp(ctx, 9f);
-            mBackCircleBtn.setPadding(pad, pad, pad, pad);
-            mBackCustomIv.setImageDrawable(null);
-            mBackCustomIv.setVisibility(View.GONE);
-            mBackIconView.setColor(theme.textPrimary);
-            mBackIconView.setVisibility(View.VISIBLE);
         }
     }
 
@@ -649,42 +624,6 @@ public final class RegisterSendUpSmsStyler {
             return ThemeHelper.isNightMode();
         } catch (Throwable ignored) {
             return false;
-        }
-    }
-
-    private static final class BackChevronView extends View {
-        private final Paint mPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Path mPath = new Path();
-
-        BackChevronView(Context context, int color) {
-            super(context);
-            mPaint.setStyle(Paint.Style.STROKE);
-            mPaint.setStrokeCap(Paint.Cap.ROUND);
-            mPaint.setStrokeJoin(Paint.Join.ROUND);
-            mPaint.setColor(color);
-        }
-
-        void setColor(int color) {
-            if (mPaint.getColor() != color) {
-                mPaint.setColor(color);
-                invalidate();
-            }
-        }
-
-        @Override
-        protected void onDraw(Canvas canvas) {
-            int w = getWidth();
-            int h = getHeight();
-            if (w <= 0 || h <= 0) return;
-            float s = Math.min(w, h);
-            float ox = (w - s) * 0.5f;
-            float oy = (h - s) * 0.5f;
-            mPaint.setStrokeWidth(Math.max(2.2f, s * 0.105f));
-            mPath.reset();
-            mPath.moveTo(ox + s * 0.62f, oy + s * 0.24f);
-            mPath.lineTo(ox + s * 0.35f, oy + s * 0.50f);
-            mPath.lineTo(ox + s * 0.62f, oy + s * 0.76f);
-            canvas.drawPath(mPath, mPaint);
         }
     }
 }

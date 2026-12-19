@@ -2,13 +2,7 @@ package com.tencent.qqnt.patch.uiengine.login;
 
 import android.app.Dialog;
 import android.content.Context;
-import android.graphics.Canvas;
 import android.graphics.Color;
-import android.graphics.ColorFilter;
-import android.graphics.Paint;
-import android.graphics.Path;
-import android.graphics.PixelFormat;
-import android.graphics.Rect;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
@@ -23,6 +17,8 @@ import android.widget.ImageView;
 import android.widget.TextView;
 
 import com.tencent.qqnt.patch.uiengine.theme.UiTheme;
+import com.tencent.qqnt.patch.uiengine.widget.GlassIcons;
+import com.tencent.qqnt.patch.uiengine.widget.GlassSupport;
 import com.tencent.qqnt.patch.uiengine.widget.UiDsl;
 
 import java.lang.reflect.Field;
@@ -207,7 +203,7 @@ final class AccountManageDialogStyler {
                     iv.setBackground(null);
                     iv.setPadding(0, 0, 0, 0);
                     iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
-                    iv.setImageDrawable(new PlusCircleDrawable(ctx, theme));
+                    iv.setImageDrawable(new GlassIcons.PlusCircleDrawable(ctx, theme, UiDsl.dp(ctx, 32f)));
                 } else if (c instanceof TextView && !(c instanceof Button)) {
                     ((TextView) c).setTextColor(theme.textPrimary);
                 } else if (c instanceof ViewGroup) {
@@ -227,7 +223,7 @@ final class AccountManageDialogStyler {
                 iv.setBackground(null);
                 iv.setPadding(0, 0, 0, 0);
                 iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
-                iv.setImageDrawable(new PlusCircleDrawable(ctx, theme));
+                iv.setImageDrawable(new GlassIcons.PlusCircleDrawable(ctx, theme, UiDsl.dp(ctx, 32f)));
             } else if (c instanceof TextView && !(c instanceof Button)) {
                 ((TextView) c).setTextColor(theme.textPrimary);
             } else if (c instanceof ViewGroup) {
@@ -511,14 +507,7 @@ final class AccountManageDialogStyler {
             }
 
             View avatarV = invokeView(hm.mAvatar, vh);
-            if (avatarV != null) {
-                try {
-                    avatarV.getClass().getMethod("setDrawAreaMode", int.class).invoke(avatarV, 0);
-                } catch (Throwable ignored) {}
-                try {
-                    avatarV.getClass().getMethod("setEnableFrame", int.class, int.class).invoke(avatarV, 0, 0);
-                } catch (Throwable ignored) {}
-            }
+            GlassSupport.normalizeAvatarView(avatarV);
 
             TextView nickTv = invokeCast(hm.mNickTv, vh, TextView.class);
             if (nickTv != null && nickTv.getCurrentTextColor() != theme.textPrimary) {
@@ -539,7 +528,7 @@ final class AccountManageDialogStyler {
             if (checkIv != null) {
                 Object tag = checkIv.getTag(TAG_KEY_CHECK_ICON);
                 if (force || !(tag instanceof Drawable) || checkIv.getDrawable() != tag) {
-                    Drawable checkD = new CheckMarkDrawable(theme.accentTextColor, UiDsl.dp(ctx, 18f));
+                    Drawable checkD = new GlassIcons.CheckMarkDrawable(theme.accentTextColor, UiDsl.dp(ctx, 18f));
                     checkIv.clearColorFilter();
                     checkIv.setScaleType(ImageView.ScaleType.FIT_CENTER);
                     checkIv.setImageDrawable(checkD);
@@ -551,7 +540,7 @@ final class AccountManageDialogStyler {
             if (minusIv != null) {
                 Object tag = minusIv.getTag(TAG_KEY_MINUS_ICON);
                 if (force || !(tag instanceof Drawable) || minusIv.getDrawable() != tag) {
-                    Drawable minusD = new MinusCircleDrawable(ctx, theme, UiDsl.dp(ctx, 22f));
+                    Drawable minusD = new GlassIcons.MinusCircleDrawable(ctx, theme, UiDsl.dp(ctx, 22f));
                     minusIv.clearColorFilter();
                     minusIv.setBackground(null);
                     minusIv.setScaleType(ImageView.ScaleType.FIT_CENTER);
@@ -710,139 +699,5 @@ final class AccountManageDialogStyler {
         int max = Math.max(r, Math.max(g, b));
         int min = Math.min(r, Math.min(g, b));
         return (max - min) > 45;
-    }
-
-    private static final class CheckMarkDrawable extends Drawable {
-        private final Paint mPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Path mPath = new Path();
-        private final int mSizePx;
-
-        CheckMarkDrawable(int color, int sizePx) {
-            this.mSizePx = Math.max(1, sizePx);
-            mPaint.setStyle(Paint.Style.STROKE);
-            mPaint.setStrokeCap(Paint.Cap.ROUND);
-            mPaint.setStrokeJoin(Paint.Join.ROUND);
-            mPaint.setColor(color);
-        }
-
-        @Override public int getIntrinsicWidth() { return mSizePx; }
-        @Override public int getIntrinsicHeight() { return mSizePx; }
-
-        @Override
-        public void draw(Canvas canvas) {
-            Rect b = getBounds();
-            int w = b.width();
-            int h = b.height();
-            if (w <= 0 || h <= 0) return;
-            float s = Math.min(w, h);
-            float ox = b.left + (w - s) * 0.5f;
-            float oy = b.top + (h - s) * 0.5f;
-            mPaint.setStrokeWidth(Math.max(2.4f, s * 0.135f));
-            mPath.reset();
-            mPath.moveTo(ox + s * 0.16f, oy + s * 0.52f);
-            mPath.lineTo(ox + s * 0.40f, oy + s * 0.76f);
-            mPath.lineTo(ox + s * 0.86f, oy + s * 0.26f);
-            canvas.drawPath(mPath, mPaint);
-        }
-
-        @Override public void setAlpha(int alpha) { mPaint.setAlpha(alpha); }
-        @Override public void setColorFilter(ColorFilter cf) { mPaint.setColorFilter(cf); }
-        @Override @SuppressWarnings("deprecation") public int getOpacity() { return PixelFormat.TRANSLUCENT; }
-    }
-
-    private static final class MinusCircleDrawable extends Drawable {
-        private final Paint mFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint mStrokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint mBarPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final int mSizePx;
-
-        MinusCircleDrawable(Context ctx, UiTheme theme, int sizePx) {
-            this.mSizePx = Math.max(1, sizePx);
-            float edgePx = Math.max(1f, ctx.getResources().getDisplayMetrics().density * 0.9f);
-            mFillPaint.setStyle(Paint.Style.FILL);
-            mFillPaint.setColor(theme.isNight ? Color.argb(92, 255, 76, 66) : Color.argb(36, 232, 64, 54));
-            mStrokePaint.setStyle(Paint.Style.STROKE);
-            mStrokePaint.setStrokeWidth(edgePx);
-            mStrokePaint.setColor(theme.isNight ? Color.argb(150, 255, 138, 128) : Color.argb(140, 224, 56, 48));
-            mBarPaint.setStyle(Paint.Style.STROKE);
-            mBarPaint.setStrokeCap(Paint.Cap.ROUND);
-            mBarPaint.setColor(theme.isNight ? Color.argb(245, 255, 240, 238) : Color.rgb(217, 48, 37));
-        }
-
-        @Override public int getIntrinsicWidth() { return mSizePx; }
-        @Override public int getIntrinsicHeight() { return mSizePx; }
-
-        @Override
-        public void draw(Canvas canvas) {
-            Rect b = getBounds();
-            int w = b.width();
-            int h = b.height();
-            if (w <= 0 || h <= 0) return;
-            float s = Math.min(w, h);
-            float r = s * 0.45f;
-            float cx = b.exactCenterX();
-            float cy = b.exactCenterY();
-            canvas.drawCircle(cx, cy, r, mFillPaint);
-            canvas.drawCircle(cx, cy, r - mStrokePaint.getStrokeWidth() * 0.5f, mStrokePaint);
-            mBarPaint.setStrokeWidth(Math.max(2f, r * 0.20f));
-            float halfBar = r * 0.44f;
-            canvas.drawLine(cx - halfBar, cy, cx + halfBar, cy, mBarPaint);
-        }
-
-        @Override
-        public void setAlpha(int alpha) {
-            mFillPaint.setAlpha(alpha);
-            mStrokePaint.setAlpha(alpha);
-            mBarPaint.setAlpha(alpha);
-        }
-
-        @Override
-        public void setColorFilter(ColorFilter cf) {
-            mFillPaint.setColorFilter(cf);
-            mStrokePaint.setColorFilter(cf);
-            mBarPaint.setColorFilter(cf);
-        }
-
-        @Override @SuppressWarnings("deprecation") public int getOpacity() { return PixelFormat.TRANSLUCENT; }
-    }
-    
-    private static final class PlusCircleDrawable extends Drawable {
-        private final Paint mFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint mStrokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint mPlusPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-
-        PlusCircleDrawable(Context ctx, UiTheme theme) {
-            float edgePx = Math.max(1f, ctx.getResources().getDisplayMetrics().density * 0.9f);
-            mFillPaint.setStyle(Paint.Style.FILL);
-            mFillPaint.setColor(theme.isNight ? Color.argb(38, 255, 255, 255) : Color.argb(22, 24, 34, 52));
-            mStrokePaint.setStyle(Paint.Style.STROKE);
-            mStrokePaint.setStrokeWidth(edgePx);
-            mStrokePaint.setColor(theme.glassEdgeColor);
-            mPlusPaint.setStyle(Paint.Style.STROKE);
-            mPlusPaint.setStrokeCap(Paint.Cap.ROUND);
-            mPlusPaint.setColor(theme.textPrimary);
-        }
-
-        @Override
-        public void draw(Canvas canvas) {
-            Rect b = getBounds();
-            int w = b.width();
-            int h = b.height();
-            if (w <= 0 || h <= 0) return;
-            float s = Math.min(w, h);
-            float r = s * 0.46f;
-            float cx = b.exactCenterX();
-            float cy = b.exactCenterY();
-            canvas.drawCircle(cx, cy, r, mFillPaint);
-            canvas.drawCircle(cx, cy, r - mStrokePaint.getStrokeWidth() * 0.5f, mStrokePaint);
-            mPlusPaint.setStrokeWidth(Math.max(2f, r * 0.12f));
-            float half = r * 0.40f;
-            canvas.drawLine(cx - half, cy, cx + half, cy, mPlusPaint);
-            canvas.drawLine(cx, cy - half, cx, cy + half, mPlusPaint);
-        }
-
-        @Override public void setAlpha(int alpha) { mFillPaint.setAlpha(alpha); mPlusPaint.setAlpha(alpha); }
-        @Override public void setColorFilter(ColorFilter cf) { mFillPaint.setColorFilter(cf); mPlusPaint.setColorFilter(cf); }
-        @Override @SuppressWarnings("deprecation") public int getOpacity() { return PixelFormat.TRANSLUCENT; }
     }
 }
