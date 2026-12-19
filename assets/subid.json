@@ -6946,6 +6946,54 @@
     "date": "2026-12-14",
     "channel": "官方"
   },
+  "537410807": {
+    "summary": "QQ(Win-X86) 9.9.38.55723",
+    "platform": "Windows",
+    "version": "9.9.38.55723",
+    "arch": "X86",
+    "date": "2026-12-17",
+    "channel": "官方"
+  },
+  "537410808": {
+    "summary": "QQ(Win-X64) 9.9.38.55723",
+    "platform": "Windows",
+    "version": "9.9.38.55723",
+    "arch": "X64",
+    "date": "2026-12-17",
+    "channel": "官方"
+  },
+  "537410820": {
+    "summary": "QQ(Win-Arm) 9.9.38.55723",
+    "platform": "Windows",
+    "version": "9.9.38.55723",
+    "arch": "Arm",
+    "date": "2026-12-17",
+    "channel": "官方"
+  },
+  "537410844": {
+    "summary": "QQ(Linux-X64) 3.2.36.55723",
+    "platform": "Linux",
+    "version": "3.2.36.55723",
+    "arch": "X64",
+    "date": "2026-12-17",
+    "channel": "官方"
+  },
+  "537410845": {
+    "summary": "QQ(Linux-Arm) 3.2.36.55723",
+    "platform": "Linux",
+    "version": "3.2.36.55723",
+    "arch": "Arm",
+    "date": "2026-12-17",
+    "channel": "官方"
+  },
+  "537410846": {
+    "summary": "QQ(Linux-LoongArch) 3.2.36.55723",
+    "platform": "Linux",
+    "version": "3.2.36.55723",
+    "arch": "LoongArch",
+    "date": "2026-12-17",
+    "channel": "官方"
+  },
   "537412625": {
     "summary": "QQ 9.5.0.44370-Beta",
     "platform": "Android",
@@ -6963,5 +7011,41 @@
     "arch": "Pad",
     "date": "2026-12-15",
     "channel": "官方"
+  },
+  "537413088": {
+    "summary": "QQ 9.5.0.44475",
+    "platform": "Android",
+    "version": "9.5.0.44475",
+    "arch": "Phone",
+    "date": "2026-12-17 / 2026-12-19 / 2026-12-18",
+    "dates": [
+      "2026-12-17",
+      "2026-12-19",
+      "2026-12-18"
+    ],
+    "channel": "应用宝 / 三星 / 应用汇",
+    "channels": [
+      "应用宝",
+      "三星",
+      "应用汇"
+    ]
+  },
+  "537413127": {
+    "summary": "QQ(Pad) 9.5.0.44475",
+    "platform": "Android",
+    "version": "9.5.0.44475",
+    "arch": "Pad",
+    "date": "2026-12-17 / 2026-12-19 / 2026-12-18",
+    "dates": [
+      "2026-12-17",
+      "2026-12-19",
+      "2026-12-18"
+    ],
+    "channel": "应用宝 / 三星 / 应用汇",
+    "channels": [
+      "应用宝",
+      "三星",
+      "应用汇"
+    ]
   }
 }

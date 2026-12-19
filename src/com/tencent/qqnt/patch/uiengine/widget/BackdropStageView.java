@@ -367,7 +367,7 @@ public class BackdropStageView extends FrameLayout {
         }
     }
 
-    private static void stackBlurInPlace(Bitmap bitmap, int radius) {
+    public static void stackBlurInPlace(Bitmap bitmap, int radius) {
         if (radius < 1) return;
         int w = bitmap.getWidth();
         int h = bitmap.getHeight();

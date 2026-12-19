@@ -20,6 +20,8 @@ import com.tencent.qqnt.patch.uiengine.login.LoginTransitionManager;
 import com.tencent.qqnt.patch.uiengine.login.LoginUiController;
 import com.tencent.qqnt.patch.uiengine.login.RegisterAvatarDialogStyler;
 import com.tencent.qqnt.patch.uiengine.login.RegisterSendUpSmsStyler;
+import com.tencent.qqnt.patch.uiengine.login.SelectAccountDialogStyler;
+import com.tencent.qqnt.patch.uiengine.widget.QQCustomDialogStyler;
 import com.tencent.qqnt.patch.uiengine.theme.ThemeManager;
 import com.tencent.qqnt.patch.util.ToastHelper;
 import com.tencent.qqnt.patch.util.UiUtils;
@@ -262,5 +264,15 @@ public class CustomUiModule implements IPatchModule {
         PatchBootstrap.ensureStarted();
         if (!isLoginUiActive()) return;
         RegisterSendUpSmsStyler.onActivityCreated(activity);
+    }
+    
+    public static void onSelectAccountDialogCreated(Object dialog) {
+        PatchBootstrap.ensureStarted();
+        SelectAccountDialogStyler.onDialogCreated(dialog);
+    }
+
+    public static void onCustomDialogShown(Object dialog) {
+        PatchBootstrap.ensureStarted();
+        QQCustomDialogStyler.onDialogShown(dialog);
     }
 }

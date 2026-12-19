@@ -54,6 +54,8 @@ _SIG_COUNTRY_GET_VIEW = "getView(ILandroid/view/View;Landroid/view/ViewGroup;)La
 
 _SIG_UPSMS_ATTACH = "R1(Landroid/view/View;)V"
 _SIG_UPSMS_RESUME = "doOnResume()V"
+_SELECT_ACC_DIALOG_CLS = "Lcom/tencent/mobileqq/widget/cu;"
+_CUSTOM_DIALOG_CLS = "Lcom/tencent/mobileqq/utils/QQCustomDialog;"
 
 _CREATE_VIEW_REGEX = (
     r"(invoke-static \{([vp]\d+), ([vp]\d+)\}, "
@@ -107,7 +109,21 @@ def _find_avatar_dialog_class(parser):
             return cls_name, sigs
     return None, set()
 
-
+def _find_select_account_dialog_class(parser):
+    c_idx = parser.find_class_index(_SELECT_ACC_DIALOG_CLS)
+    if c_idx != -1:
+        sigs = _collect_methods(parser, c_idx)
+        if (_SIG_ON_CREATE_DIALOG in sigs
+                and parser.find_method_info_referencing_string(c_idx, "key_unbind_account_list")):
+            return _SELECT_ACC_DIALOG_CLS, sigs
+    for cls_name, idx in parser.find_classes_referencing_string_strictly("key_unbind_account_list", exclude=()):
+        if "$" in cls_name or "/util/" in cls_name:
+            continue
+        sigs = _collect_methods(parser, idx)
+        if _SIG_ON_CREATE_DIALOG in sigs:
+            return cls_name, sigs
+    return None, set()
+    
 def build_custom_ui_rules(dex_data_dict):
     base_cls = None
     base_sigs = set()
@@ -131,6 +147,9 @@ def build_custom_ui_rules(dex_data_dict):
     frag_mgr_cls = None
     frag_mgr_completed_sig = None
     frag_mgr_jump_sig = None
+    select_acc_dlg_cls = None
+    select_acc_dlg_sigs = set()
+    custom_dlg_sigs = set()
 
     found_base = False
     found_reg_base = False
@@ -148,6 +167,8 @@ def build_custom_ui_rules(dex_data_dict):
     found_frag_mgr = False
     found_country_act = False
     found_country_adapter = False
+    found_select_acc_dlg = False
+    found_custom_dlg = False
 
     for _, dex_bytes in dex_data_dict.items():
         need_base = (not found_base) and (b"BaseLoginFragment" in dex_bytes)
@@ -165,11 +186,13 @@ def build_custom_ui_rules(dex_data_dict):
         need_qbase = (not found_qbase) and (b"QBaseActivity" in dex_bytes)
         need_frag_mgr = (not found_frag_mgr) and (b"LoginFragmentManager" in dex_bytes)
         need_country = (not (found_country_act and found_country_adapter)) and (b"NewStyleCountryActivity" in dex_bytes)
+        need_select_acc_dlg = (not found_select_acc_dlg) and (b"key_unbind_account_list" in dex_bytes)
+        need_custom_dlg = (not found_custom_dlg) and (b"QQCustomDialog" in dex_bytes)
 
         if not (need_base or need_reg_base or need_reg_phone or need_gateway_reg
                 or need_reg_nick_pwd or need_reg_failed or need_sms_first or need_sms_second
                 or need_up_sms or need_half_dialog or need_avatar_dialog or need_login_act
-                or need_qbase or need_frag_mgr or need_country):
+                or need_qbase or need_frag_mgr or need_country or need_select_acc_dlg or need_custom_dlg):
             continue
 
         p = FastDexParser(dex_bytes)
@@ -305,12 +328,25 @@ def build_custom_ui_rules(dex_data_dict):
                         frag_mgr_jump_sig = f"{jump_info[0]}{jump_info[1]}"
                     found_frag_mgr = True
                     break
+                    
+        if need_select_acc_dlg:
+            s_cls, s_sigs = _find_select_account_dialog_class(p)
+            if s_cls:
+                select_acc_dlg_cls = s_cls
+                select_acc_dlg_sigs = s_sigs
+                found_select_acc_dlg = True
+
+        if need_custom_dlg:
+            c_idx = p.find_class_index(_CUSTOM_DIALOG_CLS)
+            if c_idx != -1:
+                custom_dlg_sigs = _collect_methods(p, c_idx)
+                found_custom_dlg = True
 
         if (found_base and found_reg_base and found_reg_phone and found_gateway_reg
                 and found_reg_nick_pwd and found_reg_failed and found_sms_first
                 and found_sms_second and found_up_sms and found_half_dialog
                 and found_avatar_dialog and found_login_act and found_qbase
-                and found_frag_mgr and found_country_act and found_country_adapter):
+                and found_frag_mgr and found_country_act and found_country_adapter and found_select_acc_dlg and found_custom_dlg):
             break
 
     if not base_cls:
@@ -635,6 +671,34 @@ def build_custom_ui_rules(dex_data_dict):
             "smali": (
                 f"    invoke-static/range {{p0 .. p0}}, {_MODULE_CLS}->onRegisterAvatarDialogShown(Ljava/lang/Object;)V\n"
                 "    return-void"
+            ),
+        })
+        
+        # 4.2 多账号选择半屏弹窗 (widget/cu)
+    if select_acc_dlg_cls and _SIG_ON_CREATE_DIALOG in select_acc_dlg_sigs:
+        rules.append({
+            "name": f"自定义多账号选择弹窗 ({select_acc_dlg_cls}->onCreate)",
+            "target_class": select_acc_dlg_cls,
+            "target_method": _SIG_ON_CREATE_DIALOG,
+            "type": "REGEX_REPLACE",
+            "regex": r"return-void(?=\s*(?:\.end\s+method|$))",
+            "smali": (
+                f"    invoke-static/range {{p0 .. p0}}, {_MODULE_CLS}->onSelectAccountDialogCreated(Ljava/lang/Object;)V\n"
+                "    return-void"
+            ),
+        })
+
+    # 4.3 全局标准确认/列表弹窗 (QQCustomDialog)
+    if _SIG_SHOW_DIALOG in custom_dlg_sigs:
+        rules.append({
+            "name": f"自定义全局确认弹窗 ({_CUSTOM_DIALOG_CLS}->show)",
+            "target_class": _CUSTOM_DIALOG_CLS,
+            "target_method": _SIG_SHOW_DIALOG,
+            "type": "REGEX_REPLACE",
+            "regex": r"(invoke-super \{p0\}, L[^;]+;->show\(\)V)",
+            "smali": (
+                f"invoke-static/range {{p0 .. p0}}, {_MODULE_CLS}->onCustomDialogShown(Ljava/lang/Object;)V\n\n"
+                r"    \1"
             ),
         })
 

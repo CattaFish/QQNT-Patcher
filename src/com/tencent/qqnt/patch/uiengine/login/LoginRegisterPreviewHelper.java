@@ -3,6 +3,14 @@ package com.tencent.qqnt.patch.uiengine.login;
 import android.app.Activity;
 import android.content.Intent;
 import android.os.Bundle;
+import android.app.Dialog;
+import android.content.DialogInterface;
+import android.view.View;
+
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Proxy;
+import java.util.HashMap;
+import java.util.Map;
 
 import com.tencent.qqnt.patch.modules.misc.CustomUiModule;
 import com.tencent.qqnt.patch.ui.SettingDialogBuilder;
@@ -50,6 +58,9 @@ public final class LoginRegisterPreviewHelper {
         cards.add(new SettingDialogBuilder.OptionCard("7. 上行短信发送页", "RegisterSendUpSms Activity"));
         cards.add(new SettingDialogBuilder.OptionCard("8. 设头像/昵称/密码页 (含头像弹窗)", "RegisterNickAndPwdFragment"));
         cards.add(new SettingDialogBuilder.OptionCard("9. 注册失败页", "RegisterFailedFragment"));
+        cards.add(new SettingDialogBuilder.OptionCard("10. 多账号选择弹窗 (假数据)", "widget/cu 短信/一键登录多号"));
+        cards.add(new SettingDialogBuilder.OptionCard("11. 全局确认弹窗", "QQCustomDialog 双按钮模式"));
+        cards.add(new SettingDialogBuilder.OptionCard("12. 全局列表弹窗", "QQCustomDialog setItems 列表模式"));
 
         final int[] selected = new int[]{ 0 };
         String statusText = CustomUiModule.isLoginUiActive()
@@ -137,6 +148,15 @@ public final class LoginRegisterPreviewHelper {
                     launchLoginPublicFragment(activity, i, FRAG_REG_FAILED);
                     break;
                 }
+                case 9:
+                    launchSelectAccountDialogPreview(activity);
+                    break;
+                case 10:
+                    launchCustomDialogPreview(activity, false);
+                    break;
+                case 11:
+                    launchCustomDialogPreview(activity, true);
+                    break;
                 default:
                     break;
             }
@@ -195,5 +215,73 @@ public final class LoginRegisterPreviewHelper {
         intent.setClass(activity, actClz);
         intent.putExtra("public_fragment_class", fragClassName);
         activity.startActivity(intent);
+    }
+    
+    private static void launchSelectAccountDialogPreview(Activity activity) throws Exception {
+        ClassLoader cl = activity.getClassLoader();
+        Class<?> accClz = Class.forName("com.tencent.mobileqq.bean.AccountInfo", false, cl);
+        Constructor<?> accCtor = accClz.getConstructor(
+                String.class, String.class, byte[].class, String.class, String.class, byte[].class);
+
+        List<Object> mockAccounts = new ArrayList<>();
+        mockAccounts.add(accCtor.newInstance("星河旅人", "10****88", new byte[]{1}, "", "100088", new byte[]{1}));
+        mockAccounts.add(accCtor.newInstance("云端清风", "28****61", new byte[]{1}, "", "280061", new byte[]{1}));
+        mockAccounts.add(accCtor.newInstance("夜航船长", "52****09", new byte[]{1}, "", "520009", new byte[]{1}));
+
+        Map<String, Object> params = new HashMap<>();
+        params.put("key_dialog_title", "选择要登录的账号");
+        params.put("key_dialog_msg", "该手机号已绑定以下 QQ 账号");
+        params.put("key_unbind_account_list", mockAccounts);
+        params.put("key_unbind_account_tip", "查看手机号解绑说明");
+        params.put("key_unbind_account_show_login_btn", Boolean.TRUE);
+        params.put("key_unbind_account_tip_view_on_click_listener",
+                (View.OnClickListener) v -> ToastHelper.show(activity, "预览模式：解绑说明"));
+
+        Class<?> listenerClz = Class.forName("com.tencent.mobileqq.widget.cu$b", false, cl);
+        final Dialog[] holder = new Dialog[1];
+        Object listener = Proxy.newProxyInstance(cl, new Class<?>[]{listenerClz}, (p, method, args) -> {
+            if ("a".equals(method.getName())) {
+                ToastHelper.show(activity, "预览模式：已选择账号");
+                if (holder[0] != null && holder[0].isShowing()) holder[0].dismiss();
+            }
+            return null;
+        });
+
+        Class<?> dlgClz = Class.forName("com.tencent.mobileqq.widget.cu", false, cl);
+        Constructor<?> dlgCtor = dlgClz.getConstructor(android.content.Context.class, Map.class, listenerClz);
+        Dialog dialog = (Dialog) dlgCtor.newInstance(activity, params, listener);
+        holder[0] = dialog;
+        dialog.show();
+    }
+
+    private static void launchCustomDialogPreview(Activity activity, boolean listMode) throws Exception {
+        ClassLoader cl = activity.getClassLoader();
+        Class<?> utilClz = Class.forName("com.tencent.mobileqq.utils.DialogUtil", false, cl);
+        Method createM = utilClz.getMethod("createCustomDialog", android.content.Context.class, int.class);
+        Object dlg = createM.invoke(null, activity, 230);
+        if (!(dlg instanceof Dialog)) return;
+
+        Class<?> dlgClz = dlg.getClass();
+        dlgClz.getMethod("setTitle", String.class).invoke(dlg, listMode ? "选择操作" : "确认提示");
+        if (listMode) {
+            String[] items = new String[]{"复制链接", "在浏览器中打开", "收藏到我的空间"};
+            DialogInterface.OnClickListener click = (d, which) ->
+                    ToastHelper.show(activity, "预览模式：点击了第 " + (which + 1) + " 项");
+            dlgClz.getMethod("setItems", String[].class, DialogInterface.OnClickListener.class)
+                    .invoke(dlg, items, click);
+        } else {
+            dlgClz.getMethod("setMessage", CharSequence.class)
+                    .invoke(dlg, "当前正在预览 QQCustomDialog 全局玻璃化样式。在登录页内会折射背景壁纸，在主界面则使用独立磨砂材质。");
+            DialogInterface.OnClickListener cancel = (d, which) -> d.dismiss();
+            DialogInterface.OnClickListener ok = (d, which) -> {
+                ToastHelper.show(activity, "预览模式：已确认");
+                d.dismiss();
+            };
+            dlgClz.getMethod("setNegativeButton", String.class, DialogInterface.OnClickListener.class)
+                    .invoke(dlg, "取消", cancel);
+            dlgClz.getMethod("setPositiveButton", String.class, DialogInterface.OnClickListener.class)
+                    .invoke(dlg, "我知道了", ok);
+        }
+        ((Dialog) dlg).show();
     }
 }

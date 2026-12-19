@@ -432,6 +432,11 @@ public final class LoginTransitionManager {
         }
         return null;
     }
+    
+    public static synchronized boolean hasActiveShellForActivity(Activity activity) {
+        if (activity == null) return false;
+        return findShellForActivity(activity) != null;
+    }
 
     private static int indexOfActivity(Activity activity) {
         for (int i = sActivePages.size() - 1; i >= 0; i--) {
