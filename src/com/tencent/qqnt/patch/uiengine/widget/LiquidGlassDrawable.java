@@ -92,7 +92,7 @@ public class LiquidGlassDrawable extends Drawable {
         }
         return this;
     }
-
+    
     public void setTilt(float tiltX, float tiltY) {
         float cx = Math.max(-1f, Math.min(1f, tiltX));
         float cy = Math.max(-1f, Math.min(1f, tiltY));

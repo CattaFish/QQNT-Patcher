@@ -126,7 +126,6 @@ public class ScreenGlassSheetDrawable extends Drawable {
             DisplayMetrics dm = host.getResources().getDisplayMetrics();
             int screenW = dm.widthPixels;
             int screenH = dm.heightPixels;
-            // 优先取真实 Window 根视图尺寸（含沉浸系统栏全屏尺寸）
             View root = host.getRootView();
             if (root != null && root.getWidth() > 0 && root.getHeight() > 0) {
                 screenW = root.getWidth();
@@ -137,15 +136,18 @@ public class ScreenGlassSheetDrawable extends Drawable {
             Bitmap blurBmp = (pair != null) ? pair.blurredBitmap : null;
             if (blurBmp != null && !blurBmp.isRecycled() && screenW > 0 && screenH > 0) {
                 host.getLocationOnScreen(mScreenLoc);
-                int save = canvas.save();
-                try {
-                    canvas.clipPath(mClipPath);
-                    mSrcRect.set(0, 0, blurBmp.getWidth(), blurBmp.getHeight());
-                    mDstRect.set(-mScreenLoc[0], -mScreenLoc[1], screenW - mScreenLoc[0], screenH - mScreenLoc[1]);
-                    canvas.drawBitmap(blurBmp, mSrcRect, mDstRect, mBlurPaint);
-                    drewBlur = true;
-                } finally {
-                    canvas.restoreToCount(save);
+                mSrcRect.set(0, 0, blurBmp.getWidth(), blurBmp.getHeight());
+                mDstRect.set(-mScreenLoc[0], -mScreenLoc[1], screenW - mScreenLoc[0], screenH - mScreenLoc[1]);
+                mRectF.set(b);
+                if (RectF.intersects(mDstRect, mRectF)) {
+                    int save = canvas.save();
+                    try {
+                        canvas.clipPath(mClipPath);
+                        canvas.drawBitmap(blurBmp, mSrcRect, mDstRect, mBlurPaint);
+                        drewBlur = true;
+                    } finally {
+                        canvas.restoreToCount(save);
+                    }
                 }
             }
         }

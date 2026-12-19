@@ -115,7 +115,7 @@ final class LoginShellLayoutHelper {
         if (!transitionRunning) {
             updateAnchoredSpacers(
                     ctx, h, padTop, padBot, cardW, landscape, theme,
-                    topSpacer, headerView, cardContainer, bottomSpacer, bottomBar, customBottomView
+                    topSpacer, headerView, cardContainer, roundBtn, bottomSpacer, bottomBar, customBottomView
             );
         }
     }
@@ -131,6 +131,7 @@ final class LoginShellLayoutHelper {
             View topSpacer,
             View headerView,
             View cardContainer,
+            View roundBtn,
             View bottomSpacer,
             View bottomBar,
             View customBottomView
@@ -144,13 +145,18 @@ final class LoginShellLayoutHelper {
         int cardH = measureViewHeightForWidth(cardContainer, cardW);
         mLastMeasuredCardW = cardW;
         mLastMeasuredCardH = cardH;
-        int btnSize = UiDsl.dp(ctx, theme.actionBtnSizeDp);
-        int btnZoneH = btnSize + UiDsl.dp(ctx, 34f);
+
+        boolean hasRoundBtn = (roundBtn != null && roundBtn.getVisibility() != View.GONE);
+        int fullBtnZoneH = UiDsl.dp(ctx, theme.actionBtnSizeDp) + UiDsl.dp(ctx, 34f);
+        int btnZoneH = hasRoundBtn ? fullBtnZoneH : 0;
 
         int coreH = headerH + cardH + btnZoneH;
         int targetAnchorZone = landscape
-                ? Math.max(UiDsl.dp(ctx, 84f), Math.min(UiDsl.dp(ctx, 120f), Math.round(availH * 0.26f)))
-                : Math.max(UiDsl.dp(ctx, 146f), Math.min(UiDsl.dp(ctx, 196f), Math.round(availH * 0.25f)));
+                ? Math.max(UiDsl.dp(ctx, 84f), Math.round(availH * 0.24f))
+                : Math.max(UiDsl.dp(ctx, 146f), Math.round(availH * 0.26f));
+        if (!hasRoundBtn) {
+            targetAnchorZone += fullBtnZoneH;
+        }
         int idealBotSpacerH = Math.max(UiDsl.dp(ctx, 14f), targetAnchorZone - bottomViewH);
         int minTopGap = UiDsl.dp(ctx, landscape ? 8f : 14f);
         int remaining = availH - coreH - bottomViewH;
@@ -225,10 +231,20 @@ final class LoginShellLayoutHelper {
         if (v == null || !(v.getLayoutParams() instanceof LinearLayout.LayoutParams)) return;
         LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) v.getLayoutParams();
         lp.gravity = Gravity.START;
-        lp.leftMargin = (lp.width > 0) ? Math.max(0, (cardW - lp.width) / 2) : 0;
+        int vw = lp.width;
+        if (vw <= 0) {
+            vw = v.getMeasuredWidth();
+            if (vw <= 0) {
+                int wSpec = View.MeasureSpec.makeMeasureSpec(Math.max(1, cardW), View.MeasureSpec.AT_MOST);
+                int hSpec = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED);
+                v.measure(wSpec, hSpec);
+                vw = v.getMeasuredWidth();
+            }
+        }
+        lp.leftMargin = (vw > 0) ? Math.max(0, (cardW - vw) / 2) : 0;
         v.setLayoutParams(lp);
     }
-
+    
     private static void resetCenter(View v) {
         if (v == null || !(v.getLayoutParams() instanceof LinearLayout.LayoutParams)) return;
         LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) v.getLayoutParams();

@@ -12,12 +12,15 @@ import com.tencent.qqnt.patch.PatchBootstrap;
 import com.tencent.qqnt.patch.config.ConfigManager;
 import com.tencent.qqnt.patch.ui.NativeSettingHelper;
 import com.tencent.qqnt.patch.ui.SettingDialogBuilder;
+import com.tencent.qqnt.patch.uiengine.login.CountryCodeStyler;
 import com.tencent.qqnt.patch.uiengine.login.LoginDialogDecorator;
 import com.tencent.qqnt.patch.uiengine.login.LoginInPlaceRouter;
+import com.tencent.qqnt.patch.uiengine.login.LoginRegisterPreviewHelper;
 import com.tencent.qqnt.patch.uiengine.login.LoginTransitionManager;
 import com.tencent.qqnt.patch.uiengine.login.LoginUiController;
+import com.tencent.qqnt.patch.uiengine.login.RegisterAvatarDialogStyler;
+import com.tencent.qqnt.patch.uiengine.login.RegisterSendUpSmsStyler;
 import com.tencent.qqnt.patch.uiengine.theme.ThemeManager;
-import com.tencent.qqnt.patch.uiengine.login.CountryCodeStyler;
 import com.tencent.qqnt.patch.util.ToastHelper;
 import com.tencent.qqnt.patch.util.UiUtils;
 
@@ -115,7 +118,10 @@ public class CustomUiModule implements IPatchModule {
             }
         });
 
-        dlg.addSwitch("登录页新样式", "覆盖登录、注册页及帮助弹窗", loginEnabled[0], checked -> loginEnabled[0] = checked);
+        dlg.addTip("[页面预览入口] 点击直接打开登录、注册、短信验证及头像编辑页 (无需退出账号)", v ->
+                LoginRegisterPreviewHelper.showPreviewChooser(activity));
+
+        dlg.addSwitch("登录页新样式", "覆盖登录、注册、短信验证页及半屏弹窗", loginEnabled[0], checked -> loginEnabled[0] = checked);
         dlg.addRadioCards(cards, initialIdx, idx -> selectedIdx[0] = idx);
 
         dlg.setNeutralButton("生成示例主题", d -> {
@@ -187,6 +193,11 @@ public class CustomUiModule implements IPatchModule {
         LoginDialogDecorator.onDialogCreated(dialog);
     }
 
+    public static void onRegisterAvatarDialogShown(Object dialog) {
+        PatchBootstrap.ensureStarted();
+        RegisterAvatarDialogStyler.onDialogShown(dialog);
+    }
+
     public static boolean tryHandleInPlaceLoginJump(Activity activity, int targetType, Bundle mergedBundle, boolean forceLoginActivity) {
         if (!isLoginUiActive()) return false;
         return LoginInPlaceRouter.tryHandleInPlaceJump(activity, targetType, mergedBundle, forceLoginActivity);
@@ -235,7 +246,7 @@ public class CustomUiModule implements IPatchModule {
     public static void onLoginStackClearEnd() {
         LoginTransitionManager.onLoginStackClearEnd();
     }
-    
+
     public static void onCountryActivityCreated(Activity activity) {
         PatchBootstrap.ensureStarted();
         if (!isLoginUiActive()) return;
@@ -245,5 +256,11 @@ public class CustomUiModule implements IPatchModule {
     public static void onCountryGetView(Object adapterOrHost, int position, View itemView) {
         if (!isLoginUiActive()) return;
         CountryCodeStyler.onGetView(adapterOrHost, position, itemView);
+    }
+
+    public static void onRegisterSendUpSmsCreated(Activity activity) {
+        PatchBootstrap.ensureStarted();
+        if (!isLoginUiActive()) return;
+        RegisterSendUpSmsStyler.onActivityCreated(activity);
     }
 }

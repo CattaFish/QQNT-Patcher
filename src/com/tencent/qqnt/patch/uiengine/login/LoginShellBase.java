@@ -14,6 +14,13 @@ import android.widget.LinearLayout;
 import android.widget.RelativeLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.content.res.ColorStateList;
+import android.graphics.Color;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
+import android.text.TextPaint;
+import android.text.style.ClickableSpan;
+import android.text.style.ForegroundColorSpan;
 
 import com.tencent.qqnt.patch.uiengine.theme.UiTheme;
 import com.tencent.qqnt.patch.uiengine.widget.BackdropStageView;
@@ -54,6 +61,8 @@ abstract class LoginShellBase implements LoginUiController.LoginRenderer {
 
     private SystemBarsHelper.Snapshot mSysBarsSnapshot;
     private Runnable mOnWindowFocusRegained;
+    
+    private static final int TAG_ORIG_PRIVACY_TEXT = 0x5A5A5001;
 
     protected boolean mAttached = false;
     private boolean mJustAttached = false;
@@ -88,6 +97,10 @@ abstract class LoginShellBase implements LoginUiController.LoginRenderer {
     protected void onResumeChild() {}
     protected void onDetachChild() {}
     protected View buildCustomBottomView(Context ctx, UiTheme theme) { return null; }
+    
+    protected boolean useRoundActionButton() {
+        return true;
+    }
 
     protected float getCardGlassTintScale() {
         return 1.0f;
@@ -220,9 +233,17 @@ abstract class LoginShellBase implements LoginUiController.LoginRenderer {
         btnLp.gravity = android.view.Gravity.CENTER_HORIZONTAL;
         mPageColumn.addView(mRoundBtn, btnLp);
 
-        View nativeBtn = getNativeLoginButton();
-        mSnapshot.recordMovedOutside(nativeBtn);
-        mRoundBtn.attachNativeButton(nativeBtn);
+        if (useRoundActionButton()) {
+            View nativeBtn = getNativeLoginButton();
+            if (nativeBtn != null) {
+                mSnapshot.recordMovedOutside(nativeBtn);
+                mRoundBtn.attachNativeButton(nativeBtn);
+            } else {
+                mRoundBtn.setVisibility(View.GONE);
+            }
+        } else {
+            mRoundBtn.setVisibility(View.GONE);
+        }
 
         mBottomSpacer = new View(ctx);
         mPageColumn.addView(mBottomSpacer, new LinearLayout.LayoutParams(1, UiDsl.dp(ctx, 80f)));
@@ -596,14 +617,86 @@ abstract class LoginShellBase implements LoginUiController.LoginRenderer {
     protected void tintChildTextViews(View root, int color) {
         if (root == null) return;
         if (root instanceof TextView && !(root instanceof android.widget.EditText)) {
-            mSnapshot.recordStyleOnly(root);
-            ((TextView) root).setTextColor(color);
+            TextView tv = (TextView) root;
+            mSnapshot.recordStyleOnly(tv);
+            applyUniformSpanColorsIfNeeded(tv, color);
+            tv.setTextColor(color);
         } else if (root instanceof ViewGroup) {
             ViewGroup vg = (ViewGroup) root;
             for (int i = 0; i < vg.getChildCount(); i++) {
                 tintChildTextViews(vg.getChildAt(i), color);
             }
         }
+    }
+
+    private void applyUniformSpanColorsIfNeeded(final TextView tv, int plainColor) {
+        CharSequence curText = tv.getText();
+        Object savedTag = tv.getTag(TAG_ORIG_PRIVACY_TEXT);
+        if (savedTag == null) {
+            if (!(curText instanceof Spanned)) return;
+            Spanned sp = (Spanned) curText;
+            ClickableSpan[] checkClicks = sp.getSpans(0, sp.length(), ClickableSpan.class);
+            ForegroundColorSpan[] checkFgs = sp.getSpans(0, sp.length(), ForegroundColorSpan.class);
+            if ((checkClicks == null || checkClicks.length == 0)
+                    && (checkFgs == null || checkFgs.length == 0)) {
+                return;
+            }
+            final CharSequence origText = curText;
+            final ColorStateList origLinkColors = tv.getLinkTextColors();
+            final int origHighlight = tv.getHighlightColor();
+            tv.setTag(TAG_ORIG_PRIVACY_TEXT, origText);
+            mSnapshot.addCleanup(() -> {
+                try {
+                    tv.setTag(TAG_ORIG_PRIVACY_TEXT, null);
+                    tv.setText(origText);
+                    if (origLinkColors != null) tv.setLinkTextColor(origLinkColors);
+                    tv.setHighlightColor(origHighlight);
+                } catch (Throwable ignored) {}
+            });
+            savedTag = origText;
+        }
+
+        if (!(savedTag instanceof CharSequence)) return;
+        SpannableStringBuilder ssb = new SpannableStringBuilder((CharSequence) savedTag);
+        ForegroundColorSpan[] fgSpans = ssb.getSpans(0, ssb.length(), ForegroundColorSpan.class);
+        if (fgSpans != null) {
+            for (ForegroundColorSpan fgs : fgSpans) {
+                ssb.removeSpan(fgs);
+            }
+        }
+
+        final int accentColor = (mCurrentTheme != null) ? mCurrentTheme.accentTextColor : plainColor;
+        ClickableSpan[] clickSpans = ssb.getSpans(0, ssb.length(), ClickableSpan.class);
+        if (clickSpans != null) {
+            for (final ClickableSpan cs : clickSpans) {
+                int start = ssb.getSpanStart(cs);
+                int end = ssb.getSpanEnd(cs);
+                int flags = ssb.getSpanFlags(cs);
+                if (start < 0 || end <= start) continue;
+
+                String spanText = ssb.subSequence(start, end).toString();
+                boolean isPlainClausePrefix = spanText.contains("阅读") || spanText.contains("同意");
+                final int targetColor = isPlainClausePrefix ? plainColor : accentColor;
+
+                ssb.removeSpan(cs);
+                ssb.setSpan(new ClickableSpan() {
+                    @Override
+                    public void onClick(View widget) {
+                        cs.onClick(widget);
+                    }
+
+                    @Override
+                    public void updateDrawState(TextPaint ds) {
+                        ds.setColor(targetColor);
+                        ds.setUnderlineText(false);
+                    }
+                }, start, end, flags);
+            }
+        }
+
+        tv.setLinkTextColor(accentColor);
+        tv.setHighlightColor(Color.TRANSPARENT);
+        tv.setText(ssb, TextView.BufferType.SPANNABLE);
     }
 
     private static void hideKeyboard(Activity act, View v) {

@@ -37,6 +37,7 @@ final class DialogHeaderStyler {
     private static final String TAG = "DialogHeader";
     private static final int FALLBACK_CLOSE_BTN = 0x7f0a5bd9;
     private static final int FALLBACK_FLOATING_VIEW = 0x7f0a5eed;
+    private static final int TAG_KEY_LIVE_TRACKER = 0x5A5A2099;
     static final String TAG_DECORATED = "zzz_glass_half_dialog";
 
     private DialogHeaderStyler() {}
@@ -229,6 +230,13 @@ final class DialogHeaderStyler {
     }
 
     static void attachLiveRefractionTracker(final View target) {
+        if (target == null) return;
+        if (Boolean.TRUE.equals(target.getTag(TAG_KEY_LIVE_TRACKER))) {
+            target.invalidate();
+            return;
+        }
+        target.setTag(TAG_KEY_LIVE_TRACKER, Boolean.TRUE);
+
         final int[] loc = new int[2];
         final int[] lastXY = new int[]{ Integer.MIN_VALUE, Integer.MIN_VALUE };
         final ViewTreeObserver vto = target.getViewTreeObserver();
@@ -243,16 +251,24 @@ final class DialogHeaderStyler {
         };
         vto.addOnPreDrawListener(preDraw);
         target.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
-            @Override public void onViewAttachedToWindow(View v) {}
+            @Override
+            public void onViewAttachedToWindow(View v) {
+                lastXY[0] = Integer.MIN_VALUE;
+                lastXY[1] = Integer.MIN_VALUE;
+                v.invalidate();
+            }
+
             @Override
             public void onViewDetachedFromWindow(View v) {
                 try {
                     if (vto.isAlive()) vto.removeOnPreDrawListener(preDraw);
                     else v.getViewTreeObserver().removeOnPreDrawListener(preDraw);
                 } catch (Throwable ignored) {}
+                v.setTag(TAG_KEY_LIVE_TRACKER, null);
                 v.removeOnAttachStateChangeListener(this);
             }
         });
+        target.invalidate();
     }
 
     static Drawable buildRowPressDrawable(Context ctx, UiTheme theme, boolean roundTop, boolean roundBottom) {

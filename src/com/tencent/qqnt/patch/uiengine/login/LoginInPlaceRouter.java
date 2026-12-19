@@ -38,10 +38,12 @@ public final class LoginInPlaceRouter {
     private static final String ANDROIDX_FM_CLS = "androidx.fragment.app.FragmentManager";
     private static final String ANDROIDX_FT_CLS = "androidx.fragment.app.FragmentTransaction";
 
+    private static final String FRAG_GUIDE = "com.tencent.mobileqq.login.fragment.LoginRegisterGuideFragment";
     private static final String FRAG_GATEWAY = "com.tencent.mobileqq.login.fragment.GatewayLoginFragment";
     private static final String FRAG_PHONE = "com.tencent.mobileqq.login.fragment.PhoneNumLoginFragment";
     private static final String FRAG_ACCOUNT = "com.tencent.mobileqq.login.fragment.AccountLoginFragment";
     private static final String FRAG_RELOGIN = "com.tencent.mobileqq.login.relogin.fragment.ReLoginFragment";
+    
 
     private static final class StackFrame {
         final Intent intent;
@@ -332,6 +334,7 @@ public final class LoginInPlaceRouter {
     }
 
     private static String resolveClassNameForType(int type) {
+        if (type == 1) return FRAG_GUIDE;
         if (type == 3) return FRAG_GATEWAY;
         if (type == 4) return FRAG_PHONE;
         if (type == 5) return FRAG_ACCOUNT;
@@ -340,6 +343,7 @@ public final class LoginInPlaceRouter {
     }
 
     private static int resolveTypeForClassName(String clsName) {
+        if (FRAG_GUIDE.equals(clsName)) return 1;
         if (FRAG_GATEWAY.equals(clsName)) return 3;
         if (FRAG_PHONE.equals(clsName)) return 4;
         if (FRAG_ACCOUNT.equals(clsName)) return 5;
@@ -348,7 +352,8 @@ public final class LoginInPlaceRouter {
     }
 
     private static boolean isLoginFragmentClass(String clsName) {
-        return FRAG_ACCOUNT.equals(clsName)
+        return FRAG_GUIDE.equals(clsName)
+                || FRAG_ACCOUNT.equals(clsName)
                 || FRAG_PHONE.equals(clsName)
                 || FRAG_GATEWAY.equals(clsName)
                 || FRAG_RELOGIN.equals(clsName);

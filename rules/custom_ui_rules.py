@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
 自定义界面 (实验性) 动态规则插件
-统一接管登录主流程、手机号注册、本机一键注册、国家区号选择页、半屏帮助弹窗与无缝转场调度
+统一接管登录主流程、导流欢迎页、注册全流程、短信验证页、上行短信页、国家区号选择页、半屏弹窗与无缝转场调度
 """
 
 from .parser import FastDexParser
@@ -13,9 +13,16 @@ RULE_ALIASES = ["custom_ui", "anime_ui", "login_ui", "自定义界面", "界面�
 RULE_ENABLED = True
 
 _BASE_LOGIN_CLS = "Lcom/tencent/mobileqq/login/fragment/BaseLoginFragment;"
+_REG_BASE_CLS = "Lcom/tencent/mobileqq/fragment/RegisterNewBaseFragment;"
 _REG_PHONE_CLS = "Lcom/tencent/mobileqq/register/fragment/RegisterPhoneNumFragment;"
 _GATEWAY_REG_CLS = "Lcom/tencent/mobileqq/register/fragment/GatewayRegisterFragment;"
+_REG_NICK_PWD_CLS = "Lcom/tencent/mobileqq/register/fragment/RegisterNickAndPwdFragment;"
+_REG_FAILED_CLS = "Lcom/tencent/mobileqq/register/fragment/RegisterFailedFragment;"
+_SMS_FIRST_CLS = "Lcom/tencent/mobileqq/loginregister/sms/fragment/SmsVerifyFirstPageFragment;"
+_SMS_SECOND_CLS = "Lcom/tencent/mobileqq/loginregister/sms/fragment/SmsVerifySecondPageFragment;"
+_REG_UP_SMS_ACT_CLS = "Lcom/tencent/mobileqq/activity/RegisterSendUpSms;"
 _HALF_DIALOG_CLS = "Lcom/tencent/mobileqq/login/dialog/LoginHalfScreenDialog;"
+_AVATAR_DIALOG_CLS = "Lcom/tencent/mobileqq/register/avatar/h;"
 _LOGIN_ACT_CLS = "Lcom/tencent/mobileqq/activity/LoginActivity;"
 _QBASE_ACT_CLS = "Lcom/tencent/mobileqq/app/QBaseActivity;"
 _COUNTRY_ACT_CLS = "Lcom/tencent/mobileqq/activity/phone/NewStyleCountryActivity;"
@@ -25,9 +32,12 @@ _MODULE_CLS = "Lcom/tencent/qqnt/patch/modules/misc/CustomUiModule;"
 _SIG_ON_VIEW_CREATED = "onViewCreated(Landroid/view/View;Landroid/os/Bundle;)V"
 _SIG_ON_CREATE_VIEW = "onCreateView(Landroid/view/LayoutInflater;Landroid/view/ViewGroup;Landroid/os/Bundle;)Landroid/view/View;"
 _SIG_ON_CREATE_DIALOG = "onCreate(Landroid/os/Bundle;)V"
+_SIG_SHOW_DIALOG = "show()V"
 _SIG_ON_RESUME = "onResume()V"
 _SIG_ON_PAUSE = "onPause()V"
 _SIG_ON_DESTROY = "onDestroy()V"
+_SIG_ON_DESTROY_VIEW = "onDestroyView()V"
+_SIG_ON_DETACH = "onDetach()V"
 _SIG_ON_POST_THEME = "onPostThemeChanged()V"
 
 _SIG_LOGIN_ACT_BACK = "onBackEvent()Z"
@@ -41,6 +51,9 @@ _SIG_CLOSE_ANIM = "activityCloseAnimation()V"
 
 _SIG_COUNTRY_ON_CREATE = "doOnCreate(Landroid/os/Bundle;)Z"
 _SIG_COUNTRY_GET_VIEW = "getView(ILandroid/view/View;Landroid/view/ViewGroup;)Landroid/view/View;"
+
+_SIG_UPSMS_ATTACH = "R1(Landroid/view/View;)V"
+_SIG_UPSMS_RESUME = "doOnResume()V"
 
 _CREATE_VIEW_REGEX = (
     r"(invoke-static \{([vp]\d+), ([vp]\d+)\}, "
@@ -70,7 +83,6 @@ def _find_country_adapter_class(parser):
         sigs = _collect_methods(parser, idx)
         if _SIG_COUNTRY_GET_VIEW in sigs:
             return cls_name, sigs
-    # 兜底按常见内部类名直查
     for suffix in ("a;", "b;", "c;"):
         cand = _COUNTRY_ADAPTER_PREFIX + suffix
         c_idx = parser.find_class_index(cand)
@@ -81,12 +93,36 @@ def _find_country_adapter_class(parser):
     return None, set()
 
 
+def _find_avatar_dialog_class(parser):
+    c_idx = p_idx = parser.find_class_index(_AVATAR_DIALOG_CLS)
+    if p_idx != -1:
+        sigs = _collect_methods(parser, p_idx)
+        if _SIG_SHOW_DIALOG in sigs:
+            return _AVATAR_DIALOG_CLS, sigs
+    for cls_name, idx in parser.find_classes_referencing_string_strictly("RegisterAvatarSettingDialog", exclude=()):
+        if "$" in cls_name:
+            continue
+        sigs = _collect_methods(parser, idx)
+        if _SIG_SHOW_DIALOG in sigs:
+            return cls_name, sigs
+    return None, set()
+
+
 def build_custom_ui_rules(dex_data_dict):
     base_cls = None
     base_sigs = set()
+    reg_base_sigs = set()
     reg_phone_sigs = set()
     gateway_reg_sigs = set()
+    reg_nick_pwd_sigs = set()
+    reg_failed_sigs = set()
+    sms_first_sigs = set()
+    sms_second_sigs = set()
+    up_sms_sigs = set()
+    up_sms_attach_sig = None
     half_dialog_sigs = set()
+    avatar_dialog_cls = None
+    avatar_dialog_sigs = set()
     login_act_sigs = set()
     qbase_sigs = set()
     country_act_sigs = set()
@@ -97,9 +133,16 @@ def build_custom_ui_rules(dex_data_dict):
     frag_mgr_jump_sig = None
 
     found_base = False
+    found_reg_base = False
     found_reg_phone = False
     found_gateway_reg = False
+    found_reg_nick_pwd = False
+    found_reg_failed = False
+    found_sms_first = False
+    found_sms_second = False
+    found_up_sms = False
     found_half_dialog = False
+    found_avatar_dialog = False
     found_login_act = False
     found_qbase = False
     found_frag_mgr = False
@@ -108,16 +151,25 @@ def build_custom_ui_rules(dex_data_dict):
 
     for _, dex_bytes in dex_data_dict.items():
         need_base = (not found_base) and (b"BaseLoginFragment" in dex_bytes)
+        need_reg_base = (not found_reg_base) and (b"RegisterNewBaseFragment" in dex_bytes)
         need_reg_phone = (not found_reg_phone) and (b"RegisterPhoneNumFragment" in dex_bytes)
         need_gateway_reg = (not found_gateway_reg) and (b"GatewayRegisterFragment" in dex_bytes)
+        need_reg_nick_pwd = (not found_reg_nick_pwd) and (b"RegisterNickAndPwdFragment" in dex_bytes)
+        need_reg_failed = (not found_reg_failed) and (b"RegisterFailedFragment" in dex_bytes)
+        need_sms_first = (not found_sms_first) and (b"SmsVerifyFirstPageFragment" in dex_bytes)
+        need_sms_second = (not found_sms_second) and (b"SmsVerifySecondPageFragment" in dex_bytes)
+        need_up_sms = (not found_up_sms) and (b"RegisterSendUpSms" in dex_bytes)
         need_half_dialog = (not found_half_dialog) and (b"LoginHalfScreenDialog" in dex_bytes)
+        need_avatar_dialog = (not found_avatar_dialog) and (b"RegisterAvatarSettingDialog" in dex_bytes)
         need_login_act = (not found_login_act) and (b"LoginActivity" in dex_bytes)
         need_qbase = (not found_qbase) and (b"QBaseActivity" in dex_bytes)
         need_frag_mgr = (not found_frag_mgr) and (b"LoginFragmentManager" in dex_bytes)
         need_country = (not (found_country_act and found_country_adapter)) and (b"NewStyleCountryActivity" in dex_bytes)
 
-        if not (need_base or need_reg_phone or need_gateway_reg or need_half_dialog
-                or need_login_act or need_qbase or need_frag_mgr or need_country):
+        if not (need_base or need_reg_base or need_reg_phone or need_gateway_reg
+                or need_reg_nick_pwd or need_reg_failed or need_sms_first or need_sms_second
+                or need_up_sms or need_half_dialog or need_avatar_dialog or need_login_act
+                or need_qbase or need_frag_mgr or need_country):
             continue
 
         p = FastDexParser(dex_bytes)
@@ -139,6 +191,12 @@ def build_custom_ui_rules(dex_data_dict):
                 base_sigs = _collect_methods(p, c_idx)
                 found_base = True
 
+        if need_reg_base:
+            c_idx = p.find_class_index(_REG_BASE_CLS)
+            if c_idx != -1:
+                reg_base_sigs = _collect_methods(p, c_idx)
+                found_reg_base = True
+
         if need_reg_phone:
             c_idx = p.find_class_index(_REG_PHONE_CLS)
             if c_idx != -1:
@@ -151,11 +209,57 @@ def build_custom_ui_rules(dex_data_dict):
                 gateway_reg_sigs = _collect_methods(p, c_idx)
                 found_gateway_reg = True
 
+        if need_reg_nick_pwd:
+            c_idx = p.find_class_index(_REG_NICK_PWD_CLS)
+            if c_idx != -1:
+                reg_nick_pwd_sigs = _collect_methods(p, c_idx)
+                found_reg_nick_pwd = True
+
+        if need_reg_failed:
+            c_idx = p.find_class_index(_REG_FAILED_CLS)
+            if c_idx != -1:
+                reg_failed_sigs = _collect_methods(p, c_idx)
+                found_reg_failed = True
+
+        if need_sms_first:
+            c_idx = p.find_class_index(_SMS_FIRST_CLS)
+            if c_idx != -1:
+                sms_first_sigs = _collect_methods(p, c_idx)
+                found_sms_first = True
+
+        if need_sms_second:
+            c_idx = p.find_class_index(_SMS_SECOND_CLS)
+            if c_idx != -1:
+                sms_second_sigs = _collect_methods(p, c_idx)
+                found_sms_second = True
+
+        if need_up_sms:
+            c_idx = p.find_class_index(_REG_UP_SMS_ACT_CLS)
+            if c_idx != -1:
+                up_sms_sigs = _collect_methods(p, c_idx)
+                attach_info = p.find_method_info_referencing_string(
+                    c_idx,
+                    "pg_bas_send_message_verify",
+                    required_proto="(Landroid/view/View;)V",
+                )
+                if attach_info:
+                    up_sms_attach_sig = f"{attach_info[0]}{attach_info[1]}"
+                elif _SIG_UPSMS_ATTACH in up_sms_sigs:
+                    up_sms_attach_sig = _SIG_UPSMS_ATTACH
+                found_up_sms = True
+
         if need_half_dialog:
             c_idx = p.find_class_index(_HALF_DIALOG_CLS)
             if c_idx != -1:
                 half_dialog_sigs = _collect_methods(p, c_idx)
                 found_half_dialog = True
+
+        if need_avatar_dialog:
+            a_cls, a_sigs = _find_avatar_dialog_class(p)
+            if a_cls:
+                avatar_dialog_cls = a_cls
+                avatar_dialog_sigs = a_sigs
+                found_avatar_dialog = True
 
         if need_login_act:
             c_idx = p.find_class_index(_LOGIN_ACT_CLS)
@@ -202,9 +306,11 @@ def build_custom_ui_rules(dex_data_dict):
                     found_frag_mgr = True
                     break
 
-        if (found_base and found_reg_phone and found_gateway_reg and found_half_dialog
-                and found_login_act and found_qbase and found_frag_mgr
-                and found_country_act and found_country_adapter):
+        if (found_base and found_reg_base and found_reg_phone and found_gateway_reg
+                and found_reg_nick_pwd and found_reg_failed and found_sms_first
+                and found_sms_second and found_up_sms and found_half_dialog
+                and found_avatar_dialog and found_login_act and found_qbase
+                and found_frag_mgr and found_country_act and found_country_adapter):
             break
 
     if not base_cls:
@@ -219,7 +325,7 @@ def build_custom_ui_rules(dex_data_dict):
 
     rules = []
 
-    # 1. BaseLoginFragment (账密 / 手机号 / 快捷重登)
+    # 1. BaseLoginFragment (导流欢迎 / 账密 / 手机号 / 一键登录 / 快捷重登)
     if _SIG_ON_VIEW_CREATED in base_sigs:
         rules.append({
             "name": f"自定义登录页挂载 ({base_cls}->onViewCreated)",
@@ -281,6 +387,18 @@ def build_custom_ui_rules(dex_data_dict):
             ),
         })
 
+    # 1.5 RegisterNewBaseFragment 公共视图销毁兜底
+    if _SIG_ON_DESTROY_VIEW in reg_base_sigs:
+        rules.append({
+            "name": f"自定义注册基类视图销毁 ({_REG_BASE_CLS}->onDestroyView)",
+            "target_class": _REG_BASE_CLS,
+            "target_method": _SIG_ON_DESTROY_VIEW,
+            "type": "INSERT_BEFORE",
+            "smali": f"""
+    invoke-static/range {{p0 .. p0}}, {_MODULE_CLS}->onLoginFragmentDestroy(Ljava/lang/Object;)V
+""",
+        })
+
     # 2. RegisterPhoneNumFragment (手机号注册页)
     if _SIG_ON_CREATE_VIEW in reg_phone_sigs:
         rules.append({
@@ -338,6 +456,160 @@ def build_custom_ui_rules(dex_data_dict):
 """,
         })
 
+    # 3.1 RegisterNickAndPwdFragment (注册设置头像、昵称与密码页)
+    if _SIG_ON_CREATE_VIEW in reg_nick_pwd_sigs:
+        rules.append({
+            "name": f"自定义注册头像昵称密码页挂载 ({_REG_NICK_PWD_CLS}->onCreateView)",
+            "target_class": _REG_NICK_PWD_CLS,
+            "target_method": _SIG_ON_CREATE_VIEW,
+            "type": "REGEX_REPLACE",
+            "regex": _CREATE_VIEW_REGEX,
+            "smali": _CREATE_VIEW_SMALI,
+        })
+
+    if _SIG_ON_RESUME in reg_nick_pwd_sigs:
+        rules.append({
+            "name": f"自定义注册头像昵称密码页恢复 ({_REG_NICK_PWD_CLS}->onResume)",
+            "target_class": _REG_NICK_PWD_CLS,
+            "target_method": _SIG_ON_RESUME,
+            "type": "REGEX_REPLACE",
+            "regex": r"return-void(?=\s*(?:\.end\s+method|$))",
+            "smali": (
+                f"    invoke-static/range {{p0 .. p0}}, {_MODULE_CLS}->onLoginFragmentResume(Ljava/lang/Object;)V\n"
+                "    return-void"
+            ),
+        })
+
+    if _SIG_ON_PAUSE in reg_nick_pwd_sigs:
+        rules.append({
+            "name": f"自定义注册头像昵称密码页暂停 ({_REG_NICK_PWD_CLS}->onPause)",
+            "target_class": _REG_NICK_PWD_CLS,
+            "target_method": _SIG_ON_PAUSE,
+            "type": "INSERT_BEFORE",
+            "smali": f"""
+    invoke-static/range {{p0 .. p0}}, {_MODULE_CLS}->onLoginFragmentPause(Ljava/lang/Object;)V
+""",
+        })
+
+    if _SIG_ON_DESTROY in reg_nick_pwd_sigs:
+        rules.append({
+            "name": f"自定义注册头像昵称密码页销毁 ({_REG_NICK_PWD_CLS}->onDestroy)",
+            "target_class": _REG_NICK_PWD_CLS,
+            "target_method": _SIG_ON_DESTROY,
+            "type": "INSERT_BEFORE",
+            "smali": f"""
+    invoke-static/range {{p0 .. p0}}, {_MODULE_CLS}->onLoginFragmentDestroy(Ljava/lang/Object;)V
+""",
+        })
+
+    # 3.2 RegisterFailedFragment (注册失败页)
+    if _SIG_ON_CREATE_VIEW in reg_failed_sigs:
+        rules.append({
+            "name": f"自定义注册失败页挂载 ({_REG_FAILED_CLS}->onCreateView)",
+            "target_class": _REG_FAILED_CLS,
+            "target_method": _SIG_ON_CREATE_VIEW,
+            "type": "REGEX_REPLACE",
+            "regex": _CREATE_VIEW_REGEX,
+            "smali": _CREATE_VIEW_SMALI,
+        })
+
+    # 3.3 SmsVerifyFirstPageFragment (短信验证确认页)
+    if _SIG_ON_CREATE_VIEW in sms_first_sigs:
+        rules.append({
+            "name": f"自定义短信确认页挂载 ({_SMS_FIRST_CLS}->onCreateView)",
+            "target_class": _SMS_FIRST_CLS,
+            "target_method": _SIG_ON_CREATE_VIEW,
+            "type": "REGEX_REPLACE",
+            "regex": _CREATE_VIEW_REGEX,
+            "smali": _CREATE_VIEW_SMALI,
+        })
+
+    if _SIG_ON_DETACH in sms_first_sigs:
+        rules.append({
+            "name": f"自定义短信确认页卸载 ({_SMS_FIRST_CLS}->onDetach)",
+            "target_class": _SMS_FIRST_CLS,
+            "target_method": _SIG_ON_DETACH,
+            "type": "INSERT_BEFORE",
+            "smali": f"""
+    invoke-static/range {{p0 .. p0}}, {_MODULE_CLS}->onLoginFragmentDestroy(Ljava/lang/Object;)V
+""",
+        })
+
+    # 3.4 SmsVerifySecondPageFragment (短信验证码输入页)
+    if _SIG_ON_CREATE_VIEW in sms_second_sigs:
+        rules.append({
+            "name": f"自定义短信验证码输入页挂载 ({_SMS_SECOND_CLS}->onCreateView)",
+            "target_class": _SMS_SECOND_CLS,
+            "target_method": _SIG_ON_CREATE_VIEW,
+            "type": "REGEX_REPLACE",
+            "regex": _CREATE_VIEW_REGEX,
+            "smali": _CREATE_VIEW_SMALI,
+        })
+
+    if _SIG_ON_RESUME in sms_second_sigs:
+        rules.append({
+            "name": f"自定义短信验证码输入页恢复 ({_SMS_SECOND_CLS}->onResume)",
+            "target_class": _SMS_SECOND_CLS,
+            "target_method": _SIG_ON_RESUME,
+            "type": "REGEX_REPLACE",
+            "regex": r"return-void(?=\s*(?:\.end\s+method|$))",
+            "smali": (
+                f"    invoke-static/range {{p0 .. p0}}, {_MODULE_CLS}->onLoginFragmentResume(Ljava/lang/Object;)V\n"
+                "    return-void"
+            ),
+        })
+
+    if _SIG_ON_DESTROY in sms_second_sigs:
+        rules.append({
+            "name": f"自定义短信验证码输入页销毁 ({_SMS_SECOND_CLS}->onDestroy)",
+            "target_class": _SMS_SECOND_CLS,
+            "target_method": _SIG_ON_DESTROY,
+            "type": "INSERT_BEFORE",
+            "smali": f"""
+    invoke-static/range {{p0 .. p0}}, {_MODULE_CLS}->onLoginFragmentDestroy(Ljava/lang/Object;)V
+""",
+        })
+
+    if _SIG_ON_POST_THEME in sms_second_sigs:
+        rules.append({
+            "name": f"自定义短信验证码输入页主题联动 ({_SMS_SECOND_CLS}->onPostThemeChanged)",
+            "target_class": _SMS_SECOND_CLS,
+            "target_method": _SIG_ON_POST_THEME,
+            "type": "REGEX_REPLACE",
+            "regex": r"return-void(?=\s*(?:\.end\s+method|$))",
+            "smali": (
+                f"    invoke-static/range {{p0 .. p0}}, {_MODULE_CLS}->onLoginFragmentThemeChanged(Ljava/lang/Object;)V\n"
+                "    return-void"
+            ),
+        })
+
+    # 3.5 RegisterSendUpSms (上行短信发送页 Activity)
+    if up_sms_attach_sig:
+        rules.append({
+            "name": f"自定义上行短信发送页挂载 ({_REG_UP_SMS_ACT_CLS}->{up_sms_attach_sig})",
+            "target_class": _REG_UP_SMS_ACT_CLS,
+            "target_method": up_sms_attach_sig,
+            "type": "REGEX_REPLACE",
+            "regex": r"return-void(?=\s*(?:\.end\s+method|$))",
+            "smali": (
+                f"    invoke-static/range {{p0 .. p0}}, {_MODULE_CLS}->onRegisterSendUpSmsCreated(Landroid/app/Activity;)V\n"
+                "    return-void"
+            ),
+        })
+
+    if _SIG_UPSMS_RESUME in up_sms_sigs:
+        rules.append({
+            "name": f"自定义上行短信发送页热刷新 ({_REG_UP_SMS_ACT_CLS}->doOnResume)",
+            "target_class": _REG_UP_SMS_ACT_CLS,
+            "target_method": _SIG_UPSMS_RESUME,
+            "type": "REGEX_REPLACE",
+            "regex": r"return-void(?=\s*(?:\.end\s+method|$))",
+            "smali": (
+                f"    invoke-static/range {{p0 .. p0}}, {_MODULE_CLS}->onRegisterSendUpSmsCreated(Landroid/app/Activity;)V\n"
+                "    return-void"
+            ),
+        })
+
     # 4. LoginHalfScreenDialog (帮助/更多登录/切换账号弹窗)
     if _SIG_ON_CREATE_DIALOG in half_dialog_sigs:
         rules.append({
@@ -348,6 +620,20 @@ def build_custom_ui_rules(dex_data_dict):
             "regex": r"return-void(?=\s*(?:\.end\s+method|$))",
             "smali": (
                 f"    invoke-static/range {{p0 .. p0}}, {_MODULE_CLS}->onDialogCreated(Ljava/lang/Object;)V\n"
+                "    return-void"
+            ),
+        })
+
+    # 4.1 RegisterAvatarSettingDialog (注册头像选择半屏弹窗)
+    if avatar_dialog_cls and _SIG_SHOW_DIALOG in avatar_dialog_sigs:
+        rules.append({
+            "name": f"自定义注册头像选择弹窗 ({avatar_dialog_cls}->show)",
+            "target_class": avatar_dialog_cls,
+            "target_method": _SIG_SHOW_DIALOG,
+            "type": "REGEX_REPLACE",
+            "regex": r"return-void(?=\s*(?:\.end\s+method|$))",
+            "smali": (
+                f"    invoke-static/range {{p0 .. p0}}, {_MODULE_CLS}->onRegisterAvatarDialogShown(Ljava/lang/Object;)V\n"
                 "    return-void"
             ),
         })

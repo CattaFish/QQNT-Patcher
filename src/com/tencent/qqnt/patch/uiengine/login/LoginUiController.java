@@ -1,7 +1,9 @@
 package com.tencent.qqnt.patch.uiengine.login;
 
 import android.app.Activity;
+import android.app.Application;
 import android.content.Context;
+import android.os.Bundle;
 import android.view.View;
 
 import com.tencent.qqnt.patch.modules.misc.CustomUiModule;
@@ -23,7 +25,7 @@ import java.util.WeakHashMap;
  * - 支持免重启热切换（开/关/换主题/日夜切换）
  * - 支持临时切回原版（单页逃生舱）
  * - 自动暂停/恢复 BaseLoginFragment 的 QUIPolarLightView 极光动画
- * - 协同 LoginTransitionManager 与 LoginInPlaceRouter 追踪活跃外壳实例
+ * - 为未重写 onResume/onDestroy 的子页补充宿主 Activity 生命周期监听，确保退回前页与热切 100% 同步
  */
 public final class LoginUiController {
 
@@ -40,7 +42,9 @@ public final class LoginUiController {
 
     private static final class PageState {
         WeakReference<View> rootViewRef;
+        WeakReference<Activity> activityRef;
         LoginRenderer renderer;
+        Application.ActivityLifecycleCallbacks hostLifecycleCb;
         boolean tempOriginalMode = false;
         int appliedThemeVersion = -1;
         boolean appliedNight = false;
@@ -58,17 +62,19 @@ public final class LoginUiController {
         if (rootView == null) return;
 
         PageState st = getOrCreateState(fragment);
+        detachIfViewRecreated(fragment, st, rootView);
         st.rootViewRef = new WeakReference<>(rootView);
         st.retryCount = 0;
         syncPage(fragment, st, true);
     }
 
     /**
-     * 专供未重写 onViewCreated 的独立 Fragment（如注册流程页）在 onCreateView 返回前直接挂载
+     * 专供未重写 onViewCreated 的独立 Fragment（如注册与短信流程页）在 onCreateView 返回前直接挂载
      */
     public static void onFragmentCreateView(Object fragment, View rootView) {
         if (fragment == null || rootView == null || !isSupportedFragment(fragment)) return;
         PageState st = getOrCreateState(fragment);
+        detachIfViewRecreated(fragment, st, rootView);
         st.rootViewRef = new WeakReference<>(rootView);
         st.retryCount = 0;
         syncPage(fragment, st, true);
@@ -111,7 +117,23 @@ public final class LoginUiController {
             LoginInPlaceRouter.clearForActivity(act);
         }
         PageState st = sStates.remove(fragment);
-        if (st != null && st.renderer != null) {
+        if (st != null) {
+            unregisterHostWatcher(st);
+            if (st.renderer != null) {
+                LoginShellBase shell = (st.renderer instanceof LoginShellBase) ? (LoginShellBase) st.renderer : null;
+                LoginTransitionManager.unregisterActiveShell(fragment, shell);
+                try {
+                    st.renderer.detach();
+                } catch (Throwable ignored) {}
+                st.renderer = null;
+            }
+        }
+    }
+
+    private static void detachIfViewRecreated(Object fragment, PageState st, View newRootView) {
+        if (st == null || st.renderer == null) return;
+        View oldView = (st.rootViewRef != null) ? st.rootViewRef.get() : null;
+        if (oldView != newRootView) {
             LoginShellBase shell = (st.renderer instanceof LoginShellBase) ? (LoginShellBase) st.renderer : null;
             LoginTransitionManager.unregisterActiveShell(fragment, shell);
             try {
@@ -145,6 +167,8 @@ public final class LoginUiController {
 
         Activity activity = resolveFragmentActivity(fragment);
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+
+        ensureHostWatcher(fragment, st, activity);
 
         Context ctx = rootView.getContext();
         int curVer = ThemeManager.getVersion();
@@ -205,6 +229,69 @@ public final class LoginUiController {
         }
     }
 
+    private static void ensureHostWatcher(Object fragment, PageState st, Activity activity) {
+        if (st.hostLifecycleCb != null || activity == null) return;
+        Application app = activity.getApplication();
+        if (app == null) return;
+
+        final WeakReference<Object> fragRef = new WeakReference<>(fragment);
+        final WeakReference<Activity> actRef = new WeakReference<>(activity);
+        st.activityRef = actRef;
+
+        Application.ActivityLifecycleCallbacks cb = new Application.ActivityLifecycleCallbacks() {
+            @Override public void onActivityCreated(Activity a, Bundle b) {}
+            @Override public void onActivityStarted(Activity a) {}
+            @Override
+            public void onActivityResumed(Activity a) {
+                if (a != actRef.get()) return;
+                Object frag = fragRef.get();
+                if (frag == null) {
+                    unregisterHostWatcher(st);
+                    return;
+                }
+                PageState cur = sStates.get(frag);
+                if (cur != null) {
+                    syncPage(frag, cur, false);
+                }
+            }
+
+            @Override
+            public void onActivityPaused(Activity a) {
+                if (a != actRef.get()) return;
+                Object frag = fragRef.get();
+                if (frag != null) onPause(frag);
+            }
+
+            @Override public void onActivityStopped(Activity a) {}
+            @Override public void onActivitySaveInstanceState(Activity a, Bundle outState) {}
+            @Override
+            public void onActivityDestroyed(Activity a) {
+                if (a != actRef.get()) return;
+                Object frag = fragRef.get();
+                if (frag != null) {
+                    onDestroy(frag);
+                } else {
+                    unregisterHostWatcher(st);
+                }
+            }
+        };
+        st.hostLifecycleCb = cb;
+        app.registerActivityLifecycleCallbacks(cb);
+    }
+
+    private static void unregisterHostWatcher(PageState st) {
+        if (st == null || st.hostLifecycleCb == null) return;
+        Activity act = (st.activityRef != null) ? st.activityRef.get() : null;
+        Application app = (act != null) ? act.getApplication() : null;
+        if (app != null) {
+            try {
+                app.unregisterActivityLifecycleCallbacks(st.hostLifecycleCb);
+            } catch (Throwable ignored) {}
+        }
+        st.hostLifecycleCb = null;
+        st.activityRef = null;
+    }
+
     private static PageState getOrCreateState(Object fragment) {
         PageState st = sStates.get(fragment);
         if (st == null) {
@@ -216,16 +303,24 @@ public final class LoginUiController {
 
     private static boolean isSupportedFragment(Object fragment) {
         String name = fragment.getClass().getName();
-        return name.endsWith(".AccountLoginFragment")
+        return name.endsWith(".LoginRegisterGuideFragment")
+                || name.endsWith(".AccountLoginFragment")
                 || name.endsWith(".ReLoginFragment")
                 || name.endsWith(".PhoneNumLoginFragment")
                 || name.endsWith(".GatewayLoginFragment")
                 || name.endsWith(".RegisterPhoneNumFragment")
-                || name.endsWith(".GatewayRegisterFragment");
+                || name.endsWith(".GatewayRegisterFragment")
+                || name.endsWith(".RegisterNickAndPwdFragment")
+                || name.endsWith(".RegisterFailedFragment")
+                || name.endsWith(".SmsVerifyFirstPageFragment")
+                || name.endsWith(".SmsVerifySecondPageFragment");
     }
 
     private static LoginRenderer createRenderer(Object fragment) {
         String name = fragment.getClass().getName();
+        if (name.endsWith(".LoginRegisterGuideFragment")) {
+            return new LoginRegisterGuideRenderer();
+        }
         if (name.endsWith(".AccountLoginFragment")) {
             return new AccountLoginRenderer();
         }
@@ -243,6 +338,18 @@ public final class LoginUiController {
         }
         if (name.endsWith(".GatewayRegisterFragment")) {
             return new GatewayRegisterRenderer();
+        }
+        if (name.endsWith(".RegisterNickAndPwdFragment")) {
+            return new RegisterNickAndPwdRenderer();
+        }
+        if (name.endsWith(".RegisterFailedFragment")) {
+            return new RegisterFailedRenderer();
+        }
+        if (name.endsWith(".SmsVerifyFirstPageFragment")) {
+            return new SmsVerifyFirstPageRenderer();
+        }
+        if (name.endsWith(".SmsVerifySecondPageFragment")) {
+            return new SmsVerifySecondPageRenderer();
         }
         return null;
     }

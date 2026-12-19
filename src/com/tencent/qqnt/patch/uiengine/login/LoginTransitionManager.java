@@ -45,17 +45,23 @@ public final class LoginTransitionManager {
     private static final String EXTRA_LOGIN_FRAGMENT_TYPE = "loginFragmentType";
     private static final String LOGIN_ACTIVITY_CLASS = "com.tencent.mobileqq.activity.LoginActivity";
     private static final String LOGIN_PUBLIC_ACTIVITY_CLASS = "com.tencent.mobileqq.activity.LoginPublicFragmentActivity";
+    private static final String REGISTER_SEND_UP_SMS_CLASS = "com.tencent.mobileqq.activity.RegisterSendUpSms";
 
     private static final long SNAPSHOT_TTL_MS = 1800L;
     private static final long CLEAR_STACK_GUARD_MS = 1500L;
 
     private static final Set<String> SUPPORTED_FRAGMENTS = new HashSet<>(Arrays.asList(
+            "com.tencent.mobileqq.login.fragment.LoginRegisterGuideFragment",
             "com.tencent.mobileqq.login.fragment.AccountLoginFragment",
             "com.tencent.mobileqq.login.fragment.PhoneNumLoginFragment",
             "com.tencent.mobileqq.login.fragment.GatewayLoginFragment",
             "com.tencent.mobileqq.login.relogin.fragment.ReLoginFragment",
             "com.tencent.mobileqq.register.fragment.RegisterPhoneNumFragment",
-            "com.tencent.mobileqq.register.fragment.GatewayRegisterFragment"
+            "com.tencent.mobileqq.register.fragment.GatewayRegisterFragment",
+            "com.tencent.mobileqq.register.fragment.RegisterNickAndPwdFragment",
+            "com.tencent.mobileqq.register.fragment.RegisterFailedFragment",
+            "com.tencent.mobileqq.loginregister.sms.fragment.SmsVerifyFirstPageFragment",
+            "com.tencent.mobileqq.loginregister.sms.fragment.SmsVerifySecondPageFragment"
     ));
 
     static final class Snapshot {
@@ -451,7 +457,9 @@ public final class LoginTransitionManager {
     private static boolean isLoginHostActivity(Activity activity) {
         if (activity == null) return false;
         String cls = activity.getClass().getName();
-        return LOGIN_PUBLIC_ACTIVITY_CLASS.equals(cls) || LOGIN_ACTIVITY_CLASS.equals(cls);
+        return LOGIN_PUBLIC_ACTIVITY_CLASS.equals(cls)
+                || LOGIN_ACTIVITY_CLASS.equals(cls)
+                || REGISTER_SEND_UP_SMS_CLASS.equals(cls);
     }
 
     private static boolean isSupportedTargetIntent(Intent intent) {
@@ -461,9 +469,15 @@ public final class LoginTransitionManager {
             return true;
         }
         ComponentName cn = intent.getComponent();
-        if (cn != null && LOGIN_ACTIVITY_CLASS.equals(cn.getClassName())) {
-            int type = intent.getIntExtra(EXTRA_LOGIN_FRAGMENT_TYPE, 0);
-            return type == 3 || type == 4 || type == 5 || type == 6;
+        if (cn != null) {
+            String targetName = cn.getClassName();
+            if (REGISTER_SEND_UP_SMS_CLASS.equals(targetName)) {
+                return true;
+            }
+            if (LOGIN_ACTIVITY_CLASS.equals(targetName)) {
+                int type = intent.getIntExtra(EXTRA_LOGIN_FRAGMENT_TYPE, 0);
+                return type == 1 || type == 3 || type == 4 || type == 5 || type == 6;
+            }
         }
         return false;
     }
