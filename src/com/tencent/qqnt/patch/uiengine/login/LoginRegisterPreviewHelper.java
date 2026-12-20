@@ -1,27 +1,26 @@
 package com.tencent.qqnt.patch.uiengine.login;
 
 import android.app.Activity;
-import android.content.Intent;
-import android.os.Bundle;
 import android.app.Dialog;
 import android.content.DialogInterface;
+import android.content.Intent;
+import android.os.Bundle;
 import android.view.View;
-
-import java.lang.reflect.Constructor;
-import java.lang.reflect.Proxy;
-import java.util.HashMap;
-import java.util.Map;
 
 import com.tencent.qqnt.patch.modules.misc.CustomUiModule;
 import com.tencent.qqnt.patch.ui.SettingDialogBuilder;
 import com.tencent.qqnt.patch.util.PLog;
 import com.tencent.qqnt.patch.util.ToastHelper;
 
+import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.lang.reflect.Proxy;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 登录/注册界面预览调试入口（无需退出当前账号或走真实注册流程即可直达各页面核对 UI）。
@@ -43,6 +42,11 @@ public final class LoginRegisterPreviewHelper {
     private static final String FRAG_REG_NICK_PWD = "com.tencent.mobileqq.register.fragment.RegisterNickAndPwdFragment";
     private static final String FRAG_REG_FAILED = "com.tencent.mobileqq.register.fragment.RegisterFailedFragment";
 
+    private static final String[] SELECT_ACCOUNT_DIALOG_CANDIDATES = new String[]{
+            "com.tencent.mobileqq.widget.dd",
+            "com.tencent.mobileqq.widget.cu"
+    };
+
     private LoginRegisterPreviewHelper() {}
 
     public static void showPreviewChooser(Activity activity) {
@@ -58,7 +62,7 @@ public final class LoginRegisterPreviewHelper {
         cards.add(new SettingDialogBuilder.OptionCard("7. 上行短信发送页", "RegisterSendUpSms Activity"));
         cards.add(new SettingDialogBuilder.OptionCard("8. 设头像/昵称/密码页", "RegisterNickAndPwdFragment"));
         cards.add(new SettingDialogBuilder.OptionCard("9. 注册失败页", "RegisterFailedFragment"));
-        cards.add(new SettingDialogBuilder.OptionCard("10. 多账号选择弹窗", "widget/cu 短信/一键登录多号"));
+        cards.add(new SettingDialogBuilder.OptionCard("10. 多账号选择弹窗", "widget/dd(cu) 短信/一键登录多号"));
         cards.add(new SettingDialogBuilder.OptionCard("11. 全局确认弹窗", "QQCustomDialog 双按钮模式"));
         cards.add(new SettingDialogBuilder.OptionCard("12. 全局列表弹窗", "QQCustomDialog setItems 列表模式"));
 
@@ -216,7 +220,7 @@ public final class LoginRegisterPreviewHelper {
         intent.putExtra("public_fragment_class", fragClassName);
         activity.startActivity(intent);
     }
-    
+
     private static void launchSelectAccountDialogPreview(Activity activity) throws Exception {
         ClassLoader cl = activity.getClassLoader();
         Class<?> accClz = Class.forName("com.tencent.mobileqq.bean.AccountInfo", false, cl);
@@ -237,18 +241,35 @@ public final class LoginRegisterPreviewHelper {
         params.put("key_unbind_account_tip_view_on_click_listener",
                 (View.OnClickListener) v -> ToastHelper.show(activity, "预览模式：解绑说明"));
 
-        Class<?> listenerClz = Class.forName("com.tencent.mobileqq.widget.cu$b", false, cl);
+        Class<?> listenerClz = null;
+        Constructor<?> dlgCtor = null;
+        for (String cand : SELECT_ACCOUNT_DIALOG_CANDIDATES) {
+            try {
+                Class<?> dc = Class.forName(cand, false, cl);
+                Class<?> lc = Class.forName(cand + "$b", false, cl);
+                dlgCtor = dc.getConstructor(android.content.Context.class, Map.class, lc);
+                listenerClz = lc;
+                break;
+            } catch (Throwable ignored) {}
+        }
+        if (listenerClz == null || dlgCtor == null) {
+            throw new ClassNotFoundException("未找到多账号选择弹窗类 (dd / cu)");
+        }
+
         final Dialog[] holder = new Dialog[1];
         Object listener = Proxy.newProxyInstance(cl, new Class<?>[]{listenerClz}, (p, method, args) -> {
-            if ("a".equals(method.getName())) {
-                ToastHelper.show(activity, "预览模式：已选择账号");
-                if (holder[0] != null && holder[0].isShowing()) holder[0].dismiss();
+            if (method.getDeclaringClass() == Object.class) {
+                String mn = method.getName();
+                if ("hashCode".equals(mn)) return System.identityHashCode(p);
+                if ("equals".equals(mn)) return args != null && args.length == 1 && p == args[0];
+                if ("toString".equals(mn)) return "ZzzSelectAccListenerProxy";
+                return null;
             }
+            ToastHelper.show(activity, "预览模式：已选择账号");
+            if (holder[0] != null && holder[0].isShowing()) holder[0].dismiss();
             return null;
         });
 
-        Class<?> dlgClz = Class.forName("com.tencent.mobileqq.widget.cu", false, cl);
-        Constructor<?> dlgCtor = dlgClz.getConstructor(android.content.Context.class, Map.class, listenerClz);
         Dialog dialog = (Dialog) dlgCtor.newInstance(activity, params, listener);
         holder[0] = dialog;
         dialog.show();

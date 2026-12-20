@@ -39,6 +39,7 @@ _SIG_ON_DESTROY = "onDestroy()V"
 _SIG_ON_DESTROY_VIEW = "onDestroyView()V"
 _SIG_ON_DETACH = "onDetach()V"
 _SIG_ON_POST_THEME = "onPostThemeChanged()V"
+_LOGIN_HELP_CLS = "Lcom/tencent/mobileqq/login/help/LoginHelpFragment;"
 
 _SIG_LOGIN_ACT_BACK = "onBackEvent()Z"
 _SIG_LOGIN_ACT_NEW_INTENT = "doOnNewIntent(Landroid/content/Intent;)V"
@@ -51,6 +52,10 @@ _SIG_CLOSE_ANIM = "activityCloseAnimation()V"
 
 _SIG_COUNTRY_ON_CREATE = "doOnCreate(Landroid/os/Bundle;)Z"
 _SIG_COUNTRY_GET_VIEW = "getView(ILandroid/view/View;Landroid/view/ViewGroup;)Landroid/view/View;"
+
+_ACTION_SHEET_CLS = "Lcom/tencent/widget/ActionSheet;"
+_SIG_ACTION_SHEET_PREPARE = "prepareContentViews()V"
+_SIG_ACTION_SHEET_SHOW = "show(ZI)V"
 
 _SIG_UPSMS_ATTACH = "R1(Landroid/view/View;)V"
 _SIG_UPSMS_RESUME = "doOnResume()V"
@@ -150,6 +155,8 @@ def build_custom_ui_rules(dex_data_dict):
     select_acc_dlg_cls = None
     select_acc_dlg_sigs = set()
     custom_dlg_sigs = set()
+    login_help_sigs = set()
+    action_sheet_sigs = set()
 
     found_base = False
     found_reg_base = False
@@ -169,6 +176,8 @@ def build_custom_ui_rules(dex_data_dict):
     found_country_adapter = False
     found_select_acc_dlg = False
     found_custom_dlg = False
+    found_login_help = False
+    found_action_sheet = False
 
     for _, dex_bytes in dex_data_dict.items():
         need_base = (not found_base) and (b"BaseLoginFragment" in dex_bytes)
@@ -188,11 +197,13 @@ def build_custom_ui_rules(dex_data_dict):
         need_country = (not (found_country_act and found_country_adapter)) and (b"NewStyleCountryActivity" in dex_bytes)
         need_select_acc_dlg = (not found_select_acc_dlg) and (b"key_unbind_account_list" in dex_bytes)
         need_custom_dlg = (not found_custom_dlg) and (b"QQCustomDialog" in dex_bytes)
-
+        need_login_help = (not found_login_help) and (b"LoginHelpFragment" in dex_bytes)
+        need_action_sheet = (not found_action_sheet) and (b"ActionSheet" in dex_bytes)
+        
         if not (need_base or need_reg_base or need_reg_phone or need_gateway_reg
                 or need_reg_nick_pwd or need_reg_failed or need_sms_first or need_sms_second
                 or need_up_sms or need_half_dialog or need_avatar_dialog or need_login_act
-                or need_qbase or need_frag_mgr or need_country or need_select_acc_dlg or need_custom_dlg):
+                or need_qbase or need_frag_mgr or need_country or need_select_acc_dlg or need_custom_dlg or need_login_help or need_action_sheet):
             continue
 
         p = FastDexParser(dex_bytes)
@@ -341,12 +352,25 @@ def build_custom_ui_rules(dex_data_dict):
             if c_idx != -1:
                 custom_dlg_sigs = _collect_methods(p, c_idx)
                 found_custom_dlg = True
+                
+        if need_login_help:
+            c_idx = p.find_class_index(_LOGIN_HELP_CLS)
+            if c_idx != -1:
+                login_help_sigs = _collect_methods(p, c_idx)
+                found_login_help = True
+              
+        if need_action_sheet:
+           c_idx = p.find_class_index(_ACTION_SHEET_CLS)
+           if c_idx != -1:
+               action_sheet_sigs = _collect_methods(p, c_idx)
+               found_action_sheet = True
 
         if (found_base and found_reg_base and found_reg_phone and found_gateway_reg
                 and found_reg_nick_pwd and found_reg_failed and found_sms_first
                 and found_sms_second and found_up_sms and found_half_dialog
                 and found_avatar_dialog and found_login_act and found_qbase
-                and found_frag_mgr and found_country_act and found_country_adapter and found_select_acc_dlg and found_custom_dlg):
+                and found_frag_mgr and found_country_act and found_country_adapter
+                and found_select_acc_dlg and found_custom_dlg and found_login_help and found_action_sheet):
             break
 
     if not base_cls:
@@ -645,6 +669,41 @@ def build_custom_ui_rules(dex_data_dict):
                 "    return-void"
             ),
         })
+        
+    # 3.6 LoginHelpFragment (账号问题帮助页，仅 9.3.85+ 存在)
+    if _SIG_ON_CREATE_VIEW in login_help_sigs:
+        rules.append({
+            "name": f"自定义账号问题帮助页挂载 ({_LOGIN_HELP_CLS}->onCreateView)",
+            "target_class": _LOGIN_HELP_CLS,
+            "target_method": _SIG_ON_CREATE_VIEW,
+            "type": "REGEX_REPLACE",
+            "regex": _CREATE_VIEW_REGEX,
+            "smali": _CREATE_VIEW_SMALI,
+        })
+
+    if _SIG_ON_RESUME in login_help_sigs:
+        rules.append({
+            "name": f"自定义账号问题帮助页恢复 ({_LOGIN_HELP_CLS}->onResume)",
+            "target_class": _LOGIN_HELP_CLS,
+            "target_method": _SIG_ON_RESUME,
+            "type": "REGEX_REPLACE",
+            "regex": r"return-void(?=\s*(?:\.end\s+method|$))",
+            "smali": (
+                f"    invoke-static/range {{p0 .. p0}}, {_MODULE_CLS}->onLoginFragmentResume(Ljava/lang/Object;)V\n"
+                "    return-void"
+            ),
+        })
+
+    if _SIG_ON_DESTROY_VIEW in login_help_sigs:
+        rules.append({
+            "name": f"自定义账号问题帮助页销毁 ({_LOGIN_HELP_CLS}->onDestroyView)",
+            "target_class": _LOGIN_HELP_CLS,
+            "target_method": _SIG_ON_DESTROY_VIEW,
+            "type": "INSERT_BEFORE",
+            "smali": f"""
+    invoke-static/range {{p0 .. p0}}, {_MODULE_CLS}->onLoginFragmentDestroy(Ljava/lang/Object;)V
+""",
+        })
 
     # 4. LoginHalfScreenDialog (帮助/更多登录/切换账号弹窗)
     if _SIG_ON_CREATE_DIALOG in half_dialog_sigs:
@@ -701,6 +760,33 @@ def build_custom_ui_rules(dex_data_dict):
                 r"    \1"
             ),
         })
+        
+    # 4.4 全局 ActionSheet (含注册头像相册/拍照弹窗)
+    if _SIG_ACTION_SHEET_PREPARE in action_sheet_sigs:
+         rules.append({
+             "name": f"自定义 ActionSheet 内容构建 ({_ACTION_SHEET_CLS}->prepareContentViews)",
+             "target_class": _ACTION_SHEET_CLS,
+             "target_method": _SIG_ACTION_SHEET_PREPARE,
+             "type": "REGEX_REPLACE",
+             "regex": r"return-void(?=\s*(?:\.end\s+method|$))",
+             "smali": (
+                 f"    invoke-static/range {{p0 .. p0}}, {_MODULE_CLS}->onActionSheetPrepared(Ljava/lang/Object;)V\n"
+                 "    return-void"
+             ),
+         })
+
+    if _SIG_ACTION_SHEET_SHOW in action_sheet_sigs:
+         rules.append({
+             "name": f"自定义 ActionSheet 显示同步 ({_ACTION_SHEET_CLS}->show)",
+             "target_class": _ACTION_SHEET_CLS,
+             "target_method": _SIG_ACTION_SHEET_SHOW,
+             "type": "REGEX_REPLACE",
+             "regex": r"return-void(?=\s*(?:\.end\s+method|$))",
+             "smali": (
+                 f"    invoke-static/range {{p0 .. p0}}, {_MODULE_CLS}->onActionSheetPrepared(Ljava/lang/Object;)V\n"
+                 "    return-void"
+             ),
+         })
 
     # 5. LoginActivity 原位返回栈拦截与外部新意图复位
     if _SIG_LOGIN_ACT_BACK in login_act_sigs:

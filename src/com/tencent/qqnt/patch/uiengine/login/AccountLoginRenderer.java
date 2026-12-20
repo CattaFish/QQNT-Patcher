@@ -53,7 +53,7 @@ final class AccountLoginRenderer extends LoginShellBase {
     private View mNativeBottomActions;
     private View mNativeForgotTv;
     private View mNativeBackBtn;
-    private TextView mNativeTopRightTv;
+    private View mNativeTopRightView;
 
     private final Handler mUiHandler = new Handler(Looper.getMainLooper());
     private final AtomicInteger mAvatarReqSeq = new AtomicInteger(0);
@@ -123,7 +123,7 @@ final class AccountLoginRenderer extends LoginShellBase {
         mNativeBackBtn = LoginViewFinder.findBackButton(
                 root, FALLBACK_BACK_BTN,
                 mNativeDropdownView, mNativePwdRow, mNativePrivacyRow, mNativeLoginBtn, mNativeBottomActions);
-        mNativeTopRightTv = LoginViewFinder.findTopRightAction(
+        mNativeTopRightView = LoginViewFinder.findTopRightAction(
                 root, mNativeBackBtn, FALLBACK_TOP_RIGHT_TV,
                 mNativeDropdownView, mNativePwdRow, mNativePrivacyRow, mNativeLoginBtn, mNativeBottomActions, mNativeForgotTv);
         return true;
@@ -132,7 +132,7 @@ final class AccountLoginRenderer extends LoginShellBase {
     @Override protected View getNativeLoginButton() { return mNativeLoginBtn; }
     @Override protected View getNativeBottomActions() { return mNativeBottomActions; }
     @Override protected View getNativeBackButton() { return mNativeBackBtn; }
-    @Override protected TextView getNativeTopRightAction() { return mNativeTopRightTv; }
+    @Override protected View getNativeTopRightAction() { return mNativeTopRightView; }
 
     @Override
     protected View buildHeaderView(Context ctx, UiTheme theme) {

@@ -39,6 +39,7 @@ abstract class LoginShellBase implements LoginUiController.LoginRenderer {
     private final LoginTopBarBuilder mTopBarBuilder = new LoginTopBarBuilder();
     private final LoginShellLayoutHelper mLayoutHelper = new LoginShellLayoutHelper();
     private final LoginTransitionAnimator mTransitionAnimator = new LoginTransitionAnimator();
+    protected void onEnterSnapshotSkipped(LoginTransitionManager.Snapshot snap) {}
 
     protected Activity mActivity;
     protected ViewGroup mRootView;
@@ -83,7 +84,7 @@ abstract class LoginShellBase implements LoginUiController.LoginRenderer {
     protected abstract View getNativeLoginButton();
     protected abstract View getNativeBottomActions();
     protected View getNativeBackButton() { return null; }
-    protected TextView getNativeTopRightAction() { return null; }
+    protected View getNativeTopRightAction() { return null; }
     protected View buildHeaderView(Context ctx, UiTheme theme) { return null; }
     protected abstract void populateCard(Context ctx, LinearLayout card, UiTheme theme);
     protected abstract void onApplyChildTheme(Context ctx, UiTheme theme);
@@ -93,6 +94,14 @@ abstract class LoginShellBase implements LoginUiController.LoginRenderer {
 
     protected boolean useRoundActionButton() {
         return true;
+    }
+
+    protected boolean allowEnterTransition() {
+        return true;
+    }
+
+    protected boolean centerVerticallyInLandscape() {
+        return false;
     }
 
     protected float getCardGlassTintScale() {
@@ -149,6 +158,12 @@ abstract class LoginShellBase implements LoginUiController.LoginRenderer {
         }
 
         try {
+            // 必须在 setupRootContainer() 隐藏根视图直接子节点之前快照顶栏按钮可见性
+            final View nativeBack = getNativeBackButton();
+            final boolean nativeBackWasVisible = (nativeBack != null && nativeBack.getVisibility() == View.VISIBLE);
+            final View nativeRight = getNativeTopRightAction();
+            final boolean nativeRightWasVisible = (nativeRight != null && nativeRight.getVisibility() == View.VISIBLE);
+
             setupRootContainer();
 
             Context ctx = mRootView.getContext();
@@ -263,7 +278,11 @@ abstract class LoginShellBase implements LoginUiController.LoginRenderer {
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
             boolean forceShowBack = LoginInPlaceRouter.hasInPlaceBackStack(activity);
-            View topBar = mTopBarBuilder.build(ctx, activity, statusH, getNativeBackButton(), getNativeTopRightAction(), forceShowBack);
+            View topBar = mTopBarBuilder.build(
+                    ctx, activity, statusH,
+                    nativeBack, nativeBackWasVisible,
+                    nativeRight, nativeRightWasVisible,
+                    forceShowBack);
             if (topBar != null) {
                 mShellRoot.addView(topBar);
             }
@@ -276,7 +295,7 @@ abstract class LoginShellBase implements LoginUiController.LoginRenderer {
                 int h = b - t;
                 if (w > 0 && h > 0) {
                     mLayoutHelper.update(
-                            ctx, w, h, statusH, navH, mTransitionAnimator.isRunning(), mCurrentTheme,
+                            ctx, w, h, statusH, navH, mTransitionAnimator.isRunning(), centerVerticallyInLandscape(), mCurrentTheme,
                             mPageColumn, mTopSpacer, mHeaderView, mCardContainer,
                             mRoundBtn, mBottomSpacer, mBottomBar, mCustomBottomView
                     );
@@ -300,18 +319,20 @@ abstract class LoginShellBase implements LoginUiController.LoginRenderer {
             mJustAttached = true;
             applyTheme(theme);
             mLayoutHelper.update(
-                    ctx, initW, initH, statusH, navH, false, mCurrentTheme,
+                    ctx, initW, initH, statusH, navH, false, centerVerticallyInLandscape(), mCurrentTheme,
                     mPageColumn, mTopSpacer, mHeaderView, mCardContainer,
                     mRoundBtn, mBottomSpacer, mBottomBar, mCustomBottomView
             );
             applySystemBars(activity, theme);
 
-            if (forwardSnap != null) {
+            if (forwardSnap != null && allowEnterTransition()) {
                 mTransitionAnimator.play(
                         forwardSnap, mLayoutHelper.getLastMeasuredCardH(),
                         mShellRoot, mCardContainer, mHeaderView, mTopBarBuilder,
                         mBottomBar, mCustomBottomView, mAnimatorCallback
                 );
+            } else if (forwardSnap != null) {
+                onEnterSnapshotSkipped(forwardSnap);
             }
             return true;
         } catch (Throwable t) {

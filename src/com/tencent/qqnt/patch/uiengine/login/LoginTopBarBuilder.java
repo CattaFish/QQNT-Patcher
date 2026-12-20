@@ -23,7 +23,7 @@ import com.tencent.qqnt.patch.util.PLog;
 
 /**
  * 登录与注册页共享顶部栏构建器：
- * 左侧 40dp 液态玻璃返回圆键（支持原位栈深强制展示） + 右侧可选辅助胶囊按钮。
+ * 左侧 40dp 液态玻璃返回圆键（支持原位栈深强制展示） + 右侧可选辅助胶囊按钮（兼容旧 TextView 与新版 LoginNavHelpButton 及红点）。
  */
 final class LoginTopBarBuilder {
 
@@ -32,21 +32,30 @@ final class LoginTopBarBuilder {
     private FrameLayout mBackCircleBtn;
     private ImageView mBackCustomIv;
     private GlassIcons.BackChevronView mBackIconView;
+
+    private FrameLayout mTopRightHost;
     private TextView mTopRightGlassBtn;
+    private View mTopRightRedDot;
+    private View mNativeRightBadge;
 
     View build(
             Context ctx,
             Activity activity,
             int statusH,
             final View nativeBack,
-            final TextView nativeRight,
+            final boolean nativeBackVisible,
+            final View nativeRight,
+            final boolean nativeRightVisible,
             boolean forceShowBack
     ) {
-        final boolean nativeBackVisible = (nativeBack != null && nativeBack.getVisibility() == View.VISIBLE);
         boolean showBack = nativeBackVisible || forceShowBack;
-        String rightLabel = (nativeRight != null && nativeRight.getVisibility() == View.VISIBLE && nativeRight.getText() != null)
-                ? nativeRight.getText().toString().trim()
+        String rightLabel = nativeRightVisible
+                ? LoginViewFinder.extractActionLabelAnyVisibility(nativeRight)
                 : "";
+        if (rightLabel.isEmpty() && nativeRightVisible && nativeRight != null
+                && nativeRight.getClass().getName().endsWith("LoginNavHelpButton")) {
+            rightLabel = "帮助";
+        }
         boolean showRight = !rightLabel.isEmpty();
 
         if (!showBack && !showRight) {
@@ -95,6 +104,9 @@ final class LoginTopBarBuilder {
         }
 
         if (showRight) {
+            mTopRightHost = new FrameLayout(ctx);
+            UiDsl.disableClipping(mTopRightHost);
+
             mTopRightGlassBtn = new TextView(ctx);
             mTopRightGlassBtn.setText(rightLabel);
             mTopRightGlassBtn.setTextSize(12.5f);
@@ -103,10 +115,28 @@ final class LoginTopBarBuilder {
             mTopRightGlassBtn.setGravity(Gravity.CENTER);
             int ph = UiDsl.dp(ctx, 14f);
             mTopRightGlassBtn.setPadding(ph, 0, ph, 0);
-            PressMotion.attach(mTopRightGlassBtn, PressMotion.SCALE_PILL);
-            mTopRightGlassBtn.setOnClickListener(v -> {
+            mTopRightHost.addView(mTopRightGlassBtn, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+            mNativeRightBadge = LoginViewFinder.findViewByTypeSuffix(nativeRight, "QUIBadge");
+            if (mNativeRightBadge != null) {
+                int dotSize = UiDsl.dp(ctx, 7f);
+                mTopRightRedDot = new View(ctx);
+                FrameLayout.LayoutParams dotLp = new FrameLayout.LayoutParams(dotSize, dotSize);
+                dotLp.gravity = Gravity.TOP | Gravity.END;
+                dotLp.topMargin = UiDsl.dp(ctx, 1f);
+                dotLp.rightMargin = UiDsl.dp(ctx, 1f);
+                mTopRightHost.addView(mTopRightRedDot, dotLp);
+                syncRedDotVisibility();
+            }
+
+            PressMotion.attach(mTopRightHost, PressMotion.SCALE_PILL);
+            mTopRightHost.setOnClickListener(v -> {
                 try {
                     nativeRight.performClick();
+                    if (mTopRightRedDot != null) {
+                        mTopRightHost.post(this::syncRedDotVisibility);
+                    }
                 } catch (Throwable t) {
                     PLog.e(TAG, "顶部右侧辅助按钮透传异常", t);
                     if (t instanceof Error) throw (Error) t;
@@ -116,7 +146,7 @@ final class LoginTopBarBuilder {
             FrameLayout.LayoutParams rlp = new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, UiDsl.dp(ctx, 36f));
             rlp.gravity = Gravity.END | Gravity.CENTER_VERTICAL;
-            bar.addView(mTopRightGlassBtn, rlp);
+            bar.addView(mTopRightHost, rlp);
         }
 
         FrameLayout.LayoutParams barLp = new FrameLayout.LayoutParams(
@@ -131,7 +161,10 @@ final class LoginTopBarBuilder {
     }
 
     String getTopRightLabel() {
-        if (mTopRightGlassBtn == null || mTopRightGlassBtn.getVisibility() != View.VISIBLE) return "";
+        if (mTopRightHost == null || mTopRightHost.getVisibility() != View.VISIBLE
+                || mTopRightGlassBtn == null) {
+            return "";
+        }
         CharSequence cs = mTopRightGlassBtn.getText();
         return cs != null ? cs.toString().trim() : "";
     }
@@ -148,11 +181,11 @@ final class LoginTopBarBuilder {
                     .setInterpolator(interp)
                     .start();
         }
-        if (mTopRightGlassBtn != null) {
+        if (mTopRightHost != null) {
             String curLabel = getTopRightLabel();
             if (!TextUtils.equals(prevRightLabel, curLabel)) {
-                mTopRightGlassBtn.setAlpha(0f);
-                mTopRightGlassBtn.animate()
+                mTopRightHost.setAlpha(0f);
+                mTopRightHost.animate()
                         .alpha(1f)
                         .setDuration(durationMs)
                         .setInterpolator(interp)
@@ -166,9 +199,9 @@ final class LoginTopBarBuilder {
             mBackCircleBtn.animate().cancel();
             mBackCircleBtn.setAlpha(1f);
         }
-        if (mTopRightGlassBtn != null) {
-            mTopRightGlassBtn.animate().cancel();
-            mTopRightGlassBtn.setAlpha(1f);
+        if (mTopRightHost != null) {
+            mTopRightHost.animate().cancel();
+            mTopRightHost.setAlpha(1f);
         }
     }
 
@@ -181,10 +214,15 @@ final class LoginTopBarBuilder {
             mTopRightGlassBtn.setBackground(new LiquidGlassDrawable(ctx, backdrop, mTopRightGlassBtn, theme, 999f, false));
             mTopRightGlassBtn.setTextColor(theme.textPrimary);
         }
+        if (mTopRightRedDot != null) {
+            mTopRightRedDot.setBackground(UiDsl.roundedRect(ctx, theme.dangerColor, 999f, 0, 0f));
+            syncRedDotVisibility();
+        }
     }
 
     void invalidate() {
         if (mBackCircleBtn != null) mBackCircleBtn.invalidate();
+        syncRedDotVisibility();
         if (mTopRightGlassBtn != null) mTopRightGlassBtn.invalidate();
     }
 
@@ -193,6 +231,17 @@ final class LoginTopBarBuilder {
         mBackCircleBtn = null;
         mBackCustomIv = null;
         mBackIconView = null;
+        mTopRightHost = null;
         mTopRightGlassBtn = null;
+        mTopRightRedDot = null;
+        mNativeRightBadge = null;
+    }
+
+    private void syncRedDotVisibility() {
+        if (mTopRightRedDot == null || mNativeRightBadge == null) return;
+        int targetVis = (mNativeRightBadge.getVisibility() == View.VISIBLE) ? View.VISIBLE : View.GONE;
+        if (mTopRightRedDot.getVisibility() != targetVis) {
+            mTopRightRedDot.setVisibility(targetVis);
+        }
     }
 }

@@ -14,6 +14,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewParent;
+import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -36,24 +37,28 @@ import com.tencent.qqnt.patch.util.ToastHelper;
 import com.tencent.qqnt.patch.util.UiUtils;
 
 import java.lang.ref.WeakReference;
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 import java.util.WeakHashMap;
 
 /**
- * 注册上行短信验证页 (RegisterSendUpSms Activity) 液态玻璃控制器。
+ * 注册上行短信验证页 (RegisterSendUpSms Activity) 液态玻璃控制器（兼容新旧版本，不强依赖固定资源 ID）。
  */
 public final class RegisterSendUpSmsStyler {
 
     private static final String SHELL_TAG = "zzz_custom_upsms_shell";
 
-    private static final int FALLBACK_BACK_BTN = 0x7f0a0ef6;
-    private static final int FALLBACK_HINT_TV = 0x7f0a86a4;
-    private static final int FALLBACK_SMS_BODY_TV = 0x7f0a8550;
-    private static final int FALLBACK_SMS_PORT_TV = 0x7f0a84b1;
-    private static final int FALLBACK_GO_SMS_BTN = 0x7f0a0deb;
-    private static final int FALLBACK_SENT_BTN = 0x7f0a0ccb;
-    private static final int FALLBACK_STATUS_TV = 0x7f0a7b7b;
+    private static final int[] FALLBACK_BACK_BTNS = new int[]{0x7f0a0f52, 0x7f0a0ef6};
+    private static final int[] FALLBACK_HINT_TVS = new int[]{0x7f0a8ff4, 0x7f0a86a4};
+    private static final int[] FALLBACK_SMS_BODY_TVS = new int[]{0x7f0a8e96, 0x7f0a8550};
+    private static final int[] FALLBACK_SMS_PORT_TVS = new int[]{0x7f0a8de5, 0x7f0a84b1};
+    private static final int[] FALLBACK_GO_SMS_BTNS = new int[]{0x7f0a0e3c, 0x7f0a0deb};
+    private static final int[] FALLBACK_SENT_BTNS = new int[]{0x7f0a0d07, 0x7f0a0ccb};
+    private static final int[] FALLBACK_STATUS_TVS = new int[]{0x7f0a8444, 0x7f0a7b7b};
 
     private static final Map<Activity, RegisterSendUpSmsStyler> sInstances =
             Collections.synchronizedMap(new WeakHashMap<Activity, RegisterSendUpSmsStyler>());
@@ -245,21 +250,183 @@ public final class RegisterSendUpSmsStyler {
     }
 
     private boolean bindNativeViews() {
-        mNativeGoSmsBtn = mActivity.findViewById(FALLBACK_GO_SMS_BTN);
-        mNativeSentBtn = mActivity.findViewById(FALLBACK_SENT_BTN);
+        List<Button> buttons = new ArrayList<>();
+        Class<?> actClz = mActivity.getClass();
+        String upMsg = readStringField(actClz, "L");
+        String upNum = readStringField(actClz, "M");
+        String tips = readStringField(actClz, "N");
+
+        List<String> allStrings = new ArrayList<>();
+        for (Field f : actClz.getDeclaredFields()) {
+            if (Modifier.isStatic(f.getModifiers())) continue;
+            try {
+                f.setAccessible(true);
+                Object val = f.get(mActivity);
+                if (val == null) continue;
+                if (val instanceof Button) {
+                    buttons.add((Button) val);
+                } else if (mNativeStatusTv == null && val instanceof TextView) {
+                    mNativeStatusTv = (TextView) val;
+                } else if (val instanceof String) {
+                    String s = ((String) val).trim();
+                    if (!s.isEmpty()) allStrings.add(s);
+                }
+            } catch (Throwable ignored) {}
+        }
+
+        for (Button btn : buttons) {
+            String txt = LoginViewFinder.extractTextAnyVisibility(btn);
+            if (mNativeSentBtn == null && txt.contains("已")) {
+                mNativeSentBtn = btn;
+            } else if (mNativeGoSmsBtn == null && txt.contains("发")) {
+                mNativeGoSmsBtn = btn;
+            }
+        }
+        if (mNativeGoSmsBtn == null) mNativeGoSmsBtn = findFirstByIds(FALLBACK_GO_SMS_BTNS, Button.class);
+        if (mNativeSentBtn == null) mNativeSentBtn = findFirstByIds(FALLBACK_SENT_BTNS, Button.class);
         if (mNativeGoSmsBtn == null || mNativeSentBtn == null) return false;
 
-        mNativeBackBtn = mActivity.findViewById(FALLBACK_BACK_BTN);
+        if (mNativeStatusTv == null) {
+            mNativeStatusTv = findFirstByIds(FALLBACK_STATUS_TVS, TextView.class);
+        }
 
-        View hintV = mActivity.findViewById(FALLBACK_HINT_TV);
-        if (hintV instanceof TextView) mNativeHintTv = (TextView) hintV;
-        View bodyV = mActivity.findViewById(FALLBACK_SMS_BODY_TV);
-        if (bodyV instanceof TextView) mNativeSmsBodyTv = (TextView) bodyV;
-        View portV = mActivity.findViewById(FALLBACK_SMS_PORT_TV);
-        if (portV instanceof TextView) mNativeSmsPortTv = (TextView) portV;
-        View statusV = mActivity.findViewById(FALLBACK_STATUS_TV);
-        if (statusV instanceof TextView) mNativeStatusTv = (TextView) statusV;
+        List<TextView> plainTexts = new ArrayList<>();
+        collectPlainTextViews(mRootContent, plainTexts);
 
+        String upMsgCompact = stripSpaces(upMsg);
+        String upNumCompact = stripSpaces(upNum);
+        String tipsTrim = tips.trim();
+
+        for (TextView tv : plainTexts) {
+            String txt = LoginViewFinder.extractTextAnyVisibility(tv);
+            String compact = stripSpaces(txt);
+            if (compact.isEmpty()) continue;
+
+            if (mNativeSmsPortTv == null && !upNumCompact.isEmpty() && upNumCompact.equals(compact)) {
+                mNativeSmsPortTv = tv;
+            } else if (mNativeSmsBodyTv == null && !upMsgCompact.isEmpty() && upMsgCompact.equals(compact)) {
+                mNativeSmsBodyTv = tv;
+            } else if (mNativeHintTv == null && !tipsTrim.isEmpty() && txt.contains(tipsTrim)) {
+                mNativeHintTv = tv;
+            }
+        }
+
+        if (mNativeSmsBodyTv == null) {
+            mNativeSmsBodyTv = findFirstByIds(FALLBACK_SMS_BODY_TVS, TextView.class);
+        }
+        if (mNativeSmsPortTv == null) {
+            mNativeSmsPortTv = findFirstByIds(FALLBACK_SMS_PORT_TVS, TextView.class);
+        }
+        if (mNativeHintTv == null) {
+            mNativeHintTv = findFirstByIds(FALLBACK_HINT_TVS, TextView.class);
+        }
+
+        if (mNativeSmsPortTv == null) {
+            for (TextView tv : plainTexts) {
+                if (tv == mNativeSmsBodyTv || tv == mNativeHintTv) continue;
+                String compact = stripSpaces(LoginViewFinder.extractTextAnyVisibility(tv));
+                if (!compact.isEmpty() && isAllDigitsOrPlus(compact)) {
+                    for (String s : allStrings) {
+                        if (compact.equals(stripSpaces(s))) {
+                            mNativeSmsPortTv = tv;
+                            break;
+                        }
+                    }
+                }
+                if (mNativeSmsPortTv != null) break;
+            }
+        }
+        if (mNativeSmsBodyTv == null) {
+            for (TextView tv : plainTexts) {
+                if (tv == mNativeSmsPortTv || tv == mNativeHintTv) continue;
+                String txt = LoginViewFinder.extractTextAnyVisibility(tv);
+                String compact = stripSpaces(txt);
+                if (!compact.isEmpty() && !looksLikeHintSentence(txt)) {
+                    for (String s : allStrings) {
+                        if (compact.equals(stripSpaces(s))) {
+                            mNativeSmsBodyTv = tv;
+                            break;
+                        }
+                    }
+                }
+                if (mNativeSmsBodyTv != null) break;
+            }
+        }
+        if (mNativeHintTv == null) {
+            for (TextView tv : plainTexts) {
+                if (tv == mNativeSmsBodyTv || tv == mNativeSmsPortTv || tv == mNativeStatusTv) continue;
+                String txt = LoginViewFinder.extractTextAnyVisibility(tv);
+                if (looksLikeHintSentence(txt)) {
+                    mNativeHintTv = tv;
+                    break;
+                }
+            }
+        }
+
+        for (int id : FALLBACK_BACK_BTNS) {
+            View v = mActivity.findViewById(id);
+            if (v != null && v != mNativeGoSmsBtn && v != mNativeSentBtn && v.hasOnClickListeners()) {
+                mNativeBackBtn = v;
+                break;
+            }
+        }
+        if (mNativeBackBtn == null) {
+            mNativeBackBtn = LoginViewFinder.findBackButton(mRootContent, 0, mNativeGoSmsBtn, mNativeSentBtn);
+        }
+        return true;
+    }
+
+    private String readStringField(Class<?> cls, String name) {
+        try {
+            Field f = cls.getDeclaredField(name);
+            if (f.getType() == String.class) {
+                f.setAccessible(true);
+                Object v = f.get(mActivity);
+                return (v instanceof String) ? ((String) v).trim() : "";
+            }
+        } catch (Throwable ignored) {}
+        return "";
+    }
+
+    private static boolean looksLikeHintSentence(String txt) {
+        if (txt == null) return false;
+        return txt.length() >= 8 && (txt.contains("短信") || txt.contains("验证") || txt.contains("发送") || txt.contains("本机"));
+    }
+
+    private void collectPlainTextViews(View v, List<TextView> out) {
+        if (v == null || v == mNativeGoSmsBtn || v == mNativeSentBtn || v == mNativeStatusTv) return;
+        if (v instanceof TextView && !(v instanceof Button)) {
+            out.add((TextView) v);
+            return;
+        }
+        if (v instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) v;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                collectPlainTextViews(vg.getChildAt(i), out);
+            }
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private <T extends View> T findFirstByIds(int[] ids, Class<T> type) {
+        for (int id : ids) {
+            View v = mActivity.findViewById(id);
+            if (type.isInstance(v)) return (T) v;
+        }
+        return null;
+    }
+
+    private static String stripSpaces(String s) {
+        if (s == null) return "";
+        return s.replaceAll("\\s+", "");
+    }
+
+    private static boolean isAllDigitsOrPlus(String s) {
+        if (s == null || s.isEmpty()) return false;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c != '+' && (c < '0' || c > '9')) return false;
+        }
         return true;
     }
 

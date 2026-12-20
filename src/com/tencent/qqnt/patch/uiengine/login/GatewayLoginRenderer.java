@@ -37,7 +37,7 @@ final class GatewayLoginRenderer extends LoginShellBase {
     private TextView mOtherPhonePillBtn;
 
     private View mNativeBackBtn;
-    private TextView mNativeTopRightTv;
+    private View mNativeTopRightView;
     private TextView mNativeTitleTv;
     private TextView mNativeSubTitleTv;
     private TextView mNativeCountryTv;
@@ -121,7 +121,7 @@ final class GatewayLoginRenderer extends LoginShellBase {
         mNativeBackBtn = LoginViewFinder.findBackButton(
                 root, FALLBACK_BACK_BTN,
                 mNativeQuickLoginBtn, mNativeOtherPhoneBtn, mNativePrivacyRow, mNativeBottomActions);
-        mNativeTopRightTv = LoginViewFinder.findTopRightAction(
+        mNativeTopRightView = LoginViewFinder.findTopRightAction(
                 root, mNativeBackBtn, FALLBACK_TOP_RIGHT_TV,
                 mNativeQuickLoginBtn, mNativeOtherPhoneBtn, mNativePrivacyRow, mNativeBottomActions, mNativeServerHintTv);
         TextView[] titles = LoginViewFinder.findTitlePair(
@@ -136,7 +136,7 @@ final class GatewayLoginRenderer extends LoginShellBase {
     @Override protected View getNativeLoginButton() { return mNativeQuickLoginBtn; }
     @Override protected View getNativeBottomActions() { return mNativeBottomActions; }
     @Override protected View getNativeBackButton() { return mNativeBackBtn; }
-    @Override protected TextView getNativeTopRightAction() { return mNativeTopRightTv; }
+    @Override protected View getNativeTopRightAction() { return mNativeTopRightView; }
 
     @Override
     protected void populateCard(Context ctx, LinearLayout card, UiTheme theme) {

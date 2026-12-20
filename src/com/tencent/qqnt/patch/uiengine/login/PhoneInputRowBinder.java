@@ -19,6 +19,7 @@ import com.tencent.qqnt.patch.uiengine.widget.ViewSnapshot;
 /**
  * 手机号输入行 (N) 独立绑定与几何守护器：
  * - 负责区号选择器 (M/Q/P)、居中手机号框 (R) 与清空键 (l0) 的规范化排版
+ * - 兼容 RelativeLayout (旧版/PhoneNumLoginFragment) 与 LinearLayout (FusionPhoneLoginFragment)
  * - 动态计算左右对称安全内边距，保证输入与提示文字严格居中且不与区号/清空键冲突
  * - 自动抵御原生 nd()/Xd()/Ld()/Sd() 回调导致的边距、字号漂移
  */
@@ -29,6 +30,7 @@ final class PhoneInputRowBinder {
 
     private final ViewSnapshot mSnapshot;
     private final ViewGroup mPhoneRow;
+    private final boolean mIsLinearRow;
     private final LinearLayout mCountryBox;
     private final TextView mCountryCodeTv;
     private final ImageView mCountryArrowIv;
@@ -50,6 +52,7 @@ final class PhoneInputRowBinder {
     ) {
         this.mSnapshot = snapshot;
         this.mPhoneRow = phoneRow;
+        this.mIsLinearRow = (phoneRow instanceof LinearLayout);
         this.mCountryBox = countryBox;
         this.mCountryCodeTv = countryCodeTv;
         this.mCountryArrowIv = countryArrowIv;
@@ -60,6 +63,11 @@ final class PhoneInputRowBinder {
     void bind(Context ctx, Runnable onInputChanged) {
         this.mCtx = ctx;
         this.mActive = true;
+
+        if (mIsLinearRow) {
+            mSnapshot.recordStyleOnly(mPhoneRow);
+            ((LinearLayout) mPhoneRow).setGravity(Gravity.CENTER_VERTICAL);
+        }
 
         styleCountryBox(ctx);
         styleClearButton(ctx);
@@ -116,6 +124,8 @@ final class PhoneInputRowBinder {
                     RelativeLayout.LayoutParams rl = (RelativeLayout.LayoutParams) lp;
                     rl.addRule(RelativeLayout.ALIGN_PARENT_LEFT);
                     rl.addRule(RelativeLayout.CENTER_VERTICAL);
+                } else if (lp instanceof LinearLayout.LayoutParams) {
+                    ((LinearLayout.LayoutParams) lp).gravity = Gravity.CENTER_VERTICAL;
                 }
                 mCountryBox.setLayoutParams(lp);
             }
@@ -154,6 +164,8 @@ final class PhoneInputRowBinder {
                 RelativeLayout.LayoutParams rl = (RelativeLayout.LayoutParams) lp;
                 rl.addRule(RelativeLayout.ALIGN_PARENT_RIGHT);
                 rl.addRule(RelativeLayout.CENTER_VERTICAL);
+            } else if (lp instanceof LinearLayout.LayoutParams) {
+                ((LinearLayout.LayoutParams) lp).gravity = Gravity.CENTER_VERTICAL;
             }
             mClearIv.setLayoutParams(lp);
         }
@@ -170,6 +182,14 @@ final class PhoneInputRowBinder {
             rl.addRule(RelativeLayout.ALIGN_PARENT_LEFT);
             rl.addRule(RelativeLayout.ALIGN_PARENT_RIGHT);
             rl.addRule(RelativeLayout.CENTER_VERTICAL);
+        } else if (lp instanceof LinearLayout.LayoutParams) {
+            LinearLayout.LayoutParams ll = (LinearLayout.LayoutParams) lp;
+            ll.width = 0;
+            ll.height = ViewGroup.LayoutParams.MATCH_PARENT;
+            ll.weight = 1f;
+            ll.gravity = Gravity.CENTER_VERTICAL;
+            ll.setMargins(0, 0, 0, 0);
+            mPhoneEt.setLayoutParams(ll);
         }
     }
 
@@ -216,6 +236,18 @@ final class PhoneInputRowBinder {
             mSnapshot.addCleanup(() -> mCountryBox.removeOnLayoutChangeListener(countryGuard));
         }
 
+        if (mIsLinearRow && mClearIv != null) {
+            final View.OnLayoutChangeListener clearGuard = (v, l, t, r, b, ol, ot, or, ob) -> {
+                if (mActive && (r - l) != (or - ol)) {
+                    mPhoneEt.post(() -> {
+                        if (mActive) enforcePhoneInputGeometry();
+                    });
+                }
+            };
+            mClearIv.addOnLayoutChangeListener(clearGuard);
+            mSnapshot.addCleanup(() -> mClearIv.removeOnLayoutChangeListener(clearGuard));
+        }
+
         if (mCountryCodeTv != null) {
             final View.OnLayoutChangeListener codeGuard = (v, l, t, r, b, ol, ot, or, ob) -> {
                 if (mActive && mCtx != null && mCountryCodeTv.getPaddingLeft() != UiDsl.dp(mCtx, 4f)) {
@@ -230,6 +262,26 @@ final class PhoneInputRowBinder {
     }
 
     private void computeHorizontalPadding(int[] outLR) {
+        if (mIsLinearRow) {
+            int leftW = measureWidthWithMargins(mCountryBox, 0);
+            int rightW = (mClearIv != null && mClearIv.getVisibility() != View.GONE)
+                    ? measureWidthWithMargins(mClearIv, UiDsl.dp(mCtx, 38f))
+                    : 0;
+            int diff = leftW - rightW;
+            int padL = diff < 0 ? -diff : 0;
+            int padR = diff > 0 ? diff : 0;
+            int etW = mPhoneEt.getWidth();
+            int minCenterTextW = UiDsl.dp(mCtx, 130f);
+            if (etW > 0) {
+                int maxPad = Math.max(0, etW - minCenterTextW);
+                if (padL > maxPad) padL = maxPad;
+                if (padR > maxPad) padR = maxPad;
+            }
+            outLR[0] = padL;
+            outLR[1] = padR;
+            return;
+        }
+
         int countryW = 0;
         if (mCountryBox != null) {
             countryW = mCountryBox.getWidth();
@@ -251,6 +303,19 @@ final class PhoneInputRowBinder {
         }
     }
 
+    private static int measureWidthWithMargins(View v, int fallbackW) {
+        if (v == null || v.getVisibility() == View.GONE) return 0;
+        int w = v.getWidth();
+        if (w <= 0) w = v.getMeasuredWidth();
+        if (w <= 0) w = fallbackW;
+        ViewGroup.LayoutParams lp = v.getLayoutParams();
+        if (lp instanceof ViewGroup.MarginLayoutParams) {
+            ViewGroup.MarginLayoutParams mlp = (ViewGroup.MarginLayoutParams) lp;
+            w += mlp.leftMargin + mlp.rightMargin;
+        }
+        return Math.max(0, w);
+    }
+
     private boolean needsPhoneGeometryRepair() {
         if (mCtx == null) return false;
         computeHorizontalPadding(mPadLR);
@@ -262,6 +327,14 @@ final class PhoneInputRowBinder {
             return true;
         }
         ViewGroup.LayoutParams lp = mPhoneEt.getLayoutParams();
+        if (mIsLinearRow && lp instanceof LinearLayout.LayoutParams) {
+            LinearLayout.LayoutParams ll = (LinearLayout.LayoutParams) lp;
+            if (ll.width != 0 || ll.height != ViewGroup.LayoutParams.MATCH_PARENT
+                    || Math.abs(ll.weight - 1f) > 0.01f
+                    || ll.gravity != Gravity.CENTER_VERTICAL) {
+                return true;
+            }
+        }
         if (lp instanceof ViewGroup.MarginLayoutParams) {
             ViewGroup.MarginLayoutParams mlp = (ViewGroup.MarginLayoutParams) lp;
             return mlp.leftMargin != 0 || mlp.rightMargin != 0 || mlp.topMargin != 0 || mlp.bottomMargin != 0;
@@ -299,13 +372,21 @@ final class PhoneInputRowBinder {
         ViewGroup.LayoutParams lp = mPhoneEt.getLayoutParams();
         if (lp != null) {
             boolean changed = false;
-            if (lp.width != ViewGroup.LayoutParams.MATCH_PARENT) {
-                lp.width = ViewGroup.LayoutParams.MATCH_PARENT;
-                changed = true;
-            }
-            if (lp.height != ViewGroup.LayoutParams.MATCH_PARENT) {
-                lp.height = ViewGroup.LayoutParams.MATCH_PARENT;
-                changed = true;
+            if (mIsLinearRow && lp instanceof LinearLayout.LayoutParams) {
+                LinearLayout.LayoutParams ll = (LinearLayout.LayoutParams) lp;
+                if (ll.width != 0) { ll.width = 0; changed = true; }
+                if (ll.height != ViewGroup.LayoutParams.MATCH_PARENT) { ll.height = ViewGroup.LayoutParams.MATCH_PARENT; changed = true; }
+                if (Math.abs(ll.weight - 1f) > 0.01f) { ll.weight = 1f; changed = true; }
+                if (ll.gravity != Gravity.CENTER_VERTICAL) { ll.gravity = Gravity.CENTER_VERTICAL; changed = true; }
+            } else {
+                if (lp.width != ViewGroup.LayoutParams.MATCH_PARENT) {
+                    lp.width = ViewGroup.LayoutParams.MATCH_PARENT;
+                    changed = true;
+                }
+                if (lp.height != ViewGroup.LayoutParams.MATCH_PARENT) {
+                    lp.height = ViewGroup.LayoutParams.MATCH_PARENT;
+                    changed = true;
+                }
             }
             if (lp instanceof ViewGroup.MarginLayoutParams) {
                 ViewGroup.MarginLayoutParams mlp = (ViewGroup.MarginLayoutParams) lp;

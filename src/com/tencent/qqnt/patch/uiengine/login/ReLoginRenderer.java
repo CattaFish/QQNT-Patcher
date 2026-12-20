@@ -40,7 +40,7 @@ final class ReLoginRenderer extends LoginShellBase {
     private View mNativeSwitchBtn;
     private View mNativeBottomActions;
     private View mNativeBackBtn;
-    private TextView mNativeTopRightTv;
+    private View mNativeTopRightView;
 
     ReLoginRenderer() {
         super("zzz_custom_relogin_shell");
@@ -90,7 +90,7 @@ final class ReLoginRenderer extends LoginShellBase {
         mNativeBackBtn = LoginViewFinder.findBackButton(
                 root, FALLBACK_BACK_BTN,
                 mNativeAvatar, mNativeLoginBtn, mNativePrivacyRow, mNativeBottomActions);
-        mNativeTopRightTv = LoginViewFinder.findTopRightAction(
+        mNativeTopRightView = LoginViewFinder.findTopRightAction(
                 root, mNativeBackBtn, FALLBACK_TOP_RIGHT_TV,
                 mNativeAvatar, mNativeNicknameTv, mNativeLoginBtn, mNativePrivacyRow, mNativeBottomActions);
         mNativeSwitchBtn = findSwitchAccountButton(root);
@@ -108,7 +108,7 @@ final class ReLoginRenderer extends LoginShellBase {
     }
 
     private View findSwitchByText(View v) {
-        if (v == null || v == mNativeNicknameTv || v == mNativeTopRightTv || v == mNativeLoginBtn
+        if (v == null || v == mNativeNicknameTv || v == mNativeTopRightView || v == mNativeLoginBtn
                 || LoginViewFinder.isUnderAny(v, mNativePrivacyRow, mNativeBottomActions)) {
             return null;
         }
@@ -132,7 +132,7 @@ final class ReLoginRenderer extends LoginShellBase {
     @Override protected View getNativeLoginButton() { return mNativeLoginBtn; }
     @Override protected View getNativeBottomActions() { return mNativeBottomActions; }
     @Override protected View getNativeBackButton() { return mNativeBackBtn; }
-    @Override protected TextView getNativeTopRightAction() { return mNativeTopRightTv; }
+    @Override protected View getNativeTopRightAction() { return mNativeTopRightView; }
 
     @Override
     protected void populateCard(Context ctx, LinearLayout card, UiTheme theme) {

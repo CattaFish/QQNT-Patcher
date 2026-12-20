@@ -33,6 +33,27 @@ final class LoginViewFinder {
         return tv.getText().toString().trim();
     }
 
+    static String extractActionLabel(View v) {
+        if (v == null || v.getVisibility() != View.VISIBLE) return "";
+        return extractActionLabelAnyVisibility(v);
+    }
+
+    static String extractActionLabelAnyVisibility(View v) {
+        if (v == null) return "";
+        if (v instanceof TextView && !(v instanceof EditText)
+                && !v.getClass().getName().endsWith("QUIBadge")) {
+            return extractTextAnyVisibility((TextView) v);
+        }
+        if (v instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) v;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                String s = extractActionLabelAnyVisibility(vg.getChildAt(i));
+                if (!s.isEmpty()) return s;
+            }
+        }
+        return "";
+    }
+
     static void setTextSizeSpIfNeeded(TextView tv, float targetSp) {
         if (tv == null) return;
         float targetPx = TypedValue.applyDimension(
@@ -63,7 +84,7 @@ final class LoginViewFinder {
         if (fallbackId != 0) {
             View byId = root.findViewById(fallbackId);
             if (byId instanceof ImageView && !isUnderAny(byId, excludedContainers)
-                    && (byId.hasOnClickListeners() || byId.getVisibility() == View.VISIBLE)) {
+                    && byId.hasOnClickListeners()) {
                 return byId;
             }
         }
@@ -87,8 +108,13 @@ final class LoginViewFinder {
         return null;
     }
 
-    static TextView findTopRightAction(View root, View backBtn, int fallbackId, View... excludedViews) {
+    static View findTopRightAction(View root, View backBtn, int fallbackId, View... excludedViews) {
         if (root == null) return null;
+        View helpBtn = findViewByTypeSuffix(root, "LoginNavHelpButton");
+        if (helpBtn != null && !isUnderAny(helpBtn, excludedViews)
+                && helpBtn.getVisibility() == View.VISIBLE) {
+            return helpBtn;
+        }
         if (backBtn != null && backBtn.getParent() instanceof ViewGroup) {
             ViewGroup bar = (ViewGroup) backBtn.getParent();
             for (int i = 0; i < bar.getChildCount(); i++) {
@@ -106,7 +132,11 @@ final class LoginViewFinder {
             View byId = root.findViewById(fallbackId);
             if (byId instanceof TextView && !(byId instanceof EditText) && !(byId instanceof Button)
                     && !isUnderAny(byId, excludedViews) && byId.hasOnClickListeners()) {
-                return (TextView) byId;
+                TextView tv = (TextView) byId;
+                String txt = extractTextAnyVisibility(tv);
+                if (tv.getMovementMethod() == null && !txt.isEmpty() && txt.length() <= 6) {
+                    return tv;
+                }
             }
         }
         return findTopRightTextFallback(root, excludedViews);
@@ -137,6 +167,7 @@ final class LoginViewFinder {
     static TextView[] findTitlePair(View root, int titleFallbackId, int subTitleFallbackId, View... excluded) {
         TextView[] pair = new TextView[2];
         if (root == null) return pair;
+        if (findHeaderTextPairRecursive(root, pair, excluded)) return pair;
         if (titleFallbackId != 0) {
             View t = root.findViewById(titleFallbackId);
             if (isPlainTitleTextView(t, excluded)) pair[0] = (TextView) t;
@@ -145,9 +176,6 @@ final class LoginViewFinder {
             View s = root.findViewById(subTitleFallbackId);
             if (isPlainTitleTextView(s, excluded)) pair[1] = (TextView) s;
         }
-        if (pair[0] != null || pair[1] != null) return pair;
-
-        findHeaderTextPairRecursive(root, pair, excluded);
         return pair;
     }
 

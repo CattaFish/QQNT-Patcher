@@ -59,8 +59,14 @@ final class LoginRegisterGuideRenderer extends LoginShellBase {
     protected boolean bindNativeViews(Object fragment, ViewGroup root) {
         if (root == null) return false;
 
-        mNativeRegisterBtn = root.findViewById(FALLBACK_REG_BTN);
-        mNativeLoginBtn = root.findViewById(FALLBACK_LOGIN_BTN);
+        View regCand = root.findViewById(FALLBACK_REG_BTN);
+        if (isGuideButtonLike(regCand) && LoginViewFinder.extractActionLabelAnyVisibility(regCand).contains("注册")) {
+            mNativeRegisterBtn = regCand;
+        }
+        View loginCand = root.findViewById(FALLBACK_LOGIN_BTN);
+        if (isGuideButtonLike(loginCand) && LoginViewFinder.extractActionLabelAnyVisibility(loginCand).contains("登录")) {
+            mNativeLoginBtn = loginCand;
+        }
 
         if (mNativeRegisterBtn == null || mNativeLoginBtn == null) {
             List<TextView> buttons = new ArrayList<>();
@@ -80,6 +86,10 @@ final class LoginRegisterGuideRenderer extends LoginShellBase {
 
         mNativeBackBtn = LoginViewFinder.findBackButton(root, FALLBACK_BACK_BTN, mNativeLoginBtn, mNativeRegisterBtn);
         return true;
+    }
+
+    private static boolean isGuideButtonLike(View v) {
+        return v != null && (v instanceof Button || v.getClass().getName().endsWith("QUIButton"));
     }
 
     private static void collectButtonCandidates(View v, List<TextView> out) {

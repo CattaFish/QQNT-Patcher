@@ -24,23 +24,24 @@ import com.tencent.qqnt.patch.uiengine.widget.PressMotion;
 import com.tencent.qqnt.patch.uiengine.widget.UiDsl;
 
 import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 短信验证码输入页 (SmsVerifySecondPageFragment) 专属页面组装器。
- * 接管 6 位 VerifyCodeView 格子的磨砂焦点态与错误态，同时完整保留输入/粘贴/倒计时原生逻辑。
+ * 短信验证码输入页 (SmsVerifySecondPageFragment) 专属页面组装器（兼容新旧版本，不强依赖固定资源 ID）。
+ * 接管 6 位 VerifyCodeView 格子的磨砂焦点态与错误态，完整保留输入/粘贴/倒计时与底部入口逻辑。
  */
 final class SmsVerifySecondPageRenderer extends LoginShellBase {
 
-    private static final int FALLBACK_TITLE = 0x7f0a85b6;
-    private static final int FALLBACK_HINT = 0x7f0a85af;
-    private static final int FALLBACK_VERIFY_CODE = 0x7f0a88f9;
-    private static final int FALLBACK_RESEND_BTN = 0x7f0a0df2;
-    private static final int FALLBACK_OTHER_LAYOUT = 0x7f0a3d88;
-    private static final int FALLBACK_SMS_UP_BTN = 0x7f0a0e32;
-    private static final int FALLBACK_OTHER_BTN = 0x7f0a0dc7;
-    private static final int FALLBACK_BACK_BTN = 0x7f0a0943;
+    private static final int[] FALLBACK_TITLE = new int[]{0x7f0a85b6};
+    private static final int[] FALLBACK_HINT = new int[]{0x7f0a8efb, 0x7f0a85af};
+    private static final int[] FALLBACK_VERIFY_CODE = new int[]{0x7f0a925c, 0x7f0a88f9};
+    private static final int[] FALLBACK_RESEND_BTN = new int[]{0x7f0a0e43, 0x7f0a0df2};
+    private static final int[] FALLBACK_OTHER_LAYOUT = new int[]{0x7f0a4349, 0x7f0a3d88};
+    private static final int[] FALLBACK_SMS_UP_BTN = new int[]{0x7f0a0e88, 0x7f0a0e32};
+    private static final int[] FALLBACK_OTHER_BTN = new int[]{0x7f0a0e14, 0x7f0a0dc7};
+    private static final int[] FALLBACK_BACK_BTN = new int[]{0x7f0a096c, 0x7f0a0943};
 
     private static final int DEFAULT_ERROR_COLOR = Color.parseColor("#FFFF453A");
 
@@ -83,33 +84,128 @@ final class SmsVerifySecondPageRenderer extends LoginShellBase {
     protected boolean bindNativeViews(Object fragment, ViewGroup root) {
         if (root == null) return false;
 
-        View vc = root.findViewById(FALLBACK_VERIFY_CODE);
-        if (vc == null) {
-            vc = LoginViewFinder.findViewByTypeSuffix(root, "VerifyCodeView");
+        List<View> fieldViews = new ArrayList<>();
+        if (fragment != null) {
+            for (Class<?> cur = fragment.getClass(); cur != null && cur != Object.class; cur = cur.getSuperclass()) {
+                for (Field f : cur.getDeclaredFields()) {
+                    if (Modifier.isStatic(f.getModifiers())) continue;
+                    try {
+                        f.setAccessible(true);
+                        Object val = f.get(fragment);
+                        if (!(val instanceof View)) continue;
+                        View v = (View) val;
+                        if (mNativeVerifyCodeView == null && v instanceof ViewGroup
+                                && f.getType().getName().endsWith("VerifyCodeView")) {
+                            mNativeVerifyCodeView = (ViewGroup) v;
+                        } else if (v != root && !fieldViews.contains(v)) {
+                            fieldViews.add(v);
+                        }
+                    } catch (Throwable ignored) {}
+                }
+            }
         }
-        if (!(vc instanceof ViewGroup)) return false;
-        mNativeVerifyCodeView = (ViewGroup) vc;
 
-        View t = root.findViewById(FALLBACK_TITLE);
-        if (t instanceof TextView) mNativeTitleTv = (TextView) t;
-        View h = root.findViewById(FALLBACK_HINT);
-        if (h instanceof TextView) mNativeHintTv = (TextView) h;
-        View r = root.findViewById(FALLBACK_RESEND_BTN);
-        if (r instanceof TextView) mNativeResendTv = (TextView) r;
+        if (mNativeVerifyCodeView == null) {
+            View vc = findFirstByIds(root, FALLBACK_VERIFY_CODE, View.class);
+            if (vc == null) vc = LoginViewFinder.findViewByTypeSuffix(root, "VerifyCodeView");
+            if (vc instanceof ViewGroup) mNativeVerifyCodeView = (ViewGroup) vc;
+        }
+        if (mNativeVerifyCodeView == null) return false;
 
-        mNativeSmsUpBtn = root.findViewById(FALLBACK_SMS_UP_BTN);
+        for (View v : fieldViews) {
+            if (v instanceof TextView && !(v instanceof EditText)) {
+                TextView tv = (TextView) v;
+                CharSequence cs = tv.getText();
+                String txt = LoginViewFinder.extractTextAnyVisibility(tv);
+                boolean isHintLike = !tv.hasOnClickListeners() && (cs instanceof Spanned || txt.contains("+"));
+                if (mNativeHintTv == null && isHintLike) {
+                    mNativeHintTv = tv;
+                    continue;
+                }
+            }
+            String label = LoginViewFinder.extractActionLabelAnyVisibility(v);
+            if (mNativeSmsUpBtn == null && (label.contains("收不到") || label.contains("上行"))) {
+                mNativeSmsUpBtn = v;
+            } else if (mNativeOtherBtn == null && (label.contains("其他") || label.contains("验证方式"))) {
+                mNativeOtherBtn = v;
+            } else if (mNativeResendTv == null && v instanceof TextView && !(v instanceof EditText)
+                    && v != mNativeHintTv
+                    && (label.contains("重新") || label.contains("重发") || label.contains("获取")
+                    || (v.hasOnClickListeners() && !label.contains("+")))) {
+                mNativeResendTv = (TextView) v;
+            } else if (mNativeBackBtn == null && v.hasOnClickListeners() && !(v instanceof TextView)
+                    && !(v instanceof ViewGroup)) {
+                mNativeBackBtn = v;
+            }
+        }
+
+        if (mNativeHintTv == null) mNativeHintTv = findFirstByIds(root, FALLBACK_HINT, TextView.class);
+        if (mNativeResendTv == null) mNativeResendTv = findFirstByIds(root, FALLBACK_RESEND_BTN, TextView.class);
+        if (mNativeSmsUpBtn == null) mNativeSmsUpBtn = findFirstByIds(root, FALLBACK_SMS_UP_BTN, View.class);
+        if (mNativeOtherBtn == null) mNativeOtherBtn = findFirstByIds(root, FALLBACK_OTHER_BTN, View.class);
+
         mShowSmsUpBtn = isEffectivelyVisible(mNativeSmsUpBtn);
-
-        mNativeOtherBtn = root.findViewById(FALLBACK_OTHER_BTN);
-        View otherLayout = root.findViewById(FALLBACK_OTHER_LAYOUT);
+        View otherLayout = findFirstByIds(root, FALLBACK_OTHER_LAYOUT, View.class);
         mShowOtherBtn = isEffectivelyVisible(mNativeOtherBtn)
                 && (otherLayout == null || otherLayout.getVisibility() == View.VISIBLE);
 
-        mNativeBackBtn = LoginViewFinder.findBackButton(
-                root, FALLBACK_BACK_BTN, mNativeVerifyCodeView, mNativeResendTv, mNativeSmsUpBtn, mNativeOtherBtn);
+        if (mNativeBackBtn == null) {
+            for (int id : FALLBACK_BACK_BTN) {
+                View v = root.findViewById(id);
+                if (v != null && v != mNativeVerifyCodeView && v != mNativeResendTv
+                        && v != mNativeSmsUpBtn && v != mNativeOtherBtn && v.hasOnClickListeners()) {
+                    mNativeBackBtn = v;
+                    break;
+                }
+            }
+        }
+        if (mNativeBackBtn == null) {
+            mNativeBackBtn = LoginViewFinder.findBackButton(
+                    root, 0, mNativeVerifyCodeView, mNativeResendTv, mNativeSmsUpBtn, mNativeOtherBtn);
+        }
+
+        mNativeTitleTv = findTitleTextView(root);
+        if (mNativeTitleTv == null) {
+            TextView cand = findFirstByIds(root, FALLBACK_TITLE, TextView.class);
+            if (cand != null && cand != mNativeHintTv && cand != mNativeResendTv
+                    && cand != mNativeSmsUpBtn && cand != mNativeOtherBtn && !cand.hasOnClickListeners()) {
+                mNativeTitleTv = cand;
+            }
+        }
 
         resolveVerifyCodeReflect();
         return true;
+    }
+
+    private TextView findTitleTextView(View v) {
+        if (v == null || v == mNativeVerifyCodeView || v == mNativeHintTv || v == mNativeResendTv
+                || v == mNativeSmsUpBtn || v == mNativeOtherBtn || v == mNativeBackBtn) {
+            return null;
+        }
+        if (v instanceof TextView && !(v instanceof EditText)) {
+            TextView tv = (TextView) v;
+            if (!tv.hasOnClickListeners() && !LoginViewFinder.extractTextAnyVisibility(tv).isEmpty()) {
+                return tv;
+            }
+            return null;
+        }
+        if (v instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) v;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                TextView hit = findTitleTextView(vg.getChildAt(i));
+                if (hit != null) return hit;
+            }
+        }
+        return null;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <T extends View> T findFirstByIds(View root, int[] ids, Class<T> type) {
+        for (int id : ids) {
+            View v = root.findViewById(id);
+            if (type.isInstance(v)) return (T) v;
+        }
+        return null;
     }
 
     private static boolean isEffectivelyVisible(View v) {
@@ -313,8 +409,7 @@ final class SmsVerifySecondPageRenderer extends LoginShellBase {
 
         if (mShowSmsUpBtn && mNativeSmsUpBtn != null) {
             mSmsUpGlassBtn = new TextView(ctx);
-            String label = (mNativeSmsUpBtn instanceof TextView)
-                    ? LoginViewFinder.extractTextAnyVisibility((TextView) mNativeSmsUpBtn) : "";
+            String label = LoginViewFinder.extractActionLabelAnyVisibility(mNativeSmsUpBtn);
             mSmsUpGlassBtn.setText(label.isEmpty() ? "收不到短信验证码?" : label);
             mSmsUpGlassBtn.setTextSize(12.5f);
             mSmsUpGlassBtn.setSingleLine(true);
@@ -332,8 +427,7 @@ final class SmsVerifySecondPageRenderer extends LoginShellBase {
 
         if (mShowOtherBtn && mNativeOtherBtn != null) {
             mOtherGlassBtn = new TextView(ctx);
-            String label = (mNativeOtherBtn instanceof TextView)
-                    ? LoginViewFinder.extractTextAnyVisibility((TextView) mNativeOtherBtn) : "";
+            String label = LoginViewFinder.extractActionLabelAnyVisibility(mNativeOtherBtn);
             mOtherGlassBtn.setText(label.isEmpty() ? "其他验证方式" : label);
             mOtherGlassBtn.setTextSize(12.5f);
             mOtherGlassBtn.setSingleLine(true);
@@ -383,6 +477,11 @@ final class SmsVerifySecondPageRenderer extends LoginShellBase {
             mOtherGlassBtn.setBackground(new LiquidGlassDrawable(ctx, mBackdrop, mOtherGlassBtn, theme, 999f, false));
             mOtherGlassBtn.setTextColor(theme.textPrimary);
         }
+    }
+
+    @Override
+    protected void onResumeChild() {
+        if (mTheme != null) restyleHintText(mTheme);
     }
 
     private void restyleHintText(UiTheme theme) {

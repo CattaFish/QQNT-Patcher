@@ -35,6 +35,7 @@ public final class ViewSnapshot {
         final int origMarginL, origMarginT, origMarginR, origMarginB;
         final int[] origRelativeRules;
         final int origLinearLpGravity;
+        final float origLinearWeight;
         final int origFrameLpGravity;
 
         final Drawable origBg;
@@ -85,8 +86,14 @@ public final class ViewSnapshot {
                 } else {
                     this.origRelativeRules = null;
                 }
-                this.origLinearLpGravity = (origLp instanceof LinearLayout.LayoutParams)
-                        ? ((LinearLayout.LayoutParams) origLp).gravity : -1;
+                if (origLp instanceof LinearLayout.LayoutParams) {
+                    LinearLayout.LayoutParams llp = (LinearLayout.LayoutParams) origLp;
+                    this.origLinearLpGravity = llp.gravity;
+                    this.origLinearWeight = llp.weight;
+                } else {
+                    this.origLinearLpGravity = -1;
+                    this.origLinearWeight = 0f;
+                }
                 this.origFrameLpGravity = (origLp instanceof FrameLayout.LayoutParams)
                         ? ((FrameLayout.LayoutParams) origLp).gravity : -1;
             } else {
@@ -96,6 +103,7 @@ public final class ViewSnapshot {
                 this.origMarginL = this.origMarginT = this.origMarginR = this.origMarginB = 0;
                 this.origRelativeRules = null;
                 this.origLinearLpGravity = -1;
+                this.origLinearWeight = 0f;
                 this.origFrameLpGravity = -1;
             }
 
@@ -157,7 +165,9 @@ public final class ViewSnapshot {
                 }
             }
             if (origLp instanceof LinearLayout.LayoutParams) {
-                ((LinearLayout.LayoutParams) origLp).gravity = origLinearLpGravity;
+                LinearLayout.LayoutParams llp = (LinearLayout.LayoutParams) origLp;
+                llp.gravity = origLinearLpGravity;
+                llp.weight = origLinearWeight;
             } else if (origLp instanceof FrameLayout.LayoutParams) {
                 ((FrameLayout.LayoutParams) origLp).gravity = origFrameLpGravity;
             }

@@ -24,8 +24,10 @@ public final class LoginSceneRegistry {
     static final String FRAG_GUIDE = "com.tencent.mobileqq.login.fragment.LoginRegisterGuideFragment";
     static final String FRAG_ACCOUNT = "com.tencent.mobileqq.login.fragment.AccountLoginFragment";
     static final String FRAG_PHONE = "com.tencent.mobileqq.login.fragment.PhoneNumLoginFragment";
+    static final String FRAG_FUSION_PHONE = "com.tencent.mobileqq.login.fragment.FusionPhoneLoginFragment";
     static final String FRAG_GATEWAY = "com.tencent.mobileqq.login.fragment.GatewayLoginFragment";
     static final String FRAG_RELOGIN = "com.tencent.mobileqq.login.relogin.fragment.ReLoginFragment";
+    static final String FRAG_LOGIN_HELP = "com.tencent.mobileqq.login.help.LoginHelpFragment";
     static final String FRAG_REG_PHONE = "com.tencent.mobileqq.register.fragment.RegisterPhoneNumFragment";
     static final String FRAG_GATEWAY_REG = "com.tencent.mobileqq.register.fragment.GatewayRegisterFragment";
     static final String FRAG_REG_NICK_PWD = "com.tencent.mobileqq.register.fragment.RegisterNickAndPwdFragment";
@@ -37,8 +39,10 @@ public final class LoginSceneRegistry {
             FRAG_GUIDE,
             FRAG_ACCOUNT,
             FRAG_PHONE,
+            FRAG_FUSION_PHONE,
             FRAG_GATEWAY,
             FRAG_RELOGIN,
+            FRAG_LOGIN_HELP,
             FRAG_REG_PHONE,
             FRAG_GATEWAY_REG,
             FRAG_REG_NICK_PWD,
@@ -79,6 +83,7 @@ public final class LoginSceneRegistry {
         return FRAG_GUIDE.equals(clsName)
                 || FRAG_ACCOUNT.equals(clsName)
                 || FRAG_PHONE.equals(clsName)
+                || FRAG_FUSION_PHONE.equals(clsName)
                 || FRAG_GATEWAY.equals(clsName)
                 || FRAG_RELOGIN.equals(clsName);
     }
@@ -92,7 +97,7 @@ public final class LoginSceneRegistry {
     }
 
     static boolean isSupportedInPlaceType(int type) {
-        return type == 1 || type == 3 || type == 4 || type == 5 || type == 6;
+        return type == 1 || type == 3 || type == 4 || type == 5 || type == 6 || type == 8;
     }
 
     static String resolveFragmentClassForType(int type) {
@@ -101,6 +106,7 @@ public final class LoginSceneRegistry {
         if (type == 4) return FRAG_PHONE;
         if (type == 5) return FRAG_ACCOUNT;
         if (type == 6) return FRAG_RELOGIN;
+        if (type == 8) return FRAG_FUSION_PHONE;
         return null;
     }
 
@@ -110,6 +116,7 @@ public final class LoginSceneRegistry {
         if (FRAG_PHONE.equals(clsName)) return 4;
         if (FRAG_ACCOUNT.equals(clsName)) return 5;
         if (FRAG_RELOGIN.equals(clsName)) return 6;
+        if (FRAG_FUSION_PHONE.equals(clsName)) return 8;
         return 0;
     }
 }

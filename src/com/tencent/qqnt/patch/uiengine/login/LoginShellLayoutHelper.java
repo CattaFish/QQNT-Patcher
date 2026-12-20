@@ -45,6 +45,7 @@ final class LoginShellLayoutHelper {
             int statusH,
             int navH,
             boolean transitionRunning,
+            boolean centerVerticallyInLandscape,
             UiTheme theme,
             LinearLayout pageColumn,
             View topSpacer,
@@ -114,7 +115,7 @@ final class LoginShellLayoutHelper {
 
         if (!transitionRunning) {
             updateAnchoredSpacers(
-                    ctx, h, padTop, padBot, cardW, landscape, theme,
+                    ctx, h, padTop, padBot, cardW, landscape, centerVerticallyInLandscape, theme,
                     topSpacer, headerView, cardContainer, roundBtn, bottomSpacer, bottomBar, customBottomView
             );
         }
@@ -127,6 +128,7 @@ final class LoginShellLayoutHelper {
             int padBot,
             int cardW,
             boolean landscape,
+            boolean centerVerticallyInLandscape,
             UiTheme theme,
             View topSpacer,
             View headerView,
@@ -139,6 +141,29 @@ final class LoginShellLayoutHelper {
         if (topSpacer == null || bottomSpacer == null || theme == null) return;
         int availH = Math.max(0, totalH - padTop - padBot);
         if (availH <= 0) return;
+
+        LinearLayout.LayoutParams topLp = (LinearLayout.LayoutParams) topSpacer.getLayoutParams();
+        LinearLayout.LayoutParams botLp = (LinearLayout.LayoutParams) bottomSpacer.getLayoutParams();
+        if (topLp == null || botLp == null) return;
+
+        if (landscape && centerVerticallyInLandscape) {
+            boolean changed = false;
+            if (topLp.height != 0 || topLp.weight != 1.0f) {
+                topLp.height = 0;
+                topLp.weight = 1.0f;
+                changed = true;
+            }
+            if (botLp.height != 0 || botLp.weight != 1.0f) {
+                botLp.height = 0;
+                botLp.weight = 1.0f;
+                changed = true;
+            }
+            if (changed) {
+                topSpacer.setLayoutParams(topLp);
+                bottomSpacer.setLayoutParams(botLp);
+            }
+            return;
+        }
 
         int bottomViewH = measureBottomViewTotalHeight(ctx, cardW, bottomBar, customBottomView);
         int headerH = measureHeaderTotalHeight(headerView, cardW);
@@ -160,10 +185,6 @@ final class LoginShellLayoutHelper {
         int idealBotSpacerH = Math.max(UiDsl.dp(ctx, 14f), targetAnchorZone - bottomViewH);
         int minTopGap = UiDsl.dp(ctx, landscape ? 8f : 14f);
         int remaining = availH - coreH - bottomViewH;
-
-        LinearLayout.LayoutParams topLp = (LinearLayout.LayoutParams) topSpacer.getLayoutParams();
-        LinearLayout.LayoutParams botLp = (LinearLayout.LayoutParams) bottomSpacer.getLayoutParams();
-        if (topLp == null || botLp == null) return;
 
         boolean changed = false;
         if (remaining >= idealBotSpacerH + minTopGap) {
@@ -244,7 +265,7 @@ final class LoginShellLayoutHelper {
         lp.leftMargin = (vw > 0) ? Math.max(0, (cardW - vw) / 2) : 0;
         v.setLayoutParams(lp);
     }
-    
+
     private static void resetCenter(View v) {
         if (v == null || !(v.getLayoutParams() instanceof LinearLayout.LayoutParams)) return;
         LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) v.getLayoutParams();

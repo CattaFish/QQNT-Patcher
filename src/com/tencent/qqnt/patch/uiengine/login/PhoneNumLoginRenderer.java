@@ -64,7 +64,7 @@ final class PhoneNumLoginRenderer extends LoginShellBase {
     private TextView mNativeSmsLoginTv;
     private View mNativeBottomActions;
     private View mNativeBackBtn;
-    private TextView mNativeTopRightTv;
+    private View mNativeTopRightView;
     private TextView mNativeTitleTv;
     private TextView mNativeSubTitleTv;
 
@@ -124,7 +124,7 @@ final class PhoneNumLoginRenderer extends LoginShellBase {
         mNativeBackBtn = LoginViewFinder.findBackButton(
                 root, FALLBACK_BACK_BTN,
                 mNativePhoneRow, mNativePwdRow, mNativePrivacyRow, mNativeLoginBtn, mNativeBottomActions);
-        mNativeTopRightTv = LoginViewFinder.findTopRightAction(
+        mNativeTopRightView = LoginViewFinder.findTopRightAction(
                 root, mNativeBackBtn, FALLBACK_TOP_RIGHT_TV,
                 mNativePhoneRow, mNativePwdRow, mNativePrivacyRow, mNativeLoginBtn, mNativeBottomActions);
         TextView[] titles = LoginViewFinder.findTitlePair(
@@ -155,7 +155,7 @@ final class PhoneNumLoginRenderer extends LoginShellBase {
     @Override protected View getNativeLoginButton() { return mNativeLoginBtn; }
     @Override protected View getNativeBottomActions() { return mNativeBottomActions; }
     @Override protected View getNativeBackButton() { return mNativeBackBtn; }
-    @Override protected TextView getNativeTopRightAction() { return mNativeTopRightTv; }
+    @Override protected View getNativeTopRightAction() { return mNativeTopRightView; }
 
     @Override
     protected View buildHeaderView(Context ctx, UiTheme theme) {
@@ -425,7 +425,7 @@ final class PhoneNumLoginRenderer extends LoginShellBase {
                     Object val = f.get(fragment);
                     if (!(val instanceof TextView) || val instanceof EditText || val instanceof Button) continue;
                     TextView tv = (TextView) val;
-                    if (tv == mNativeCountryCodeTv || tv == mNativeTopRightTv
+                    if (tv == mNativeCountryCodeTv || tv == mNativeTopRightView
                             || tv == mNativeTitleTv || tv == mNativeSubTitleTv) continue;
                     if (LoginViewFinder.isUnderAny(tv, mNativePhoneRow, mNativePwdRow, mNativePrivacyRow, mNativeBottomActions)) continue;
                     if (tv.hasOnClickListeners() || LoginViewFinder.extractTextAnyVisibility(tv).contains("验证码")) {

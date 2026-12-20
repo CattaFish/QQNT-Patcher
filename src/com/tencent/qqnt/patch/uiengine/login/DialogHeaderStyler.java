@@ -14,6 +14,8 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewParent;
+import android.widget.Button;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.RelativeLayout;
@@ -30,7 +32,7 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 
 /**
- * 半屏弹窗共享顶栏与通用样式助手（无硬编码 ID 强依赖）。
+ * 半屏弹窗共享顶栏与通用样式助手（兼容 9.3.85 headerTitleView$2 Lazy 字段，无硬编码 ID 强依赖）。
  */
 final class DialogHeaderStyler {
 
@@ -68,6 +70,20 @@ final class DialogHeaderStyler {
         hg.setPadding(0, 0, 0, 0);
         hg.setClipChildren(false);
         hg.setClipToPadding(false);
+
+        // 隐藏 9.3.85 顶栏内部自带的 headerTitleView，避免与自定义居中标题重叠
+        String resolvedTitle = title;
+        for (int i = 0; i < hg.getChildCount(); i++) {
+            View c = hg.getChildAt(i);
+            if (c instanceof TextView && !(c instanceof Button) && !(c instanceof EditText)
+                    && c != leftActionBtn) {
+                if ((resolvedTitle == null || resolvedTitle.isEmpty())) {
+                    String t = LoginViewFinder.extractVisibleText((TextView) c);
+                    if (!t.isEmpty()) resolvedTitle = t;
+                }
+                c.setVisibility(View.GONE);
+            }
+        }
 
         View closeBtn = findClickableCloseImageView(hg);
         if (closeBtn == null) {
@@ -122,9 +138,9 @@ final class DialogHeaderStyler {
         handle.setBackground(UiDsl.roundedRect(ctx, handleColor, 999f, 0, 0f));
 
         TextView titleTv = null;
-        if (title != null && !title.isEmpty()) {
+        if (resolvedTitle != null && !resolvedTitle.isEmpty()) {
             titleTv = new TextView(ctx);
-            titleTv.setText(title);
+            titleTv.setText(resolvedTitle);
             titleTv.setTextSize(titleSizeSp);
             titleTv.setLetterSpacing(0.05f);
             titleTv.getPaint().setFakeBoldText(true);
@@ -289,7 +305,8 @@ final class DialogHeaderStyler {
                         if (lazy != null) {
                             Method getVal = lazy.getClass().getMethod("getValue");
                             Object res = getVal.invoke(lazy);
-                            if (res instanceof View) return (View) res;
+                            // 9.3.85 新增的 headerTitleView$2 为 TextView 且排在前面，必须筛选 ViewGroup
+                            if (res instanceof ViewGroup) return (View) res;
                         }
                     } catch (Throwable ignored) {}
                 }

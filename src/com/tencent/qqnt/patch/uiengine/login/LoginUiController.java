@@ -263,8 +263,7 @@ public final class LoginUiController {
 
             @Override public void onActivityStopped(Activity a) {}
             @Override public void onActivitySaveInstanceState(Activity a, Bundle outState) {}
-            @Override
-            public void onActivityDestroyed(Activity a) {
+            @Override public void onActivityDestroyed(Activity a) {
                 if (a != actRef.get()) return;
                 Object frag = fragRef.get();
                 if (frag != null) {
@@ -315,6 +314,8 @@ public final class LoginUiController {
                 return new ReLoginRenderer();
             case LoginSceneRegistry.FRAG_PHONE:
                 return new PhoneNumLoginRenderer();
+            case LoginSceneRegistry.FRAG_FUSION_PHONE:
+                return new FusionPhoneLoginRenderer();
             case LoginSceneRegistry.FRAG_GATEWAY:
                 return new GatewayLoginRenderer();
             case LoginSceneRegistry.FRAG_REG_PHONE:
@@ -329,6 +330,8 @@ public final class LoginUiController {
                 return new SmsVerifyFirstPageRenderer();
             case LoginSceneRegistry.FRAG_SMS_SECOND:
                 return new SmsVerifySecondPageRenderer();
+            case LoginSceneRegistry.FRAG_LOGIN_HELP:
+                return new LoginHelpRenderer();
             default:
                 return null;
         }

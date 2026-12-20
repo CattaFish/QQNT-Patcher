@@ -1,9 +1,12 @@
 package com.tencent.qqnt.patch.uiengine.login;
 
 import android.content.Context;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -12,18 +15,23 @@ import com.tencent.qqnt.patch.uiengine.widget.LiquidGlassDrawable;
 import com.tencent.qqnt.patch.uiengine.widget.PressMotion;
 import com.tencent.qqnt.patch.uiengine.widget.UiDsl;
 
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
+import java.util.ArrayList;
+import java.util.List;
+
 /**
- * 短信验证确认前置页 (SmsVerifyFirstPageFragment) 专属页面组装器。
+ * 短信验证确认前置页 (SmsVerifyFirstPageFragment) 专属页面组装器（兼容新旧版本，不强依赖固定资源 ID）。
  */
 final class SmsVerifyFirstPageRenderer extends LoginShellBase {
 
-    private static final int FALLBACK_TITLE = 0x7f0a85b6;
-    private static final int FALLBACK_HINT = 0x7f0a85af;
-    private static final int FALLBACK_CODE = 0x7f0a8254;
-    private static final int FALLBACK_PHONE = 0x7f0a8459;
-    private static final int FALLBACK_CONFIRM_BTN = 0x7f0a150d;
-    private static final int FALLBACK_OTHER_BTN = 0x7f0a0dc7;
-    private static final int FALLBACK_BACK_BTN = 0x7f0a0943;
+    private static final int[] FALLBACK_TITLE = new int[]{0x7f0a85b6};
+    private static final int[] FALLBACK_HINT = new int[]{0x7f0a8efb, 0x7f0a85af};
+    private static final int[] FALLBACK_CODE = new int[]{0x7f0a8b6a, 0x7f0a8254};
+    private static final int[] FALLBACK_PHONE = new int[]{0x7f0a8d8a, 0x7f0a8459};
+    private static final int[] FALLBACK_CONFIRM_BTN = new int[]{0x7f0a175e, 0x7f0a150d};
+    private static final int[] FALLBACK_OTHER_BTN = new int[]{0x7f0a0e14, 0x7f0a0dc7};
+    private static final int[] FALLBACK_BACK_BTN = new int[]{0x7f0a096c, 0x7f0a0943};
 
     private TextView mCardTitleTv;
     private View mTitleHairline;
@@ -48,26 +56,126 @@ final class SmsVerifyFirstPageRenderer extends LoginShellBase {
     protected boolean bindNativeViews(Object fragment, ViewGroup root) {
         if (root == null) return false;
 
-        mNativeConfirmBtn = root.findViewById(FALLBACK_CONFIRM_BTN);
-        if (mNativeConfirmBtn == null) {
-            mNativeConfirmBtn = LoginViewFinder.findViewByTypeSuffix(root, "QUIButton");
+        List<TextView> plainTexts = new ArrayList<>();
+        List<TextView> clickTexts = new ArrayList<>();
+
+        if (fragment != null) {
+            for (Class<?> cur = fragment.getClass(); cur != null && cur != Object.class; cur = cur.getSuperclass()) {
+                for (Field f : cur.getDeclaredFields()) {
+                    if (Modifier.isStatic(f.getModifiers())) continue;
+                    try {
+                        f.setAccessible(true);
+                        Object val = f.get(fragment);
+                        if (!(val instanceof View)) continue;
+                        View v = (View) val;
+                        if (mNativeConfirmBtn == null && (v instanceof Button || f.getType().getName().endsWith("QUIButton"))) {
+                            mNativeConfirmBtn = v;
+                        } else if (v instanceof TextView && !(v instanceof Button)) {
+                            TextView tv = (TextView) v;
+                            if (tv.hasOnClickListeners()) clickTexts.add(tv);
+                            else plainTexts.add(tv);
+                        } else if (mNativeBackBtn == null && v != root && v.hasOnClickListeners()
+                                && !(v instanceof Button)) {
+                            mNativeBackBtn = v;
+                        }
+                    } catch (Throwable ignored) {}
+                }
+            }
         }
+
+        if (mNativeConfirmBtn == null) mNativeConfirmBtn = findFirstByIds(root, FALLBACK_CONFIRM_BTN, View.class);
+        if (mNativeConfirmBtn == null) mNativeConfirmBtn = LoginViewFinder.findViewByTypeSuffix(root, "QUIButton");
         if (mNativeConfirmBtn == null) return false;
 
-        View t = root.findViewById(FALLBACK_TITLE);
-        if (t instanceof TextView) mNativeTitleTv = (TextView) t;
-        View h = root.findViewById(FALLBACK_HINT);
-        if (h instanceof TextView) mNativeHintTv = (TextView) h;
-        View c = root.findViewById(FALLBACK_CODE);
-        if (c instanceof TextView) mNativeCodeTv = (TextView) c;
-        View p = root.findViewById(FALLBACK_PHONE);
-        if (p instanceof TextView) mNativePhoneTv = (TextView) p;
-        View o = root.findViewById(FALLBACK_OTHER_BTN);
-        if (o instanceof TextView) mNativeOtherBtn = (TextView) o;
+        for (TextView tv : clickTexts) {
+            String txt = LoginViewFinder.extractTextAnyVisibility(tv);
+            if (mNativeOtherBtn == null && (txt.contains("其他") || txt.contains("验证方式") || tv.hasOnClickListeners())) {
+                mNativeOtherBtn = tv;
+            }
+        }
+        if (mNativeOtherBtn == null) mNativeOtherBtn = findFirstByIds(root, FALLBACK_OTHER_BTN, TextView.class);
 
-        mNativeBackBtn = LoginViewFinder.findBackButton(
-                root, FALLBACK_BACK_BTN, mNativeConfirmBtn, mNativeOtherBtn);
+        for (TextView tv : plainTexts) {
+            String txt = LoginViewFinder.extractTextAnyVisibility(tv);
+            if (mNativeCodeTv == null && txt.startsWith("+")) {
+                mNativeCodeTv = tv;
+            }
+        }
+        if (mNativeCodeTv == null) mNativeCodeTv = findFirstByIds(root, FALLBACK_CODE, TextView.class);
+
+        ViewGroup phoneParent = (mNativeCodeTv != null && mNativeCodeTv.getParent() instanceof ViewGroup)
+                ? (ViewGroup) mNativeCodeTv.getParent() : null;
+        for (TextView tv : plainTexts) {
+            if (tv == mNativeCodeTv) continue;
+            if (phoneParent != null && tv.getParent() == phoneParent) {
+                mNativePhoneTv = tv;
+                break;
+            }
+        }
+        if (mNativePhoneTv == null) mNativePhoneTv = findFirstByIds(root, FALLBACK_PHONE, TextView.class);
+
+        for (TextView tv : plainTexts) {
+            if (tv == mNativeCodeTv || tv == mNativePhoneTv) continue;
+            if (phoneParent == null || tv.getParent() != phoneParent) {
+                mNativeHintTv = tv;
+                break;
+            }
+        }
+        if (mNativeHintTv == null) mNativeHintTv = findFirstByIds(root, FALLBACK_HINT, TextView.class);
+
+        if (mNativeBackBtn == null) {
+            for (int id : FALLBACK_BACK_BTN) {
+                View v = root.findViewById(id);
+                if (v != null && v != mNativeConfirmBtn && v != mNativeOtherBtn && v.hasOnClickListeners()) {
+                    mNativeBackBtn = v;
+                    break;
+                }
+            }
+        }
+        if (mNativeBackBtn == null) {
+            mNativeBackBtn = LoginViewFinder.findBackButton(root, 0, mNativeConfirmBtn, mNativeOtherBtn);
+        }
+
+        mNativeTitleTv = findTitleTextView(root, phoneParent);
+        if (mNativeTitleTv == null) {
+            TextView cand = findFirstByIds(root, FALLBACK_TITLE, TextView.class);
+            if (cand != null && cand != mNativeCodeTv && cand != mNativePhoneTv
+                    && cand != mNativeHintTv && cand != mNativeOtherBtn && !cand.hasOnClickListeners()) {
+                mNativeTitleTv = cand;
+            }
+        }
         return true;
+    }
+
+    private TextView findTitleTextView(View v, View phoneParent) {
+        if (v == null || v == phoneParent || v == mNativeConfirmBtn || v == mNativeOtherBtn
+                || v == mNativeHintTv || v == mNativeCodeTv || v == mNativePhoneTv || v == mNativeBackBtn) {
+            return null;
+        }
+        if (v instanceof TextView && !(v instanceof Button)) {
+            TextView tv = (TextView) v;
+            if (!tv.hasOnClickListeners() && !LoginViewFinder.extractTextAnyVisibility(tv).isEmpty()) {
+                return tv;
+            }
+            return null;
+        }
+        if (v instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) v;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                TextView hit = findTitleTextView(vg.getChildAt(i), phoneParent);
+                if (hit != null) return hit;
+            }
+        }
+        return null;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <T extends View> T findFirstByIds(View root, int[] ids, Class<T> type) {
+        for (int id : ids) {
+            View v = root.findViewById(id);
+            if (type.isInstance(v)) return (T) v;
+        }
+        return null;
     }
 
     @Override protected View getNativeLoginButton() { return mNativeConfirmBtn; }
@@ -121,13 +229,27 @@ final class SmsVerifyFirstPageRenderer extends LoginShellBase {
         card.addView(mPhoneDisplayBox, UiDsl.linearLp(
                 ctx, ViewGroup.LayoutParams.MATCH_PARENT, UiDsl.dp(ctx, 54f), 0f, 12f));
 
-        if (mNativeHintTv != null && !LoginViewFinder.extractTextAnyVisibility(mNativeHintTv).isEmpty()) {
+        if (mNativeHintTv != null) {
             mSnapshot.moveTo(mNativeHintTv, card, UiDsl.linearLp(
                     ctx, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 0f, 4f));
             mNativeHintTv.setGravity(Gravity.CENTER);
             mNativeHintTv.setTextSize(12.5f);
-            mNativeHintTv.setVisibility(View.VISIBLE);
+            syncHintVisibility();
+            // 9.3.85 中 Q 提示文案会在 onCreateView 约 1s 后异步回调写入
+            mSnapshot.addTextWatcher(mNativeHintTv, new TextWatcher() {
+                @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+                @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+                @Override public void afterTextChanged(Editable s) {
+                    syncHintVisibility();
+                }
+            });
         }
+    }
+
+    private void syncHintVisibility() {
+        if (mNativeHintTv == null) return;
+        boolean hasText = !LoginViewFinder.extractTextAnyVisibility(mNativeHintTv).isEmpty();
+        mNativeHintTv.setVisibility(hasText ? View.VISIBLE : View.GONE);
     }
 
     @Override

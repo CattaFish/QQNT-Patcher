@@ -27,6 +27,7 @@ import com.tencent.qqnt.patch.uiengine.login.RegisterAvatarDialogStyler;
 import com.tencent.qqnt.patch.uiengine.login.RegisterSendUpSmsStyler;
 import com.tencent.qqnt.patch.uiengine.login.SelectAccountDialogStyler;
 import com.tencent.qqnt.patch.uiengine.theme.ThemeManager;
+import com.tencent.qqnt.patch.uiengine.widget.ActionSheetStyler;
 import com.tencent.qqnt.patch.uiengine.widget.QQCustomDialogStyler;
 import com.tencent.qqnt.patch.uiengine.widget.UiDsl;
 import com.tencent.qqnt.patch.util.ToastHelper;
@@ -267,6 +268,12 @@ public class CustomUiModule implements IPatchModule {
         PatchBootstrap.ensureStarted();
         LoginSceneRegistry.ensureBackdropResolverRegistered();
         QQCustomDialogStyler.onDialogShown(dialog);
+    }
+    
+    public static void onActionSheetPrepared(Object dialog) {
+        PatchBootstrap.ensureStarted();
+        LoginSceneRegistry.ensureBackdropResolverRegistered();
+        ActionSheetStyler.onDialogPrepared(dialog);
     }
 
     public static boolean tryHandleInPlaceLoginJump(Activity activity, int targetType, Bundle mergedBundle, boolean forceLoginActivity) {
