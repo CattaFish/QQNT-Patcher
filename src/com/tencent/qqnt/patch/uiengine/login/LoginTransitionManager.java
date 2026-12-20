@@ -1,6 +1,7 @@
 package com.tencent.qqnt.patch.uiengine.login;
 
 import android.app.Activity;
+import android.app.Application;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.graphics.Bitmap;
@@ -13,6 +14,7 @@ import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.drawable.Drawable;
+import android.os.Bundle;
 import android.os.SystemClock;
 import android.view.View;
 import android.view.Window;
@@ -30,11 +32,12 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * 登录与注册页转场快照与外部 Activity 过渡协调中心：
  * - 负责活跃页面注册、过渡快照采集/消费与登录成功批量清栈护盾
- * - 对不可避免的跨 Activity 跳转（如登录页 <-> 注册页）消除滑动动画并同步预置 Window 壁纸背景
+ * - 对跨 Activity 跳转（如登录页 <-> 注册页 / 帮助页）提前预置壁纸背景并异步预热目标类，消除首帧黑闪
  */
 public final class LoginTransitionManager {
 
@@ -122,6 +125,7 @@ public final class LoginTransitionManager {
     private static Snapshot sPendingForwardSnap;
     private static boolean sSuppressNextOpenAnim = false;
     private static long sPendingForwardOpenTimeMs = 0L;
+    private static WeakReference<Activity> sPreconfiguredActRef;
 
     private static Snapshot sPendingBackSnap;
     private static WeakReference<Activity> sSuppressCloseAnimActivityRef;
@@ -130,11 +134,15 @@ public final class LoginTransitionManager {
     private static volatile boolean sClearingLoginStack = false;
     private static volatile long sClearStackStartMs = 0L;
 
+    private static final AtomicBoolean sWarmedUp = new AtomicBoolean(false);
+    private static final AtomicBoolean sPreCreateCbRegistered = new AtomicBoolean(false);
+
     private LoginTransitionManager() {}
 
     public static synchronized void registerActiveShell(Activity activity, Object fragment, LoginShellBase shell) {
         if (activity == null || fragment == null || shell == null) return;
         LoginSceneRegistry.ensureBackdropResolverRegistered();
+        ensurePreCreateCallbackRegistered(activity);
         pruneDeadEntries();
         String clsName = fragment.getClass().getName();
         Iterator<ActiveEntry> it = sActivePages.iterator();
@@ -147,6 +155,7 @@ public final class LoginTransitionManager {
             }
         }
         sActivePages.add(new ActiveEntry(activity, fragment, shell, clsName));
+        warmUpTargetsAsync(activity.getClassLoader());
     }
 
     public static synchronized void unregisterActiveShell(Object fragment, LoginShellBase shell) {
@@ -193,6 +202,7 @@ public final class LoginTransitionManager {
         sPendingForwardSnap = null;
         sPendingBackSnap = null;
         sSuppressNextOpenAnim = false;
+        sPreconfiguredActRef = null;
         sSuppressCloseAnimActivityRef = null;
         LoginInPlaceRouter.clearAll();
     }
@@ -213,12 +223,14 @@ public final class LoginTransitionManager {
 
     public static synchronized void onBeforeStartActivity(Activity srcActivity, Intent intent) {
         sSuppressNextOpenAnim = false;
+        sPreconfiguredActRef = null;
         if (srcActivity == null || intent == null || !CustomUiModule.isLoginUiActive() || isStackClearingActive()) {
             return;
         }
         if (!LoginSceneRegistry.isLoginHostActivity(srcActivity) || !isSupportedTargetIntent(intent)) {
             return;
         }
+        ensurePreCreateCallbackRegistered(srcActivity);
 
         LoginShellBase srcShell = findShellForActivity(srcActivity);
         if (srcShell == null || !srcShell.mAttached) {
@@ -239,6 +251,7 @@ public final class LoginTransitionManager {
         if (srcActivity == null || !sSuppressNextOpenAnim) return;
         if (!CustomUiModule.isLoginUiActive() || isStackClearingActive()) {
             sSuppressNextOpenAnim = false;
+            sPreconfiguredActRef = null;
             return;
         }
         if (LoginSceneRegistry.isLoginHostActivity(srcActivity) && isSupportedTargetIntent(intent)) {
@@ -248,11 +261,29 @@ public final class LoginTransitionManager {
         }
     }
 
+    private static synchronized void onTargetActivityPreCreated(Activity targetActivity) {
+        if (targetActivity == null || !sSuppressNextOpenAnim) return;
+        boolean expired = (SystemClock.uptimeMillis() - sPendingForwardOpenTimeMs) > SNAPSHOT_TTL_MS;
+        if (expired || !CustomUiModule.isLoginUiActive() || isStackClearingActive()) {
+            return;
+        }
+        if (sPreconfiguredActRef != null && sPreconfiguredActRef.get() == targetActivity) {
+            return;
+        }
+        if (LoginSceneRegistry.isLoginHostActivity(targetActivity) && isSupportedTargetIntent(targetActivity.getIntent())) {
+            // 此阶段仅预置 Window 背景（不调用 getDecorView），避免早于 requestWindowFeature 抛异常
+            preconfigureWindowBackground(targetActivity);
+            sPreconfiguredActRef = new WeakReference<>(targetActivity);
+        }
+    }
+
     @SuppressWarnings("deprecation")
     public static synchronized void onActivityOpenAnimation(Activity targetActivity) {
         if (targetActivity == null || !sSuppressNextOpenAnim) return;
         boolean expired = (SystemClock.uptimeMillis() - sPendingForwardOpenTimeMs) > SNAPSHOT_TTL_MS;
+        boolean bgAlreadySet = (sPreconfiguredActRef != null && sPreconfiguredActRef.get() == targetActivity);
         sSuppressNextOpenAnim = false;
+        sPreconfiguredActRef = null;
         if (expired || !CustomUiModule.isLoginUiActive() || isStackClearingActive()) {
             return;
         }
@@ -260,7 +291,7 @@ public final class LoginTransitionManager {
             try {
                 targetActivity.overridePendingTransition(0, 0);
             } catch (Throwable ignored) {}
-            preconfigureWindowVisuals(targetActivity);
+            preconfigureWindowVisuals(targetActivity, !bgAlreadySet);
         }
     }
 
@@ -356,6 +387,7 @@ public final class LoginTransitionManager {
         sPendingForwardSnap = null;
         sPendingBackSnap = null;
         sSuppressNextOpenAnim = false;
+        sPreconfiguredActRef = null;
         sSuppressCloseAnimActivityRef = null;
     }
 
@@ -364,12 +396,80 @@ public final class LoginTransitionManager {
         return findShellForActivity(activity) != null;
     }
 
-    private static void preconfigureWindowVisuals(Activity activity) {
+    private static void ensurePreCreateCallbackRegistered(Activity activity) {
+        if (activity == null || !sPreCreateCbRegistered.compareAndSet(false, true)) return;
+        Application app = activity.getApplication();
+        if (app == null) {
+            sPreCreateCbRegistered.set(false);
+            return;
+        }
+        app.registerActivityLifecycleCallbacks(new Application.ActivityLifecycleCallbacks() {
+            @Override
+            public void onActivityPreCreated(Activity a, Bundle savedInstanceState) {
+                onTargetActivityPreCreated(a);
+            }
+
+            @Override
+            public void onActivityCreated(Activity a, Bundle savedInstanceState) {
+                onTargetActivityPreCreated(a);
+            }
+
+            @Override public void onActivityStarted(Activity a) {}
+            @Override public void onActivityResumed(Activity a) {}
+            @Override public void onActivityPaused(Activity a) {}
+            @Override public void onActivityStopped(Activity a) {}
+            @Override public void onActivitySaveInstanceState(Activity a, Bundle outState) {}
+            @Override public void onActivityDestroyed(Activity a) {}
+        });
+    }
+
+    private static void warmUpTargetsAsync(final ClassLoader cl) {
+        if (cl == null || !sWarmedUp.compareAndSet(false, true)) return;
+        Thread t = new Thread(() -> {
+            String[] classes = new String[]{
+                    LoginSceneRegistry.ACT_LOGIN_PUBLIC,
+                    LoginSceneRegistry.FRAG_REG_PHONE,
+                    LoginSceneRegistry.FRAG_LOGIN_HELP,
+                    LoginSceneRegistry.FRAG_GATEWAY_REG
+            };
+            for (String clsName : classes) {
+                try {
+                    Class.forName(clsName, false, cl);
+                } catch (Throwable ignored) {}
+            }
+        }, "ZzzUi-Warmup");
+        t.setDaemon(true);
+        t.setPriority(Thread.MIN_PRIORITY);
+        t.start();
+    }
+
+    private static void preconfigureWindowBackground(Activity activity) {
+        try {
+            UiTheme theme = ThemeManager.loadActiveTheme(activity);
+            if (theme == null) return;
+            Window window = activity.getWindow();
+            if (window == null) return;
+            int[] size = new int[2];
+            UiDsl.getRealWindowSize(activity, null, size);
+            boolean landscape = size[0] > size[1];
+            ThemeBackdropCache.BackdropPair pair = ThemeBackdropCache.getLatest("login", landscape);
+            if (pair != null && pair.fullBitmap != null && !pair.fullBitmap.isRecycled()) {
+                window.setBackgroundDrawable(new CenterCropBitmapDrawable(
+                        pair.fullBitmap, theme.scrimTopColor, theme.scrimBottomColor));
+            } else {
+                window.setBackgroundDrawable(UiDsl.verticalGradient(
+                        theme.bgTopColor, theme.bgMidColor, theme.bgBottomColor));
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private static void preconfigureWindowVisuals(Activity activity, boolean applyBg) {
         try {
             UiTheme theme = ThemeManager.loadActiveTheme(activity);
             if (theme == null) return;
 
             SystemBarsHelper.applyTransparent(activity, !theme.isNight, null);
+            if (!applyBg) return;
 
             Window window = activity.getWindow();
             if (window == null) return;
