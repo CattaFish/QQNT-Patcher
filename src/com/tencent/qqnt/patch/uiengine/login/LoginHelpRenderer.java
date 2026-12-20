@@ -403,17 +403,19 @@ final class LoginHelpRenderer extends LoginShellBase {
         if (row == null || theme == null) return;
 
         Object expectedBg = row.getTag(TAG_ROW_BG);
-        if (force || row.getBackground() != expectedBg) {
-            int pL = row.getPaddingLeft();
-            int pT = row.getPaddingTop();
-            int pR = row.getPaddingRight();
-            int pB = row.getPaddingBottom();
-
-            Drawable rowBg = buildRowGlassDrawable(ctx, theme);
-            row.setTag(TAG_ROW_BG, rowBg);
-            row.setBackground(rowBg);
-            row.setPadding(pL, pT, pR, pB);
+        if (!force && row.getBackground() == expectedBg) {
+            return;
         }
+
+        int pL = row.getPaddingLeft();
+        int pT = row.getPaddingTop();
+        int pR = row.getPaddingRight();
+        int pB = row.getPaddingBottom();
+
+        Drawable rowBg = buildRowGlassDrawable(ctx, theme);
+        row.setTag(TAG_ROW_BG, rowBg);
+        row.setBackground(rowBg);
+        row.setPadding(pL, pT, pR, pB);
 
         if (row instanceof ViewGroup) {
             ViewGroup vg = (ViewGroup) row;

@@ -29,17 +29,18 @@ import java.util.List;
 
 /**
  * 切换账号 / 账号管理弹窗 (relogin/dialog/y + adapter f + holder g) 液态玻璃适配器。
+ * 兼容 9.3.85 (g: m..v) 与旧版 (g: n..w) 方法映射及新旧资源 ID。
  */
 final class AccountManageDialogStyler {
 
     private static final float HEADER_TITLE_SIZE_SP = 18.5f;
 
-    private static final int FALLBACK_TITLE_TV = 0x7f0a85b6;
-    private static final int FALLBACK_EDIT_TV = 0x7f0a82ac;
-    private static final int FALLBACK_SCROLL_VIEW = 0x7f0a0c2b;
-    private static final int FALLBACK_RECYCLER_VIEW = 0x7f0a6a24;
-    private static final int FALLBACK_ADD_ACCOUNT = 0x7f0a3d22;
-    private static final int FALLBACK_ADD_DIVIDER = 0x7f0a1a15;
+    private static final int[] FALLBACK_TITLE_TV = new int[]{0x7f0a8f02, 0x7f0a85b6};
+    private static final int[] FALLBACK_EDIT_TV = new int[]{0x7f0a8bc3, 0x7f0a82ac};
+    private static final int[] FALLBACK_SCROLL_VIEW = new int[]{0x7f0a0c5e, 0x7f0a0c2b};
+    private static final int[] FALLBACK_RECYCLER_VIEW = new int[]{0x7f0a7247, 0x7f0a6a24};
+    private static final int[] FALLBACK_ADD_ACCOUNT = new int[]{0x7f0a42d6, 0x7f0a3d22};
+    private static final int[] FALLBACK_ADD_DIVIDER = new int[]{0x7f0a1cb2, 0x7f0a1a15};
 
     private static final int TAG_KEY_ROW_GUARD = 0x5A5A2001;
     private static final int TAG_KEY_ROW_BG = 0x5A5A2002;
@@ -51,15 +52,15 @@ final class AccountManageDialogStyler {
     private static final int TAG_KEY_TITLE_GUARD = 0x5A5A2008;
 
     private static final class HolderMethods {
-        Method mUinTv;       // n()
-        Method mAvatar;      // o()
-        Method mCheckIv;     // p()
-        Method mContentView; // q()
-        Method mMinusIv;     // r()
-        Method mClearPwdBtn; // s()
-        Method mNickTv;      // u()
-        Method mNoPwdTv;     // v()
-        Method mDeleteTv;    // w()
+        Method mUinTv;       // 9.3.85: m() | 旧版: n()
+        Method mAvatar;      // 9.3.85: n() | 旧版: o()
+        Method mCheckIv;     // 9.3.85: o() | 旧版: p()
+        Method mContentView; // 9.3.85: p() | 旧版: q()
+        Method mMinusIv;     // 9.3.85: q() | 旧版: r()
+        Method mClearPwdBtn; // 9.3.85: r() | 旧版: s()
+        Method mNickTv;      // 9.3.85: t() | 旧版: u()
+        Method mNoPwdTv;     // 9.3.85: u() | 旧版: v()
+        Method mDeleteTv;    // 9.3.85: v() | 旧版: w()
     }
 
     private static volatile HolderMethods sHolderMethods;
@@ -83,11 +84,11 @@ final class AccountManageDialogStyler {
 
         View scrollV = resolveViewByIdOrType(root, FALLBACK_SCROLL_VIEW, "BounceScrollView");
         View recyclerV = resolveViewByIdOrType(root, FALLBACK_RECYCLER_VIEW, "RecyclerView");
-        View addAccV = root.findViewById(FALLBACK_ADD_ACCOUNT);
-        View dividerV = root.findViewById(FALLBACK_ADD_DIVIDER);
+        View addAccV = findFirstByIds(root, FALLBACK_ADD_ACCOUNT, View.class);
+        View dividerV = findFirstByIds(root, FALLBACK_ADD_DIVIDER, View.class);
 
-        TextView titleV = resolveTextViewById(root, FALLBACK_TITLE_TV);
-        TextView editBtn = resolveTextViewById(root, FALLBACK_EDIT_TV);
+        TextView titleV = findFirstByIds(root, FALLBACK_TITLE_TV, TextView.class);
+        TextView editBtn = findFirstByIds(root, FALLBACK_EDIT_TV, TextView.class);
         if (titleV == null || editBtn == null) {
             TextView[] fallbackTexts = findHeaderTitleAndEditBtn(root, scrollV);
             if (titleV == null) titleV = fallbackTexts[0];
@@ -132,6 +133,7 @@ final class AccountManageDialogStyler {
         }
 
         if (dividerV != null) {
+            clearAncestorsUpTo(listCard, dividerV);
             dividerV.setBackground(UiDsl.hairlineDividerDrawable(theme));
             ViewGroup.LayoutParams dlp = dividerV.getLayoutParams();
             if (dlp != null) {
@@ -146,7 +148,17 @@ final class AccountManageDialogStyler {
         }
 
         if (addAccV != null) {
+            clearAncestorsUpTo(listCard, addAccV);
             styleAddAccountRow(ctx, addAccV, theme);
+        }
+    }
+
+    private static void clearAncestorsUpTo(ViewGroup ancestor, View target) {
+        if (ancestor == null || target == null || !isAncestor(ancestor, target)) return;
+        ViewParent p = target.getParent();
+        while (p instanceof View && p != ancestor) {
+            ((View) p).setBackground(null);
+            p = p.getParent();
         }
     }
 
@@ -159,7 +171,6 @@ final class AccountManageDialogStyler {
         ViewParent tp = titleV.getParent();
         titleV.setVisibility(View.GONE);
         if (tp instanceof ViewGroup && tp != root && !isAncestor(tp, scrollV)) {
-            // 隐藏整个原生标题行，防止退出管理态时 y.V(false) 把 titleV 重新设为 VISIBLE
             ((View) tp).setVisibility(View.GONE);
         } else {
             guardAlwaysGone(titleV);
@@ -232,9 +243,6 @@ final class AccountManageDialogStyler {
         }
     }
 
-    /**
-     * 排除 BounceScrollView / RecyclerView 字段，定位 y 的真正根视图 T（0x7f0d17c5）。
-     */
     private static View findRealContentRoot(View searchRoot, Dialog dialog) {
         View best = null;
         for (Class<?> cur = dialog.getClass(); cur != null && cur != Dialog.class && cur != Object.class; cur = cur.getSuperclass()) {
@@ -266,15 +274,19 @@ final class AccountManageDialogStyler {
         return null;
     }
 
-    private static View resolveViewByIdOrType(View root, int id, String suffix) {
-        View byId = root.findViewById(id);
+    private static View resolveViewByIdOrType(View root, int[] ids, String suffix) {
+        View byId = findFirstByIds(root, ids, View.class);
         if (byId != null) return byId;
         return LoginViewFinder.findViewByTypeSuffix(root, suffix);
     }
 
-    private static TextView resolveTextViewById(View root, int id) {
-        View v = root.findViewById(id);
-        return (v instanceof TextView) ? (TextView) v : null;
+    @SuppressWarnings("unchecked")
+    private static <T extends View> T findFirstByIds(View root, int[] ids, Class<T> type) {
+        for (int id : ids) {
+            View v = root.findViewById(id);
+            if (type.isInstance(v)) return (T) v;
+        }
+        return null;
     }
 
     private static TextView[] findHeaderTitleAndEditBtn(View root, View scrollV) {
@@ -322,13 +334,27 @@ final class AccountManageDialogStyler {
                 continue;
             }
             if (!passedScroll) continue;
-            if (c.hasOnClickListeners() && out[1] == null) {
-                out[1] = c;
-            } else if (!(c instanceof ViewGroup) && !c.hasOnClickListeners() && out[0] == null) {
-                out[0] = c;
-            }
+            searchFooterRecursive(c, out);
         }
         return out;
+    }
+
+    private static void searchFooterRecursive(View v, View[] out) {
+        if (v == null) return;
+        if (v.hasOnClickListeners() && out[1] == null) {
+            out[1] = v;
+            return;
+        }
+        if (!(v instanceof ViewGroup) && !(v instanceof TextView) && !(v instanceof ImageView) && out[0] == null) {
+            out[0] = v;
+            return;
+        }
+        if (v instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) v;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                searchFooterRecursive(vg.getChildAt(i), out);
+            }
+        }
     }
 
     private static boolean isAncestor(ViewParent candidate, View target) {
@@ -622,18 +648,53 @@ final class AccountManageDialogStyler {
         if (cached != null) return cached;
         Class<?> clz = vh.getClass();
         if (!clz.getName().contains(".relogin.dialog.")) return null;
-        try {
-            HolderMethods hm = new HolderMethods();
-            hm.mUinTv = clz.getMethod("n");
-            hm.mAvatar = clz.getMethod("o");
-            hm.mCheckIv = clz.getMethod("p");
-            hm.mContentView = clz.getMethod("q");
-            hm.mMinusIv = clz.getMethod("r");
-            hm.mClearPwdBtn = clz.getMethod("s");
-            hm.mNickTv = clz.getMethod("u");
-            hm.mNoPwdTv = clz.getMethod("v");
-            hm.mDeleteTv = clz.getMethod("w");
+
+        // 9.3.85: m=uinTv, n=avatar, o=checkIv, p=contentView, q=minusIv, r=clearPwdBtn, t=nickTv, u=noPwdTv, v=deleteTv
+        HolderMethods hm = tryBindHolderMethods(clz, "m", "n", "o", "p", "q", "r", "t", "u", "v");
+        // 旧版:   n=uinTv, o=avatar, p=checkIv, q=contentView, r=minusIv, s=clearPwdBtn, u=nickTv, v=noPwdTv, w=deleteTv
+        if (hm == null) {
+            hm = tryBindHolderMethods(clz, "n", "o", "p", "q", "r", "s", "u", "v", "w");
+        }
+        if (hm != null) {
             sHolderMethods = hm;
+        }
+        return hm;
+    }
+
+    private static HolderMethods tryBindHolderMethods(
+            Class<?> clz,
+            String uinTv, String avatar, String checkIv, String contentView,
+            String minusIv, String clearPwdBtn, String nickTv, String noPwdTv, String deleteTv
+    ) {
+        try {
+            Method mUin = clz.getMethod(uinTv);
+            Method mAvatar = clz.getMethod(avatar);
+            Method mCheck = clz.getMethod(checkIv);
+            Method mContent = clz.getMethod(contentView);
+            Method mMinus = clz.getMethod(minusIv);
+            Method mClear = clz.getMethod(clearPwdBtn);
+            Method mNick = clz.getMethod(nickTv);
+            Method mNoPwd = clz.getMethod(noPwdTv);
+            Method mDel = clz.getMethod(deleteTv);
+
+            if (!mAvatar.getReturnType().getName().endsWith("QQProAvatarView")) return null;
+            if (!Button.class.isAssignableFrom(mClear.getReturnType())) return null;
+            if (!TextView.class.isAssignableFrom(mDel.getReturnType())) return null;
+            if (!TextView.class.isAssignableFrom(mNick.getReturnType())) return null;
+            if (!TextView.class.isAssignableFrom(mUin.getReturnType())) return null;
+            if (!ImageView.class.isAssignableFrom(mCheck.getReturnType())) return null;
+            if (!ImageView.class.isAssignableFrom(mMinus.getReturnType())) return null;
+
+            HolderMethods hm = new HolderMethods();
+            hm.mUinTv = mUin;
+            hm.mAvatar = mAvatar;
+            hm.mCheckIv = mCheck;
+            hm.mContentView = mContent;
+            hm.mMinusIv = mMinus;
+            hm.mClearPwdBtn = mClear;
+            hm.mNickTv = mNick;
+            hm.mNoPwdTv = mNoPwd;
+            hm.mDeleteTv = mDel;
             return hm;
         } catch (Throwable ignored) {
             return null;

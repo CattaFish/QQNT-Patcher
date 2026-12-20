@@ -93,7 +93,7 @@ public final class SystemBarsHelper {
 
     @SuppressWarnings("deprecation")
     public static void restore(Activity activity, Snapshot snap) {
-        if (snap == null || activity == null || activity.isDestroyed()) return;
+        if (snap == null || activity == null || activity.isFinishing() || activity.isDestroyed()) return;
         try {
             Window window = activity.getWindow();
             if (window == null) return;
