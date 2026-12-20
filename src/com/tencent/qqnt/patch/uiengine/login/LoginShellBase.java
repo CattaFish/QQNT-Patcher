@@ -40,6 +40,14 @@ abstract class LoginShellBase implements LoginUiController.LoginRenderer {
     private final LoginShellLayoutHelper mLayoutHelper = new LoginShellLayoutHelper();
     private final LoginTransitionAnimator mTransitionAnimator = new LoginTransitionAnimator();
     protected void onEnterSnapshotSkipped(LoginTransitionManager.Snapshot snap) {}
+    
+    protected boolean isManagedOverlayChild(View child) {
+        return false;
+    }
+
+    protected View buildOverlayView(Context ctx, UiTheme theme) {
+        return null;
+    }
 
     protected Activity mActivity;
     protected ViewGroup mRootView;
@@ -276,6 +284,11 @@ abstract class LoginShellBase implements LoginUiController.LoginRenderer {
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             mShellRoot.addView(scrollView, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                    
+            View overlayView = buildOverlayView(ctx, theme);
+            if (overlayView != null) {
+                mShellRoot.addView(overlayView);
+            }
 
             boolean forceShowBack = LoginInPlaceRouter.hasInPlaceBackStack(activity);
             View topBar = mTopBarBuilder.build(
@@ -381,7 +394,7 @@ abstract class LoginShellBase implements LoginUiController.LoginRenderer {
 
         for (int i = 0; i < mRootView.getChildCount(); i++) {
             View child = mRootView.getChildAt(i);
-            if (child == null || mShellTag.equals(child.getTag())) continue;
+            if (child == null || mShellTag.equals(child.getTag()) || isManagedOverlayChild(child)) continue;
             mSnapshot.recordStyleOnly(child);
             child.setVisibility(hideVis);
         }

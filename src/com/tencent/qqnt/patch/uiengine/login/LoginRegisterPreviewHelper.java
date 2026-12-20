@@ -2,10 +2,12 @@ package com.tencent.qqnt.patch.uiengine.login;
 
 import android.app.Activity;
 import android.app.Dialog;
+import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.os.Bundle;
 import android.view.View;
+import android.widget.TextView;
 
 import com.tencent.qqnt.patch.modules.misc.CustomUiModule;
 import com.tencent.qqnt.patch.ui.SettingDialogBuilder;
@@ -18,9 +20,13 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
+import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+
+import dalvik.system.DexFile;
 
 /**
  * 登录/注册界面预览调试入口（无需退出当前账号或走真实注册流程即可直达各页面核对 UI）。
@@ -42,10 +48,9 @@ public final class LoginRegisterPreviewHelper {
     private static final String FRAG_REG_NICK_PWD = "com.tencent.mobileqq.register.fragment.RegisterNickAndPwdFragment";
     private static final String FRAG_REG_FAILED = "com.tencent.mobileqq.register.fragment.RegisterFailedFragment";
 
-    private static final String[] SELECT_ACCOUNT_DIALOG_CANDIDATES = new String[]{
-            "com.tencent.mobileqq.widget.dd",
-            "com.tencent.mobileqq.widget.cu"
-    };
+    private static final String WIDGET_PKG_PREFIX = "com.tencent.mobileqq.widget.";
+
+    private static volatile Class<?> sSelectAccDialogCls;
 
     private LoginRegisterPreviewHelper() {}
 
@@ -62,7 +67,7 @@ public final class LoginRegisterPreviewHelper {
         cards.add(new SettingDialogBuilder.OptionCard("7. 上行短信发送页", "RegisterSendUpSms Activity"));
         cards.add(new SettingDialogBuilder.OptionCard("8. 设头像/昵称/密码页", "RegisterNickAndPwdFragment"));
         cards.add(new SettingDialogBuilder.OptionCard("9. 注册失败页", "RegisterFailedFragment"));
-        cards.add(new SettingDialogBuilder.OptionCard("10. 多账号选择弹窗", "widget/dd(cu) 短信/一键登录多号"));
+        cards.add(new SettingDialogBuilder.OptionCard("10. 多账号选择弹窗", "widget/动态定位 短信/一键登录多号"));
         cards.add(new SettingDialogBuilder.OptionCard("11. 全局确认弹窗", "QQCustomDialog 双按钮模式"));
         cards.add(new SettingDialogBuilder.OptionCard("12. 全局列表弹窗", "QQCustomDialog setItems 列表模式"));
 
@@ -199,7 +204,7 @@ public final class LoginRegisterPreviewHelper {
                     Object companion = f.get(null);
                     if (companion != null) {
                         Method m = companion.getClass().getMethod("a",
-                                android.content.Context.class, Intent.class, Class.class);
+                                Context.class, Intent.class, Class.class);
                         m.invoke(companion, activity, intent, fragClz);
                         return;
                     }
@@ -211,7 +216,7 @@ public final class LoginRegisterPreviewHelper {
         try {
             Class<?> qPubHelper = Class.forName(ACT_QPUBLIC + "$b", false, cl);
             Method m = qPubHelper.getMethod("a",
-                    android.content.Context.class, Intent.class, Class.class, Class.class);
+                    Context.class, Intent.class, Class.class, Class.class);
             m.invoke(null, activity, intent, actClz, fragClz);
             return;
         } catch (Throwable ignored) {}
@@ -241,20 +246,15 @@ public final class LoginRegisterPreviewHelper {
         params.put("key_unbind_account_tip_view_on_click_listener",
                 (View.OnClickListener) v -> ToastHelper.show(activity, "预览模式：解绑说明"));
 
-        Class<?> listenerClz = null;
-        Constructor<?> dlgCtor = null;
-        for (String cand : SELECT_ACCOUNT_DIALOG_CANDIDATES) {
-            try {
-                Class<?> dc = Class.forName(cand, false, cl);
-                Class<?> lc = Class.forName(cand + "$b", false, cl);
-                dlgCtor = dc.getConstructor(android.content.Context.class, Map.class, lc);
-                listenerClz = lc;
-                break;
-            } catch (Throwable ignored) {}
+        Class<?> dlgClz = discoverSelectAccountDialogClass(cl);
+        if (dlgClz == null) {
+            throw new ClassNotFoundException("未动态定位到多账号选择弹窗类");
         }
-        if (listenerClz == null || dlgCtor == null) {
-            throw new ClassNotFoundException("未找到多账号选择弹窗类 (dd / cu)");
+        Constructor<?> dlgCtor = findSelectAccountCtor(dlgClz);
+        if (dlgCtor == null) {
+            throw new NoSuchMethodException("未找到多账号选择弹窗构造器: " + dlgClz.getName());
         }
+        Class<?> listenerClz = dlgCtor.getParameterTypes()[2];
 
         final Dialog[] holder = new Dialog[1];
         Object listener = Proxy.newProxyInstance(cl, new Class<?>[]{listenerClz}, (p, method, args) -> {
@@ -275,10 +275,95 @@ public final class LoginRegisterPreviewHelper {
         dialog.show();
     }
 
+    private static Class<?> discoverSelectAccountDialogClass(ClassLoader cl) {
+        Class<?> cached = sSelectAccDialogCls;
+        if (cached != null) return cached;
+        if (cl == null) return null;
+
+        Object pathList = getFieldUpHierarchy(cl, "pathList");
+        Object dexElementsObj = (pathList != null) ? getFieldUpHierarchy(pathList, "dexElements") : null;
+        if (!(dexElementsObj instanceof Object[])) return null;
+
+        for (Object elem : (Object[]) dexElementsObj) {
+            if (elem == null) continue;
+            Object dexFileObj = getFieldUpHierarchy(elem, "dexFile");
+            if (!(dexFileObj instanceof DexFile)) continue;
+            Enumeration<String> entries;
+            try {
+                entries = ((DexFile) dexFileObj).entries();
+            } catch (Throwable ignored) {
+                continue;
+            }
+            while (entries != null && entries.hasMoreElements()) {
+                String name = entries.nextElement();
+                if (name == null || !name.startsWith(WIDGET_PKG_PREFIX) || name.indexOf('$') >= 0) continue;
+                String simple = name.substring(WIDGET_PKG_PREFIX.length());
+                if (simple.indexOf('.') >= 0) continue;
+                if (simple.length() > 3 && !simple.toLowerCase(Locale.ROOT).contains("selectaccount")) continue;
+
+                try {
+                    Class<?> cls = Class.forName(name, false, cl);
+                    if (isSelectAccountDialogClass(cls)) {
+                        sSelectAccDialogCls = cls;
+                        return cls;
+                    }
+                } catch (Throwable ignored) {}
+            }
+        }
+        return null;
+    }
+
+    private static boolean isSelectAccountDialogClass(Class<?> cls) {
+        if (cls == null || !Dialog.class.isAssignableFrom(cls)) return false;
+        if (findSelectAccountCtor(cls) == null) return false;
+
+        boolean hasRv = false;
+        boolean hasBounce = false;
+        boolean hasFloating = false;
+        int textCount = 0;
+        for (Field f : cls.getDeclaredFields()) {
+            if (Modifier.isStatic(f.getModifiers())) continue;
+            String tn = f.getType().getName();
+            if (tn.endsWith("RecyclerView")) hasRv = true;
+            else if (tn.endsWith("BounceScrollView")) hasBounce = true;
+            else if (tn.endsWith("QUSHalfScreenFloatingView")) hasFloating = true;
+            else if (TextView.class.isAssignableFrom(f.getType())) textCount++;
+        }
+        return hasRv && hasBounce && hasFloating && textCount >= 2;
+    }
+
+    private static Constructor<?> findSelectAccountCtor(Class<?> cls) {
+        for (Constructor<?> ctor : cls.getConstructors()) {
+            Class<?>[] ps = ctor.getParameterTypes();
+            if (ps.length == 3
+                    && ps[0] == Context.class
+                    && ps[1] == Map.class
+                    && ps[2].isInterface()
+                    && ps[2].getDeclaringClass() == cls) {
+                return ctor;
+            }
+        }
+        return null;
+    }
+
+    private static Object getFieldUpHierarchy(Object target, String name) {
+        for (Class<?> cur = target.getClass(); cur != null && cur != Object.class; cur = cur.getSuperclass()) {
+            try {
+                Field f = cur.getDeclaredField(name);
+                f.setAccessible(true);
+                return f.get(target);
+            } catch (NoSuchFieldException ignored) {
+            } catch (Throwable ignored) {
+                return null;
+            }
+        }
+        return null;
+    }
+
     private static void launchCustomDialogPreview(Activity activity, boolean listMode) throws Exception {
         ClassLoader cl = activity.getClassLoader();
         Class<?> utilClz = Class.forName("com.tencent.mobileqq.utils.DialogUtil", false, cl);
-        Method createM = utilClz.getMethod("createCustomDialog", android.content.Context.class, int.class);
+        Method createM = utilClz.getMethod("createCustomDialog", Context.class, int.class);
         Object dlg = createM.invoke(null, activity, 230);
         if (!(dlg instanceof Dialog)) return;
 

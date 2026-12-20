@@ -21,6 +21,7 @@ import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
 import android.widget.Button;
+import android.widget.ImageView;
 import android.widget.TextView;
 
 import com.tencent.qqnt.patch.modules.misc.CustomUiModule;
@@ -37,23 +38,16 @@ import java.util.Map;
 import java.util.WeakHashMap;
 
 /**
- * 全局 ActionSheet 液态玻璃适配器：
- * - 登录/注册页内复用缓存壁纸实时折射并跟随 custom_ui 外观模式
- * - 非登录页使用独立磨砂玻璃底并严格跟随 QQ 内部日夜模式（避免串用残留壁纸）
- * - 兼容 prepareContentViews() / updateAllButton() 重建与 show(ZI) 的 adjustNavigationBar 覆盖
+ * 全局 ActionSheet 液态玻璃适配器（完全去硬编码资源 ID）：
+ * - 基于未混淆字段 (mainTitleText / mCancelText / mContentContainer / mActionView / mRootView)
+ *   与控件类型 (Button / TextView / 分隔 View) 识别，免疫跨版本 resources.arsc 偏移
+ * - 登录/注册页内复用缓存壁纸实时折射并跟随 custom_ui 外观模式；非登录页严格跟随 QQ 内部日夜
  */
 public final class ActionSheetStyler {
 
     private static final String TAG = "ActionSheetStyler";
     private static final String NO_CACHE_SCENE = "__no_cache__";
     private static final float SHEET_RADIUS_DP = 22f;
-
-    private static final int FALLBACK_MAIN_TITLE_TV = 0x7f0a0131;
-    private static final int FALLBACK_BTN_TITLE_TV = 0x7f0a011d;
-    private static final int FALLBACK_BTN_SUB_TV = 0x7f0a809f;
-    private static final int FALLBACK_CANCEL_BTN = 0x7f0a011c;
-    private static final int FALLBACK_ACCUSE_BTN = 0x7f0a011b;
-    private static final int FALLBACK_CANCEL_GAP = 0x7f0a0124;
 
     private static final int TAG_ROW_BG = 0x5A5A9001;
     private static final int TAG_GAP_BG = 0x5A5A9002;
@@ -126,7 +120,6 @@ public final class ActionSheetStyler {
                 && st.appliedSceneCache == allowSceneCache;
 
         if (themeUnchanged) {
-            // 始终重新同步透明窗口参数，防止 show(ZI) 内的 adjustNavigationBar 覆写导航栏颜色
             configureDialogWindow(dialog, st, theme);
             if (anyChildUnstyled(dialog, contentContainer)) {
                 styleContentChildren(ctx, dialog, st.snapshot, contentContainer, theme);
@@ -192,14 +185,16 @@ public final class ActionSheetStyler {
         if (!(contentContainer.getBackground() instanceof ScreenGlassSheetDrawable)) {
             return true;
         }
+        Context ctx = contentContainer.getContext();
         CharSequence cancelText = getFieldOrNull(dialog, "mCancelText", CharSequence.class);
         int count = contentContainer.getChildCount();
+        int cancelIdx = findCancelContainerIndex(contentContainer, cancelText, -1);
+
         for (int i = 0; i < count; i++) {
             View child = contentContainer.getChildAt(i);
             if (child == null) continue;
-            if (isCancelContainer(child, cancelText, i == count - 1)) {
-                View cancelBtn = resolveCancelButton(child);
-                if (cancelBtn != null && cancelBtn.getBackground() != cancelBtn.getTag(TAG_ROW_BG)) {
+            if (i == cancelIdx) {
+                if (isCancelContainerUnstyled(ctx, child, cancelText)) {
                     return true;
                 }
                 continue;
@@ -208,11 +203,28 @@ public final class ActionSheetStyler {
             if (expected != null && child.getBackground() != expected) {
                 return true;
             }
-            if (expected == null && !isThinDivider(contentContainer.getContext(), child)) {
+            if (expected == null && !isDividerView(ctx, child)) {
                 return true;
             }
         }
         return false;
+    }
+
+    private static boolean isCancelContainerUnstyled(Context ctx, View cancelContainer, CharSequence cancelText) {
+        List<Button> buttons = new ArrayList<>();
+        collectButtons(cancelContainer, buttons);
+        Button cancelBtn = resolveCancelButton(buttons, cancelText);
+        if (cancelBtn != null && cancelBtn.getBackground() != cancelBtn.getTag(TAG_ROW_BG)) {
+            return true;
+        }
+        for (Button b : buttons) {
+            if (b != cancelBtn && b.getVisibility() == View.VISIBLE
+                    && b.getBackground() != b.getTag(TAG_ROW_BG)) {
+                return true;
+            }
+        }
+        View gapV = findGapView(ctx, cancelContainer);
+        return gapV != null && gapV.getBackground() != gapV.getTag(TAG_GAP_BG);
     }
 
     private static void styleContentChildren(
@@ -220,31 +232,25 @@ public final class ActionSheetStyler {
         int count = contentContainer.getChildCount();
         if (count == 0) return;
 
-        CharSequence mainTitle = getFieldOrNull(dialog, "mMainTitle", CharSequence.class);
-        TextView mainTitleTv = getFieldOrNull(dialog, "mainTitleText", TextView.class);
         CharSequence cancelText = getFieldOrNull(dialog, "mCancelText", CharSequence.class);
+        TextView mainTitleTv = getFieldOrNull(dialog, "mainTitleText", TextView.class);
 
         int titleIdx = -1;
-        int cancelIdx = -1;
-        for (int i = 0; i < count; i++) {
-            View c = contentContainer.getChildAt(i);
-            if (c == null) continue;
-            if (titleIdx == -1 && i == 0
-                    && ((mainTitleTv != null && (c == mainTitleTv || isUnder(c, mainTitleTv)))
-                    || (mainTitle != null && c.findViewById(FALLBACK_MAIN_TITLE_TV) != null))) {
-                titleIdx = i;
-            }
-            if (cancelIdx == -1 && isCancelContainer(c, cancelText, i == count - 1)) {
-                cancelIdx = i;
+        if (mainTitleTv != null) {
+            View first = contentContainer.getChildAt(0);
+            if (first == mainTitleTv || isUnder(first, mainTitleTv)) {
+                titleIdx = 0;
             }
         }
+
+        int cancelIdx = findCancelContainerIndex(contentContainer, cancelText, titleIdx);
 
         int firstBtnIdx = -1;
         int lastBtnIdx = -1;
         for (int i = 0; i < count; i++) {
             if (i == titleIdx || i == cancelIdx) continue;
             View c = contentContainer.getChildAt(i);
-            if (c == null || isThinDivider(ctx, c)) continue;
+            if (c == null || isDividerView(ctx, c)) continue;
             if (firstBtnIdx == -1) firstBtnIdx = i;
             lastBtnIdx = i;
         }
@@ -260,10 +266,12 @@ public final class ActionSheetStyler {
             if (i == titleIdx) {
                 styleTitleRow(snap, c, mainTitleTv, theme, hairlinePx, i < count - 1);
             } else if (i == cancelIdx) {
-                styleCancelContainer(ctx, snap, c, theme, pressColor, hairlinePx);
-            } else if (isThinDivider(ctx, c)) {
+                styleCancelContainer(ctx, snap, c, cancelText, theme, pressColor, hairlinePx);
+            } else if (isDividerView(ctx, c)) {
                 snap.recordStyleOnly(c);
-                Drawable divBg = UiDsl.hairlineDividerDrawable(theme);
+                Drawable divBg = isThickDivider(ctx, c)
+                        ? new ColorDrawable(theme.isNight ? Color.argb(28, 255, 255, 255) : Color.argb(18, 24, 34, 52))
+                        : UiDsl.hairlineDividerDrawable(theme);
                 c.setTag(TAG_ROW_BG, divBg);
                 c.setBackground(divBg);
             } else {
@@ -272,6 +280,33 @@ public final class ActionSheetStyler {
                 styleActionRow(snap, c, theme, roundTop ? rPx : 0f, pressColor, drawDivider, hairlinePx);
             }
         }
+    }
+
+    private static int findCancelContainerIndex(ViewGroup contentContainer, CharSequence cancelText, int titleIdx) {
+        if (cancelText == null) return -1;
+        int count = contentContainer.getChildCount();
+        for (int i = count - 1; i >= 0; i--) {
+            if (i == titleIdx) continue;
+            View c = contentContainer.getChildAt(i);
+            if (c instanceof ViewGroup && isCancelContainer((ViewGroup) c, cancelText, i == count - 1)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private static boolean isCancelContainer(ViewGroup child, CharSequence cancelText, boolean isLast) {
+        List<Button> buttons = new ArrayList<>();
+        collectButtons(child, buttons);
+        if (buttons.isEmpty()) return false;
+        String target = cancelText.toString().trim();
+        for (Button b : buttons) {
+            CharSequence bt = b.getText();
+            if (bt != null && target.equals(bt.toString().trim())) {
+                return true;
+            }
+        }
+        return isLast && resolveCancelButton(buttons, cancelText) != null;
     }
 
     private static void styleTitleRow(
@@ -287,14 +322,9 @@ public final class ActionSheetStyler {
         titleRow.setBackground(bg);
         titleRow.setPadding(pL, pT, pR, pB);
 
-        TextView tv = mainTitleTv;
-        if (tv == null) {
-            View byId = titleRow.findViewById(FALLBACK_MAIN_TITLE_TV);
-            if (byId instanceof TextView) tv = (TextView) byId;
-        }
-        if (tv != null) {
-            snap.recordStyleOnly(tv);
-            tv.setTextColor(theme.textSecondary);
+        if (mainTitleTv != null) {
+            snap.recordStyleOnly(mainTitleTv);
+            mainTitleTv.setTextColor(theme.textSecondary);
         }
     }
 
@@ -316,24 +346,8 @@ public final class ActionSheetStyler {
         row.setBackground(bg);
         row.setPadding(pL, pT, pR, pB);
 
-        View titleV = row.findViewById(FALLBACK_BTN_TITLE_TV);
-        View subV = row.findViewById(FALLBACK_BTN_SUB_TV);
-        if (titleV instanceof TextView) {
-            TextView tv = (TextView) titleV;
-            snap.recordStyleOnly(tv);
-            if (!GlassSupport.isDangerRed(tv.getCurrentTextColor())) {
-                tv.setTextColor(theme.textPrimary);
-            }
-            if (subV instanceof TextView) {
-                TextView stv = (TextView) subV;
-                snap.recordStyleOnly(stv);
-                stv.setTextColor(theme.textSecondary);
-            }
-            return;
-        }
-
         List<TextView> texts = new ArrayList<>();
-        collectTexts(row, texts);
+        collectVisibleTexts(row, texts);
         for (int i = 0; i < texts.size(); i++) {
             TextView tv = texts.get(i);
             snap.recordStyleOnly(tv);
@@ -348,25 +362,15 @@ public final class ActionSheetStyler {
     }
 
     private static void styleCancelContainer(
-            Context ctx, ViewSnapshot snap, View cancelContainer, UiTheme theme, int pressColor, int hairlinePx) {
+            Context ctx, ViewSnapshot snap, View cancelContainer, CharSequence cancelText,
+            UiTheme theme, int pressColor, int hairlinePx) {
         snap.recordStyleOnly(cancelContainer);
         cancelContainer.setBackground(null);
-
-        View gapV = cancelContainer.findViewById(FALLBACK_CANCEL_GAP);
-        if (gapV == null && cancelContainer instanceof ViewGroup) {
-            int maxGapH = UiDsl.dp(ctx, 18f);
-            ViewGroup cg = (ViewGroup) cancelContainer;
-            for (int i = 0; i < cg.getChildCount(); i++) {
-                View c = cg.getChildAt(i);
-                if (c == null || c instanceof Button || c instanceof TextView || c instanceof ViewGroup) continue;
-                ViewGroup.LayoutParams lp = c.getLayoutParams();
-                int h = (lp != null && lp.height > 0) ? lp.height : c.getHeight();
-                if (h > 0 && h <= maxGapH) {
-                    gapV = c;
-                    break;
-                }
-            }
+        if (cancelContainer instanceof ViewGroup) {
+            clearNestedGroupBackgrounds(snap, (ViewGroup) cancelContainer);
         }
+
+        View gapV = findGapView(ctx, cancelContainer);
         if (gapV != null) {
             snap.recordStyleOnly(gapV);
             int gapColor = theme.isNight
@@ -377,14 +381,17 @@ public final class ActionSheetStyler {
             gapV.setBackground(gapBg);
         }
 
-        View accuseBtn = cancelContainer.findViewById(FALLBACK_ACCUSE_BTN);
-        if (accuseBtn instanceof TextView && accuseBtn.getVisibility() == View.VISIBLE) {
-            styleSingleCancelButton(snap, (TextView) accuseBtn, theme.textPrimary, pressColor, true, theme.dividerColor, hairlinePx);
-        }
+        List<Button> buttons = new ArrayList<>();
+        collectButtons(cancelContainer, buttons);
+        Button cancelBtn = resolveCancelButton(buttons, cancelText);
 
-        View cancelBtn = resolveCancelButton(cancelContainer);
-        if (cancelBtn instanceof TextView) {
-            styleSingleCancelButton(snap, (TextView) cancelBtn, theme.textPrimary, pressColor, false, 0, hairlinePx);
+        for (Button b : buttons) {
+            if (b != cancelBtn && b.getVisibility() == View.VISIBLE) {
+                styleSingleCancelButton(snap, b, theme.textPrimary, pressColor, true, theme.dividerColor, hairlinePx);
+            }
+        }
+        if (cancelBtn != null) {
+            styleSingleCancelButton(snap, cancelBtn, theme.textPrimary, pressColor, false, 0, hairlinePx);
         }
     }
 
@@ -407,37 +414,75 @@ public final class ActionSheetStyler {
         }
     }
 
-    private static View resolveCancelButton(View cancelContainer) {
-        View byId = cancelContainer.findViewById(FALLBACK_CANCEL_BTN);
-        if (byId instanceof Button) return byId;
-        if (cancelContainer instanceof ViewGroup) {
-            ViewGroup cg = (ViewGroup) cancelContainer;
-            for (int i = cg.getChildCount() - 1; i >= 0; i--) {
-                View c = cg.getChildAt(i);
-                if (c instanceof Button && c.getVisibility() == View.VISIBLE) {
-                    return c;
+    private static Button resolveCancelButton(List<Button> buttons, CharSequence cancelText) {
+        if (buttons.isEmpty()) return null;
+        String target = (cancelText != null) ? cancelText.toString().trim() : "";
+        if (!target.isEmpty()) {
+            for (int i = buttons.size() - 1; i >= 0; i--) {
+                Button b = buttons.get(i);
+                CharSequence bt = b.getText();
+                if (bt != null && target.equals(bt.toString().trim())) {
+                    return b;
                 }
+            }
+        }
+        for (int i = buttons.size() - 1; i >= 0; i--) {
+            Button b = buttons.get(i);
+            if (b.getVisibility() == View.VISIBLE) {
+                return b;
             }
         }
         return null;
     }
 
-    private static boolean isCancelContainer(View child, CharSequence cancelText, boolean isLast) {
-        if (child.findViewById(FALLBACK_CANCEL_BTN) != null) return true;
-        if (cancelText != null && isLast && child instanceof ViewGroup) {
-            ViewGroup cg = (ViewGroup) child;
-            for (int i = 0; i < cg.getChildCount(); i++) {
-                if (cg.getChildAt(i) instanceof Button) return true;
+    private static void collectButtons(View v, List<Button> out) {
+        if (v instanceof Button) {
+            out.add((Button) v);
+            return;
+        }
+        if (v instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) v;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                collectButtons(vg.getChildAt(i), out);
             }
         }
-        return false;
     }
 
-    private static boolean isThinDivider(Context ctx, View v) {
-        if (v == null || v instanceof ViewGroup || v instanceof TextView) return false;
+    private static View findGapView(Context ctx, View root) {
+        int maxGapH = UiDsl.dp(ctx, 18f);
+        return findGapViewRecursive(root, maxGapH);
+    }
+
+    private static View findGapViewRecursive(View v, int maxGapH) {
+        if (v == null || v instanceof Button || v instanceof TextView || v instanceof ImageView) {
+            return null;
+        }
+        if (v instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) v;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                View hit = findGapViewRecursive(vg.getChildAt(i), maxGapH);
+                if (hit != null) return hit;
+            }
+            return null;
+        }
         ViewGroup.LayoutParams lp = v.getLayoutParams();
         int h = (lp != null && lp.height > 0) ? lp.height : v.getHeight();
-        return h > 0 && h <= UiDsl.dp(ctx, 3f);
+        return (h > 0 && h <= maxGapH) ? v : null;
+    }
+
+    private static boolean isDividerView(Context ctx, View v) {
+        if (v == null || v instanceof ViewGroup || v instanceof TextView || v instanceof ImageView) {
+            return false;
+        }
+        ViewGroup.LayoutParams lp = v.getLayoutParams();
+        int h = (lp != null && lp.height > 0) ? lp.height : v.getHeight();
+        return h > 0 && h <= UiDsl.dp(ctx, 12f);
+    }
+
+    private static boolean isThickDivider(Context ctx, View v) {
+        ViewGroup.LayoutParams lp = v.getLayoutParams();
+        int h = (lp != null && lp.height > 0) ? lp.height : v.getHeight();
+        return h > UiDsl.dp(ctx, 3f);
     }
 
     private static void clearNestedGroupBackgrounds(ViewSnapshot snap, ViewGroup vg) {
@@ -453,7 +498,8 @@ public final class ActionSheetStyler {
         }
     }
 
-    private static void collectTexts(View v, List<TextView> out) {
+    private static void collectVisibleTexts(View v, List<TextView> out) {
+        if (v == null || v.getVisibility() == View.GONE) return;
         if (v instanceof TextView) {
             out.add((TextView) v);
             return;
@@ -461,7 +507,7 @@ public final class ActionSheetStyler {
         if (v instanceof ViewGroup) {
             ViewGroup vg = (ViewGroup) v;
             for (int i = 0; i < vg.getChildCount(); i++) {
-                collectTexts(vg.getChildAt(i), out);
+                collectVisibleTexts(vg.getChildAt(i), out);
             }
         }
     }

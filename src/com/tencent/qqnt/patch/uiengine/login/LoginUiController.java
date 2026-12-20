@@ -332,6 +332,8 @@ public final class LoginUiController {
                 return new SmsVerifySecondPageRenderer();
             case LoginSceneRegistry.FRAG_LOGIN_HELP:
                 return new LoginHelpRenderer();
+            case LoginSceneRegistry.FRAG_ACCOUNT_HINT:
+                return new AccountLoginHintRenderer();
             default:
                 return null;
         }

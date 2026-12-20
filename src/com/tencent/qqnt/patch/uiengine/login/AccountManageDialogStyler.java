@@ -28,19 +28,14 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 切换账号 / 账号管理弹窗 (relogin/dialog/y + adapter f + holder g) 液态玻璃适配器。
- * 兼容 9.3.85 (g: m..v) 与旧版 (g: n..w) 方法映射及新旧资源 ID。
+ * 切换账号 / 账号管理弹窗 (relogin/dialog/*) 液态玻璃适配器：
+ * - 弹窗控件优先扫描 Dialog 子类自身字段 + 语义校验，兼容添加账号在 BounceScrollView 内/外两种布局
+ * - ViewHolder 优先按运行时控件类型、包含关系与交互状态解析字段，免疫 getter 方法名混淆偏移
+ * - 兼容 9.5.0 (l..u)、9.3.85 (m..v) 与旧版 (n..w) 方法映射作为二级兜底
  */
 final class AccountManageDialogStyler {
 
     private static final float HEADER_TITLE_SIZE_SP = 18.5f;
-
-    private static final int[] FALLBACK_TITLE_TV = new int[]{0x7f0a8f02, 0x7f0a85b6};
-    private static final int[] FALLBACK_EDIT_TV = new int[]{0x7f0a8bc3, 0x7f0a82ac};
-    private static final int[] FALLBACK_SCROLL_VIEW = new int[]{0x7f0a0c5e, 0x7f0a0c2b};
-    private static final int[] FALLBACK_RECYCLER_VIEW = new int[]{0x7f0a7247, 0x7f0a6a24};
-    private static final int[] FALLBACK_ADD_ACCOUNT = new int[]{0x7f0a42d6, 0x7f0a3d22};
-    private static final int[] FALLBACK_ADD_DIVIDER = new int[]{0x7f0a1cb2, 0x7f0a1a15};
 
     private static final int TAG_KEY_ROW_GUARD = 0x5A5A2001;
     private static final int TAG_KEY_ROW_BG = 0x5A5A2002;
@@ -51,19 +46,41 @@ final class AccountManageDialogStyler {
     private static final int TAG_KEY_DEL_BTN_BG = 0x5A5A2007;
     private static final int TAG_KEY_TITLE_GUARD = 0x5A5A2008;
 
-    private static final class HolderMethods {
-        Method mUinTv;       // 9.3.85: m() | 旧版: n()
-        Method mAvatar;      // 9.3.85: n() | 旧版: o()
-        Method mCheckIv;     // 9.3.85: o() | 旧版: p()
-        Method mContentView; // 9.3.85: p() | 旧版: q()
-        Method mMinusIv;     // 9.3.85: q() | 旧版: r()
-        Method mClearPwdBtn; // 9.3.85: r() | 旧版: s()
-        Method mNickTv;      // 9.3.85: t() | 旧版: u()
-        Method mNoPwdTv;     // 9.3.85: u() | 旧版: v()
-        Method mDeleteTv;    // 9.3.85: v() | 旧版: w()
+    private static final class DialogViews {
+        View scrollV;
+        View recyclerV;
+        TextView titleV;
+        TextView editBtn;
+        View addAccV;
+        View dividerV;
     }
 
-    private static volatile HolderMethods sHolderMethods;
+    private static final class HolderBinding {
+        Field fUinTv;
+        Field fAvatar;
+        Field fCheckIv;
+        Field fContentView;
+        Field fMinusIv;
+        Field fClearPwdBtn;
+        Field fNickTv;
+        Field fNoPwdTv;
+        Field fDeleteTv;
+
+        Method mUinTv;
+        Method mAvatar;
+        Method mCheckIv;
+        Method mContentView;
+        Method mMinusIv;
+        Method mClearPwdBtn;
+        Method mNickTv;
+        Method mNoPwdTv;
+        Method mDeleteTv;
+
+        boolean useFields;
+    }
+
+    private static volatile String sCachedHolderClassName;
+    private static volatile HolderBinding sCachedHolderBinding;
 
     private AccountManageDialogStyler() {}
 
@@ -82,26 +99,43 @@ final class AccountManageDialogStyler {
             return;
         }
 
-        View scrollV = resolveViewByIdOrType(root, FALLBACK_SCROLL_VIEW, "BounceScrollView");
-        View recyclerV = resolveViewByIdOrType(root, FALLBACK_RECYCLER_VIEW, "RecyclerView");
-        View addAccV = findFirstByIds(root, FALLBACK_ADD_ACCOUNT, View.class);
-        View dividerV = findFirstByIds(root, FALLBACK_ADD_DIVIDER, View.class);
+        DialogViews dv = resolveDialogViews(dialog, root, headerView);
+        View scrollV = dv.scrollV;
+        View recyclerV = dv.recyclerV;
+        ViewGroup listCard = resolveListCard(root, scrollV, recyclerV);
 
-        TextView titleV = findFirstByIds(root, FALLBACK_TITLE_TV, TextView.class);
-        TextView editBtn = findFirstByIds(root, FALLBACK_EDIT_TV, TextView.class);
-        if (titleV == null || editBtn == null) {
-            TextView[] fallbackTexts = findHeaderTitleAndEditBtn(root, scrollV);
-            if (titleV == null) titleV = fallbackTexts[0];
-            if (editBtn == null) editBtn = fallbackTexts[1];
+        if (dv.titleV == null || dv.editBtn == null) {
+            TextView[] fallbackTexts = findHeaderTitleAndEditBtn(root, scrollV, listCard, dv.addAccV);
+            if (dv.titleV == null) dv.titleV = fallbackTexts[0];
+            if (dv.editBtn == null) dv.editBtn = fallbackTexts[1];
         }
 
-        String headerTitle = LoginViewFinder.extractTextAnyVisibility(titleV);
+        if (dv.addAccV == null || dv.dividerV == null) {
+            ViewGroup rvParent = (recyclerV != null && recyclerV.getParent() instanceof ViewGroup
+                    && recyclerV.getParent() != root)
+                    ? (ViewGroup) recyclerV.getParent() : null;
+            if (rvParent != null && rvParent != listCard) {
+                View[] innerPair = findFooterDividerAndAddBtn(rvParent, null, recyclerV);
+                if (dv.dividerV == null) dv.dividerV = innerPair[0];
+                if (dv.addAccV == null) dv.addAccV = innerPair[1];
+            }
+            if (dv.addAccV == null || dv.dividerV == null) {
+                View[] footerPair = findFooterDividerAndAddBtn(listCard, scrollV, recyclerV);
+                if (dv.dividerV == null) dv.dividerV = footerPair[0];
+                if (dv.addAccV == null) dv.addAccV = footerPair[1];
+            }
+        }
+        if (dv.addAccV == null) {
+            dv.addAccV = findAddAccountFallback(root, headerView, recyclerV);
+        }
+
+        String headerTitle = LoginViewFinder.extractTextAnyVisibility(dv.titleV);
         if (headerTitle.isEmpty()) headerTitle = "选择要登录的账号";
 
-        detachEditAndHideNativeTitle(root, scrollV, titleV, editBtn);
+        detachEditAndHideNativeTitle(root, scrollV, dv.titleV, dv.editBtn);
 
         if (headerView != null) {
-            DialogHeaderStyler.decorateHeader(ctx, headerView, theme, headerTitle, editBtn, HEADER_TITLE_SIZE_SP);
+            DialogHeaderStyler.decorateHeader(ctx, headerView, theme, headerTitle, dv.editBtn, HEADER_TITLE_SIZE_SP);
         }
 
         root.setBackground(null);
@@ -109,7 +143,6 @@ final class AccountManageDialogStyler {
         int padH = UiDsl.dp(ctx, 16f);
         root.setPadding(padH, UiDsl.dp(ctx, 14f), padH, navH + UiDsl.dp(ctx, 20f));
 
-        ViewGroup listCard = resolveListCard(root, scrollV, recyclerV);
         if (listCard != null) {
             listCard.setBackground(UiDsl.roundedRect(ctx, theme.inputBgColor, 16f, theme.inputStrokeColor, 1f));
             try {
@@ -120,22 +153,17 @@ final class AccountManageDialogStyler {
             scrollV.setBackground(null);
         }
 
-        if (addAccV == null || dividerV == null) {
-            View[] footerPair = findFooterDividerAndAddBtn(listCard, scrollV);
-            if (dividerV == null) dividerV = footerPair[0];
-            if (addAccV == null) addAccV = footerPair[1];
-        }
-
         if (recyclerV instanceof ViewGroup) {
             recyclerV.setBackgroundColor(Color.TRANSPARENT);
             replaceAccountListDivider(ctx, recyclerV, theme);
-            attachAccountRowThemeSync(ctx, (ViewGroup) recyclerV, addAccV, theme);
+            attachAccountRowThemeSync(ctx, (ViewGroup) recyclerV, dv.addAccV, theme);
         }
 
-        if (dividerV != null) {
-            clearAncestorsUpTo(listCard, dividerV);
-            dividerV.setBackground(UiDsl.hairlineDividerDrawable(theme));
-            ViewGroup.LayoutParams dlp = dividerV.getLayoutParams();
+        ViewGroup clearLimit = (listCard != null) ? listCard : (root instanceof ViewGroup ? (ViewGroup) root : null);
+        if (dv.dividerV != null) {
+            clearAncestorsUpTo(clearLimit, dv.dividerV);
+            dv.dividerV.setBackground(UiDsl.hairlineDividerDrawable(theme));
+            ViewGroup.LayoutParams dlp = dv.dividerV.getLayoutParams();
             if (dlp != null) {
                 dlp.height = UiDsl.hairlinePx(ctx);
                 if (dlp instanceof ViewGroup.MarginLayoutParams) {
@@ -143,14 +171,94 @@ final class AccountManageDialogStyler {
                     ((ViewGroup.MarginLayoutParams) dlp).leftMargin = inset;
                     ((ViewGroup.MarginLayoutParams) dlp).rightMargin = inset;
                 }
-                dividerV.setLayoutParams(dlp);
+                dv.dividerV.setLayoutParams(dlp);
             }
         }
 
-        if (addAccV != null) {
-            clearAncestorsUpTo(listCard, addAccV);
-            styleAddAccountRow(ctx, addAccV, theme);
+        if (dv.addAccV != null) {
+            clearAncestorsUpTo(clearLimit, dv.addAccV);
+            styleAddAccountRow(ctx, dv.addAccV, theme);
         }
+    }
+
+    private static DialogViews resolveDialogViews(Dialog dialog, View root, View headerView) {
+        DialogViews dv = new DialogViews();
+        List<TextView> textFields = new ArrayList<>();
+        List<View> clickableGroupFields = new ArrayList<>();
+        List<View> plainDividerFields = new ArrayList<>();
+
+        for (Class<?> cur = dialog.getClass(); cur != null && cur != Object.class; cur = cur.getSuperclass()) {
+            String cn = cur.getName();
+            if (cn.endsWith(".LoginHalfScreenDialog") || cn.endsWith(".QUICompatDialog") || "android.app.Dialog".equals(cn)) {
+                break;
+            }
+            for (Field f : cur.getDeclaredFields()) {
+                if (Modifier.isStatic(f.getModifiers())) continue;
+                try {
+                    f.setAccessible(true);
+                    Object val = f.get(dialog);
+                    if (!(val instanceof View)) continue;
+                    View v = (View) val;
+                    if (v == root || v == headerView || isAncestor(headerView, v)) continue;
+
+                    String tName = v.getClass().getName();
+                    if (dv.scrollV == null && tName.endsWith("BounceScrollView")) {
+                        dv.scrollV = v;
+                    } else if (dv.recyclerV == null && tName.endsWith("RecyclerView")) {
+                        dv.recyclerV = v;
+                    } else if (v instanceof TextView && !(v instanceof Button)) {
+                        textFields.add((TextView) v);
+                    } else if (v instanceof ViewGroup && v.hasOnClickListeners()) {
+                        clickableGroupFields.add(v);
+                    } else if (!(v instanceof ViewGroup) && !(v instanceof ImageView) && !v.hasOnClickListeners()) {
+                        plainDividerFields.add(v);
+                    }
+                } catch (Throwable ignored) {}
+            }
+        }
+
+        if (dv.scrollV == null) dv.scrollV = LoginViewFinder.findViewByTypeSuffix(root, "BounceScrollView");
+        if (dv.recyclerV == null) dv.recyclerV = LoginViewFinder.findViewByTypeSuffix(root, "RecyclerView");
+
+        ViewGroup listCard = resolveListCard(root, dv.scrollV, dv.recyclerV);
+
+        for (View v : clickableGroupFields) {
+            if (v == dv.scrollV || v == dv.recyclerV
+                    || isAncestor(v, dv.recyclerV) || isAncestor(dv.recyclerV, v)) {
+                continue;
+            }
+            if (containsTextKeyword(v, "添加")) {
+                dv.addAccV = v;
+                break;
+            }
+            if (dv.addAccV == null && (listCard == null || isAncestor(listCard, v))) {
+                dv.addAccV = v;
+            }
+        }
+
+        for (View v : plainDividerFields) {
+            if (isAncestor(dv.recyclerV, v) || isAncestor(dv.addAccV, v)) continue;
+            if (listCard != null && isAncestor(listCard, v)) {
+                dv.dividerV = v;
+                break;
+            }
+            if (dv.dividerV == null) dv.dividerV = v;
+        }
+
+        for (TextView tv : textFields) {
+            if (isAncestor(dv.recyclerV, tv) || isAncestor(dv.addAccV, tv)) continue;
+            String s = LoginViewFinder.extractTextAnyVisibility(tv);
+            if (tv.hasOnClickListeners()) {
+                if (dv.editBtn == null && (s.contains("管理") || s.contains("完成") || s.length() <= 6)) {
+                    dv.editBtn = tv;
+                }
+            } else if (!s.isEmpty() && !s.contains("添加")) {
+                if (dv.titleV == null || s.contains("选择") || s.contains("账号")) {
+                    dv.titleV = tv;
+                }
+            }
+        }
+        return dv;
     }
 
     private static void clearAncestorsUpTo(ViewGroup ancestor, View target) {
@@ -203,29 +311,26 @@ final class AccountManageDialogStyler {
     }
 
     private static void styleAddAccountRow(Context ctx, View addAccV, UiTheme theme) {
+        int pL = addAccV.getPaddingLeft();
+        int pT = addAccV.getPaddingTop();
+        int pR = addAccV.getPaddingRight();
+        int pB = addAccV.getPaddingBottom();
         addAccV.setBackground(DialogHeaderStyler.buildRowPressDrawable(ctx, theme, false, true));
+        addAccV.setPadding(pL, pT, pR, pB);
+
+        if (addAccV instanceof TextView && !(addAccV instanceof Button)) {
+            ((TextView) addAccV).setTextColor(theme.textPrimary);
+            return;
+        }
         if (addAccV instanceof ViewGroup) {
-            ViewGroup vg = (ViewGroup) addAccV;
-            for (int i = 0; i < vg.getChildCount(); i++) {
-                View c = vg.getChildAt(i);
-                if (c instanceof ImageView) {
-                    ImageView iv = (ImageView) c;
-                    iv.clearColorFilter();
-                    iv.setBackground(null);
-                    iv.setPadding(0, 0, 0, 0);
-                    iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
-                    iv.setImageDrawable(new GlassIcons.PlusCircleDrawable(ctx, theme, UiDsl.dp(ctx, 32f)));
-                } else if (c instanceof TextView && !(c instanceof Button)) {
-                    ((TextView) c).setTextColor(theme.textPrimary);
-                } else if (c instanceof ViewGroup) {
-                    styleAddAccountNested(ctx, (ViewGroup) c, theme);
-                }
-            }
+            styleAddAccountNested(ctx, (ViewGroup) addAccV, theme, false);
         }
     }
 
-    private static void styleAddAccountNested(Context ctx, ViewGroup vg, UiTheme theme) {
-        vg.setBackground(null);
+    private static void styleAddAccountNested(Context ctx, ViewGroup vg, UiTheme theme, boolean clearSelfBg) {
+        if (clearSelfBg) {
+            vg.setBackground(null);
+        }
         for (int i = 0; i < vg.getChildCount(); i++) {
             View c = vg.getChildAt(i);
             if (c instanceof ImageView) {
@@ -238,27 +343,31 @@ final class AccountManageDialogStyler {
             } else if (c instanceof TextView && !(c instanceof Button)) {
                 ((TextView) c).setTextColor(theme.textPrimary);
             } else if (c instanceof ViewGroup) {
-                styleAddAccountNested(ctx, (ViewGroup) c, theme);
+                styleAddAccountNested(ctx, (ViewGroup) c, theme, true);
             }
         }
     }
 
     private static View findRealContentRoot(View searchRoot, Dialog dialog) {
         View best = null;
-        for (Class<?> cur = dialog.getClass(); cur != null && cur != Dialog.class && cur != Object.class; cur = cur.getSuperclass()) {
+        for (Class<?> cur = dialog.getClass(); cur != null && cur != Object.class; cur = cur.getSuperclass()) {
+            String cn = cur.getName();
+            if (cn.endsWith(".LoginHalfScreenDialog") || cn.endsWith(".QUICompatDialog") || "android.app.Dialog".equals(cn)) {
+                break;
+            }
             for (Field f : cur.getDeclaredFields()) {
                 if (Modifier.isStatic(f.getModifiers())) continue;
                 if (!View.class.isAssignableFrom(f.getType())) continue;
-                String tName = f.getType().getName();
-                if (tName.endsWith("BounceScrollView")
-                        || tName.endsWith("RecyclerView")
-                        || tName.endsWith("QUSHalfScreenFloatingView")) {
-                    continue;
-                }
                 try {
                     f.setAccessible(true);
                     Object v = f.get(dialog);
                     if (!(v instanceof ViewGroup)) continue;
+                    String tName = v.getClass().getName();
+                    if (tName.endsWith("BounceScrollView")
+                            || tName.endsWith("RecyclerView")
+                            || tName.endsWith("QUSHalfScreenFloatingView")) {
+                        continue;
+                    }
                     ViewGroup vg = (ViewGroup) v;
                     if (LoginViewFinder.findViewByTypeSuffix(vg, "RecyclerView") == null) continue;
                     if (best == null || isAncestor(vg, best)) {
@@ -274,29 +383,17 @@ final class AccountManageDialogStyler {
         return null;
     }
 
-    private static View resolveViewByIdOrType(View root, int[] ids, String suffix) {
-        View byId = findFirstByIds(root, ids, View.class);
-        if (byId != null) return byId;
-        return LoginViewFinder.findViewByTypeSuffix(root, suffix);
-    }
-
-    @SuppressWarnings("unchecked")
-    private static <T extends View> T findFirstByIds(View root, int[] ids, Class<T> type) {
-        for (int id : ids) {
-            View v = root.findViewById(id);
-            if (type.isInstance(v)) return (T) v;
-        }
-        return null;
-    }
-
-    private static TextView[] findHeaderTitleAndEditBtn(View root, View scrollV) {
+    private static TextView[] findHeaderTitleAndEditBtn(View root, View scrollV, ViewGroup listCard, View addAccV) {
         TextView[] out = new TextView[2];
-        collectTopHeaderTexts(root, scrollV, out);
+        collectTopHeaderTexts(root, scrollV, listCard, addAccV, out);
         return out;
     }
 
-    private static void collectTopHeaderTexts(View v, View stopBranch, TextView[] out) {
-        if (v == null || v == stopBranch || v.getClass().getName().endsWith("RecyclerView")) return;
+    private static void collectTopHeaderTexts(View v, View stop1, View stop2, View stop3, TextView[] out) {
+        if (v == null || v == stop1 || v == stop2 || v == stop3
+                || v.getClass().getName().endsWith("RecyclerView")) {
+            return;
+        }
         if (v instanceof TextView && !(v instanceof Button)) {
             TextView tv = (TextView) v;
             String s = LoginViewFinder.extractTextAnyVisibility(tv);
@@ -310,7 +407,7 @@ final class AccountManageDialogStyler {
         if (v instanceof ViewGroup) {
             ViewGroup vg = (ViewGroup) v;
             for (int i = 0; i < vg.getChildCount(); i++) {
-                collectTopHeaderTexts(vg.getChildAt(i), stopBranch, out);
+                collectTopHeaderTexts(vg.getChildAt(i), stop1, stop2, stop3, out);
             }
         }
     }
@@ -323,13 +420,13 @@ final class AccountManageDialogStyler {
         return null;
     }
 
-    private static View[] findFooterDividerAndAddBtn(ViewGroup listCard, View scrollV) {
+    private static View[] findFooterDividerAndAddBtn(ViewGroup listCard, View scrollV, View recyclerV) {
         View[] out = new View[2];
         if (listCard == null) return out;
-        boolean passedScroll = (scrollV == null);
+        boolean passedScroll = (scrollV == null && recyclerV == null);
         for (int i = 0; i < listCard.getChildCount(); i++) {
             View c = listCard.getChildAt(i);
-            if (c == scrollV) {
+            if (c == scrollV || c == recyclerV || isAncestor(c, recyclerV)) {
                 passedScroll = true;
                 continue;
             }
@@ -357,8 +454,49 @@ final class AccountManageDialogStyler {
         }
     }
 
-    private static boolean isAncestor(ViewParent candidate, View target) {
-        if (candidate == null || target == null) return false;
+    private static View findAddAccountFallback(View root, View headerView, View recyclerV) {
+        if (!(root instanceof ViewGroup)) return null;
+        return searchAddAccountRecursive((ViewGroup) root, headerView, recyclerV);
+    }
+
+    private static View searchAddAccountRecursive(ViewGroup vg, View headerView, View recyclerV) {
+        for (int i = 0; i < vg.getChildCount(); i++) {
+            View c = vg.getChildAt(i);
+            if (c == null || c == headerView || c == recyclerV) continue;
+            if (isAncestor(c, recyclerV)) {
+                if (c instanceof ViewGroup) {
+                    View hit = searchAddAccountRecursive((ViewGroup) c, headerView, recyclerV);
+                    if (hit != null) return hit;
+                }
+                continue;
+            }
+            if (c.hasOnClickListeners() && containsTextKeyword(c, "添加")) {
+                return c;
+            }
+            if (c instanceof ViewGroup) {
+                View hit = searchAddAccountRecursive((ViewGroup) c, headerView, recyclerV);
+                if (hit != null) return hit;
+            }
+        }
+        return null;
+    }
+
+    private static boolean containsTextKeyword(View v, String keyword) {
+        if (v == null) return false;
+        if (v instanceof TextView) {
+            return LoginViewFinder.extractTextAnyVisibility((TextView) v).contains(keyword);
+        }
+        if (v instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) v;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                if (containsTextKeyword(vg.getChildAt(i), keyword)) return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isAncestor(Object candidate, View target) {
+        if (!(candidate instanceof ViewParent) || target == null) return false;
         ViewParent p = target.getParent();
         while (p != null) {
             if (p == candidate) return true;
@@ -509,7 +647,7 @@ final class AccountManageDialogStyler {
         }
 
         Object vh = getChildViewHolder(recyclerView, row);
-        if (vh != null && styleFromViewHolder(ctx, vh, theme, force)) {
+        if (vh != null && styleFromViewHolder(ctx, vh, row, theme, force)) {
             return;
         }
 
@@ -523,34 +661,34 @@ final class AccountManageDialogStyler {
         }
     }
 
-    private static boolean styleFromViewHolder(Context ctx, Object vh, UiTheme theme, boolean force) {
-        HolderMethods hm = resolveHolderMethods(vh);
-        if (hm == null) return false;
+    private static boolean styleFromViewHolder(Context ctx, Object vh, View itemView, UiTheme theme, boolean force) {
+        HolderBinding hb = resolveHolderBinding(vh, itemView);
+        if (hb == null) return false;
         try {
-            View contentV = invokeView(hm.mContentView, vh);
+            View contentV = hb.useFields ? readViewField(hb.fContentView, vh) : invokeView(hb.mContentView, vh);
             if (contentV != null && contentV.getBackground() != null) {
                 contentV.setBackground(null);
             }
 
-            View avatarV = invokeView(hm.mAvatar, vh);
+            View avatarV = hb.useFields ? readViewField(hb.fAvatar, vh) : invokeView(hb.mAvatar, vh);
             GlassSupport.normalizeAvatarView(avatarV);
 
-            TextView nickTv = invokeCast(hm.mNickTv, vh, TextView.class);
+            TextView nickTv = hb.useFields ? readCastField(hb.fNickTv, vh, TextView.class) : invokeCast(hb.mNickTv, vh, TextView.class);
             if (nickTv != null && nickTv.getCurrentTextColor() != theme.textPrimary) {
                 nickTv.setTextColor(theme.textPrimary);
             }
 
-            TextView uinTv = invokeCast(hm.mUinTv, vh, TextView.class);
+            TextView uinTv = hb.useFields ? readCastField(hb.fUinTv, vh, TextView.class) : invokeCast(hb.mUinTv, vh, TextView.class);
             if (uinTv != null && uinTv.getCurrentTextColor() != theme.textSecondary) {
                 uinTv.setTextColor(theme.textSecondary);
             }
 
-            TextView noPwdTv = invokeCast(hm.mNoPwdTv, vh, TextView.class);
+            TextView noPwdTv = hb.useFields ? readCastField(hb.fNoPwdTv, vh, TextView.class) : invokeCast(hb.mNoPwdTv, vh, TextView.class);
             if (noPwdTv != null && noPwdTv.getCurrentTextColor() != theme.textHint) {
                 noPwdTv.setTextColor(theme.textHint);
             }
 
-            ImageView checkIv = invokeCast(hm.mCheckIv, vh, ImageView.class);
+            ImageView checkIv = hb.useFields ? readCastField(hb.fCheckIv, vh, ImageView.class) : invokeCast(hb.mCheckIv, vh, ImageView.class);
             if (checkIv != null) {
                 Object tag = checkIv.getTag(TAG_KEY_CHECK_ICON);
                 if (force || !(tag instanceof Drawable) || checkIv.getDrawable() != tag) {
@@ -562,7 +700,7 @@ final class AccountManageDialogStyler {
                 }
             }
 
-            ImageView minusIv = invokeCast(hm.mMinusIv, vh, ImageView.class);
+            ImageView minusIv = hb.useFields ? readCastField(hb.fMinusIv, vh, ImageView.class) : invokeCast(hb.mMinusIv, vh, ImageView.class);
             if (minusIv != null) {
                 Object tag = minusIv.getTag(TAG_KEY_MINUS_ICON);
                 if (force || !(tag instanceof Drawable) || minusIv.getDrawable() != tag) {
@@ -575,7 +713,7 @@ final class AccountManageDialogStyler {
                 }
             }
 
-            Button clearBtn = invokeCast(hm.mClearPwdBtn, vh, Button.class);
+            Button clearBtn = hb.useFields ? readCastField(hb.fClearPwdBtn, vh, Button.class) : invokeCast(hb.mClearPwdBtn, vh, Button.class);
             if (clearBtn != null) {
                 Object tag = clearBtn.getTag(TAG_KEY_CLEAR_BTN_BG);
                 if (force || !(tag instanceof Drawable) || clearBtn.getBackground() != tag) {
@@ -588,7 +726,7 @@ final class AccountManageDialogStyler {
                 }
             }
 
-            TextView delTv = invokeCast(hm.mDeleteTv, vh, TextView.class);
+            TextView delTv = hb.useFields ? readCastField(hb.fDeleteTv, vh, TextView.class) : invokeCast(hb.mDeleteTv, vh, TextView.class);
             if (delTv != null) {
                 Object tag = delTv.getTag(TAG_KEY_DEL_BTN_BG);
                 if (force || !(tag instanceof Drawable) || delTv.getBackground() != tag) {
@@ -643,25 +781,213 @@ final class AccountManageDialogStyler {
         return new InsetDrawable(sld, insetH, insetV, insetH, insetV);
     }
 
-    private static HolderMethods resolveHolderMethods(Object vh) {
-        HolderMethods cached = sHolderMethods;
-        if (cached != null) return cached;
+    private static HolderBinding resolveHolderBinding(Object vh, View itemView) {
         Class<?> clz = vh.getClass();
-        if (!clz.getName().contains(".relogin.dialog.")) return null;
+        String clsName = clz.getName();
+        if (clsName.equals(sCachedHolderClassName) && sCachedHolderBinding != null) {
+            return sCachedHolderBinding;
+        }
+        if (!clsName.contains(".relogin.dialog.")) return null;
 
-        // 9.3.85: m=uinTv, n=avatar, o=checkIv, p=contentView, q=minusIv, r=clearPwdBtn, t=nickTv, u=noPwdTv, v=deleteTv
-        HolderMethods hm = tryBindHolderMethods(clz, "m", "n", "o", "p", "q", "r", "t", "u", "v");
-        // 旧版:   n=uinTv, o=avatar, p=checkIv, q=contentView, r=minusIv, s=clearPwdBtn, u=nickTv, v=noPwdTv, w=deleteTv
-        if (hm == null) {
-            hm = tryBindHolderMethods(clz, "n", "o", "p", "q", "r", "s", "u", "v", "w");
+        HolderBinding hb = resolveHolderByFields(clz, vh, itemView);
+        if (hb == null) {
+            hb = tryBindHolderMethods(clz, "l", "m", "n", "o", "p", "q", "s", "t", "u");
+            if (hb == null) {
+                hb = tryBindHolderMethods(clz, "m", "n", "o", "p", "q", "r", "t", "u", "v");
+            }
+            if (hb == null) {
+                hb = tryBindHolderMethods(clz, "n", "o", "p", "q", "r", "s", "u", "v", "w");
+            }
         }
-        if (hm != null) {
-            sHolderMethods = hm;
+        if (hb != null) {
+            sCachedHolderClassName = clsName;
+            sCachedHolderBinding = hb;
         }
-        return hm;
+        return hb;
     }
 
-    private static HolderMethods tryBindHolderMethods(
+    private static HolderBinding resolveHolderByFields(Class<?> clz, Object vh, View itemView) {
+        Field fAvatar = null;
+        View avatarV = null;
+        Field fClearBtn = null;
+        View clearBtnV = null;
+
+        List<Field> groupFields = new ArrayList<>();
+        List<View> groupViews = new ArrayList<>();
+        List<Field> imageFields = new ArrayList<>();
+        List<ImageView> imageViews = new ArrayList<>();
+        List<Field> textFields = new ArrayList<>();
+        List<TextView> textViews = new ArrayList<>();
+
+        for (Field f : clz.getDeclaredFields()) {
+            if (Modifier.isStatic(f.getModifiers())) continue;
+            if (!View.class.isAssignableFrom(f.getType())) continue;
+            try {
+                f.setAccessible(true);
+                Object val = f.get(vh);
+                if (!(val instanceof View)) continue;
+                View v = (View) val;
+                if (v == itemView) continue;
+
+                String rtName = v.getClass().getName();
+                if (fAvatar == null && rtName.endsWith("QQProAvatarView")) {
+                    fAvatar = f;
+                    avatarV = v;
+                } else if (fClearBtn == null && v instanceof Button) {
+                    fClearBtn = f;
+                    clearBtnV = v;
+                } else if (v instanceof ImageView) {
+                    imageFields.add(f);
+                    imageViews.add((ImageView) v);
+                } else if (v instanceof TextView) {
+                    textFields.add(f);
+                    textViews.add((TextView) v);
+                } else if (v instanceof ViewGroup) {
+                    groupFields.add(f);
+                    groupViews.add(v);
+                }
+            } catch (Throwable ignored) {}
+        }
+
+        if (fAvatar == null || fClearBtn == null || imageFields.size() < 2 || textFields.size() < 3) {
+            return null;
+        }
+
+        Field fContent = null;
+        View contentV = null;
+        Field fRightAction = null;
+        View rightActionV = null;
+        for (int i = 0; i < groupFields.size(); i++) {
+            View gv = groupViews.get(i);
+            if (isAncestor(gv, avatarV)) {
+                if (contentV == null || isAncestor(gv, contentV)) {
+                    fContent = groupFields.get(i);
+                    contentV = gv;
+                }
+            } else if (isAncestor(gv, clearBtnV)) {
+                if (rightActionV == null || isAncestor(rightActionV, gv)) {
+                    fRightAction = groupFields.get(i);
+                    rightActionV = gv;
+                }
+            }
+        }
+        if (fContent == null) return null;
+
+        Field fDelete = null;
+        Field fNoPwd = null;
+        List<Field> mainTextFields = new ArrayList<>();
+        List<TextView> mainTextViews = new ArrayList<>();
+
+        for (int i = 0; i < textFields.size(); i++) {
+            Field tf = textFields.get(i);
+            TextView tv = textViews.get(i);
+            boolean insideContent = isAncestor(contentV, tv);
+            boolean insideRight = (rightActionV != null && isAncestor(rightActionV, tv))
+                    || (tv.getParent() == clearBtnV.getParent());
+            String txt = LoginViewFinder.extractTextAnyVisibility(tv);
+
+            if (fDelete == null && (tv.hasOnClickListeners() || !insideContent || "删除".equals(txt))) {
+                fDelete = tf;
+            } else if (fNoPwd == null && insideRight) {
+                fNoPwd = tf;
+            } else {
+                mainTextFields.add(tf);
+                mainTextViews.add(tv);
+            }
+        }
+        if (fDelete == null || mainTextFields.size() < 2) {
+            return null;
+        }
+
+        Field fNick = mainTextFields.get(0);
+        Field fUin = mainTextFields.get(1);
+        TextView tv0 = mainTextViews.get(0);
+        TextView tv1 = mainTextViews.get(1);
+        if (Math.abs(tv0.getTextSize() - tv1.getTextSize()) > 0.5f) {
+            if (tv1.getTextSize() > tv0.getTextSize()) {
+                fNick = mainTextFields.get(1);
+                fUin = mainTextFields.get(0);
+            }
+        } else if (tv0.getTop() != tv1.getTop()) {
+            if (tv1.getTop() < tv0.getTop()) {
+                fNick = mainTextFields.get(1);
+                fUin = mainTextFields.get(0);
+            }
+        } else {
+            boolean d0 = isDigitsOrMasked(LoginViewFinder.extractTextAnyVisibility(tv0));
+            boolean d1 = isDigitsOrMasked(LoginViewFinder.extractTextAnyVisibility(tv1));
+            if (d0 && !d1) {
+                fNick = mainTextFields.get(1);
+                fUin = mainTextFields.get(0);
+            }
+        }
+
+        Field fMinus = null;
+        Field fCheck = null;
+        boolean editing = (rightActionV != null && rightActionV.getVisibility() == View.VISIBLE);
+        if (imageFields.size() == 2) {
+            ImageView iv0 = imageViews.get(0);
+            ImageView iv1 = imageViews.get(1);
+            boolean in0 = isAncestor(contentV, iv0);
+            boolean in1 = isAncestor(contentV, iv1);
+
+            if (!in0 && in1) {
+                fMinus = imageFields.get(0);
+                fCheck = imageFields.get(1);
+            } else if (in0 && !in1) {
+                fMinus = imageFields.get(1);
+                fCheck = imageFields.get(0);
+            } else if (iv0.hasOnClickListeners() != iv1.hasOnClickListeners()) {
+                fMinus = iv0.hasOnClickListeners() ? imageFields.get(0) : imageFields.get(1);
+                fCheck = iv0.hasOnClickListeners() ? imageFields.get(1) : imageFields.get(0);
+            } else if (editing) {
+                if (iv0.getVisibility() == View.VISIBLE && iv1.getVisibility() == View.GONE) {
+                    fMinus = imageFields.get(0);
+                    fCheck = imageFields.get(1);
+                } else if (iv1.getVisibility() == View.VISIBLE && iv0.getVisibility() == View.GONE) {
+                    fMinus = imageFields.get(1);
+                    fCheck = imageFields.get(0);
+                }
+            } else {
+                if (iv0.getVisibility() == View.GONE && iv1.getVisibility() != View.GONE) {
+                    fMinus = imageFields.get(0);
+                    fCheck = imageFields.get(1);
+                } else if (iv1.getVisibility() == View.GONE && iv0.getVisibility() != View.GONE) {
+                    fMinus = imageFields.get(1);
+                    fCheck = imageFields.get(0);
+                }
+            }
+        }
+        if (fMinus == null || fCheck == null) {
+            return null;
+        }
+
+        HolderBinding hb = new HolderBinding();
+        hb.useFields = true;
+        hb.fContentView = fContent;
+        hb.fAvatar = fAvatar;
+        hb.fClearPwdBtn = fClearBtn;
+        hb.fDeleteTv = fDelete;
+        hb.fNoPwdTv = fNoPwd;
+        hb.fNickTv = fNick;
+        hb.fUinTv = fUin;
+        hb.fMinusIv = fMinus;
+        hb.fCheckIv = fCheck;
+        return hb;
+    }
+
+    private static boolean isDigitsOrMasked(String s) {
+        if (s == null || s.isEmpty()) return false;
+        boolean hasDigit = false;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c >= '0' && c <= '9') hasDigit = true;
+            else if (c != '*' && c != ' ') return false;
+        }
+        return hasDigit;
+    }
+
+    private static HolderBinding tryBindHolderMethods(
             Class<?> clz,
             String uinTv, String avatar, String checkIv, String contentView,
             String minusIv, String clearPwdBtn, String nickTv, String noPwdTv, String deleteTv
@@ -685,17 +1011,33 @@ final class AccountManageDialogStyler {
             if (!ImageView.class.isAssignableFrom(mCheck.getReturnType())) return null;
             if (!ImageView.class.isAssignableFrom(mMinus.getReturnType())) return null;
 
-            HolderMethods hm = new HolderMethods();
-            hm.mUinTv = mUin;
-            hm.mAvatar = mAvatar;
-            hm.mCheckIv = mCheck;
-            hm.mContentView = mContent;
-            hm.mMinusIv = mMinus;
-            hm.mClearPwdBtn = mClear;
-            hm.mNickTv = mNick;
-            hm.mNoPwdTv = mNoPwd;
-            hm.mDeleteTv = mDel;
-            return hm;
+            HolderBinding hb = new HolderBinding();
+            hb.useFields = false;
+            hb.mUinTv = mUin;
+            hb.mAvatar = mAvatar;
+            hb.mCheckIv = mCheck;
+            hb.mContentView = mContent;
+            hb.mMinusIv = mMinus;
+            hb.mClearPwdBtn = mClear;
+            hb.mNickTv = mNick;
+            hb.mNoPwdTv = mNoPwd;
+            hb.mDeleteTv = mDel;
+            return hb;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static View readViewField(Field f, Object target) {
+        return readCastField(f, target, View.class);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <T> T readCastField(Field f, Object target, Class<T> type) {
+        if (f == null || target == null) return null;
+        try {
+            Object res = f.get(target);
+            return type.isInstance(res) ? (T) res : null;
         } catch (Throwable ignored) {
             return null;
         }

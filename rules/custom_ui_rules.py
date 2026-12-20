@@ -59,7 +59,6 @@ _SIG_ACTION_SHEET_SHOW = "show(ZI)V"
 
 _SIG_UPSMS_ATTACH = "R1(Landroid/view/View;)V"
 _SIG_UPSMS_RESUME = "doOnResume()V"
-_SELECT_ACC_DIALOG_CLS = "Lcom/tencent/mobileqq/widget/cu;"
 _CUSTOM_DIALOG_CLS = "Lcom/tencent/mobileqq/utils/QQCustomDialog;"
 
 _CREATE_VIEW_REGEX = (
@@ -115,17 +114,13 @@ def _find_avatar_dialog_class(parser):
     return None, set()
 
 def _find_select_account_dialog_class(parser):
-    c_idx = parser.find_class_index(_SELECT_ACC_DIALOG_CLS)
-    if c_idx != -1:
-        sigs = _collect_methods(parser, c_idx)
-        if (_SIG_ON_CREATE_DIALOG in sigs
-                and parser.find_method_info_referencing_string(c_idx, "key_unbind_account_list")):
-            return _SELECT_ACC_DIALOG_CLS, sigs
     for cls_name, idx in parser.find_classes_referencing_string_strictly("key_unbind_account_list", exclude=()):
-        if "$" in cls_name or "/util/" in cls_name:
+        if "$" in cls_name or "/util/" in cls_name or "/part/" in cls_name:
             continue
         sigs = _collect_methods(parser, idx)
-        if _SIG_ON_CREATE_DIALOG in sigs:
+        if _SIG_ON_CREATE_DIALOG not in sigs:
+            continue
+        if any(s.startswith("<init>(Landroid/content/Context;Ljava/util/Map;L") for s in sigs):
             return cls_name, sigs
     return None, set()
     

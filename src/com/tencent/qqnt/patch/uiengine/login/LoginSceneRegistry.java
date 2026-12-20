@@ -23,6 +23,7 @@ public final class LoginSceneRegistry {
 
     static final String FRAG_GUIDE = "com.tencent.mobileqq.login.fragment.LoginRegisterGuideFragment";
     static final String FRAG_ACCOUNT = "com.tencent.mobileqq.login.fragment.AccountLoginFragment";
+    static final String FRAG_ACCOUNT_HINT = "com.tencent.mobileqq.login.fragment.AccountLoginHintFragment";
     static final String FRAG_PHONE = "com.tencent.mobileqq.login.fragment.PhoneNumLoginFragment";
     static final String FRAG_FUSION_PHONE = "com.tencent.mobileqq.login.fragment.FusionPhoneLoginFragment";
     static final String FRAG_GATEWAY = "com.tencent.mobileqq.login.fragment.GatewayLoginFragment";
@@ -38,6 +39,7 @@ public final class LoginSceneRegistry {
     private static final Set<String> SUPPORTED_FRAGMENTS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
             FRAG_GUIDE,
             FRAG_ACCOUNT,
+            FRAG_ACCOUNT_HINT,
             FRAG_PHONE,
             FRAG_FUSION_PHONE,
             FRAG_GATEWAY,
@@ -82,6 +84,7 @@ public final class LoginSceneRegistry {
     static boolean isInPlaceLoginFragment(String clsName) {
         return FRAG_GUIDE.equals(clsName)
                 || FRAG_ACCOUNT.equals(clsName)
+                || FRAG_ACCOUNT_HINT.equals(clsName)
                 || FRAG_PHONE.equals(clsName)
                 || FRAG_FUSION_PHONE.equals(clsName)
                 || FRAG_GATEWAY.equals(clsName)
@@ -97,7 +100,7 @@ public final class LoginSceneRegistry {
     }
 
     static boolean isSupportedInPlaceType(int type) {
-        return type == 1 || type == 3 || type == 4 || type == 5 || type == 6 || type == 8;
+        return type == 1 || type == 3 || type == 4 || type == 5 || type == 6 || type == 8 || type == 9;
     }
 
     static String resolveFragmentClassForType(int type) {
@@ -107,6 +110,7 @@ public final class LoginSceneRegistry {
         if (type == 5) return FRAG_ACCOUNT;
         if (type == 6) return FRAG_RELOGIN;
         if (type == 8) return FRAG_FUSION_PHONE;
+        if (type == 9) return FRAG_ACCOUNT_HINT;
         return null;
     }
 
@@ -117,6 +121,7 @@ public final class LoginSceneRegistry {
         if (FRAG_ACCOUNT.equals(clsName)) return 5;
         if (FRAG_RELOGIN.equals(clsName)) return 6;
         if (FRAG_FUSION_PHONE.equals(clsName)) return 8;
+        if (FRAG_ACCOUNT_HINT.equals(clsName)) return 9;
         return 0;
     }
 }
