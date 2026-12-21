@@ -25,7 +25,7 @@ public class PluginCompiler {
     private final Context mContext;
     private final File mPluginDir;
     private final String mPluginId;
-    public Interpreter interpreter = new Interpreter();
+    public Interpreter interpreter;
     private volatile boolean mIsRunning = false;
     private volatile String mLastError = "";
     public final Map<String, String> menuItems = new LinkedHashMap<>();
@@ -120,13 +120,35 @@ public class PluginCompiler {
             api.setCompiler(this);
             interpreter.set("api", api);
 
+            // 使用 BeanShell 原生 importObject 暴露 api 的所有 public 方法
+            try {
+                interpreter.getNameSpace().importObject(api);
+            } catch (Throwable t) {
+                PLog.e("Plugin", "[" + mPluginId + "] importObject(api) 异常", t);
+            }
+
+            int regOk = 0;
+            int regFail = 0;
+            boolean hasLoadJava = false;
             for (Method m : PluginMethod.class.getDeclaredMethods()) {
-                if (Modifier.isPublic(m.getModifiers()) && !m.getName().contains("$")) {
+                if (Modifier.isPublic(m.getModifiers())
+                        && !m.getName().contains("$")
+                        && !"setCompiler".equals(m.getName())) {
                     try {
                         interpreter.getNameSpace().setMethod(new BshMethod(m, api));
-                    } catch (Throwable ignored) {}
+                        regOk++;
+                        if ("loadJava".equals(m.getName())) {
+                            hasLoadJava = true;
+                        }
+                    } catch (Throwable t) {
+                        regFail++;
+                        PLog.e("Plugin", "[" + mPluginId + "] 注册方法失败: " + m.getName()
+                                + " -> " + t.getClass().getName() + ": " + t.getMessage(), t);
+                    }
                 }
             }
+            PLog.i("Plugin", "[" + mPluginId + "] API 注册完成: ok=" + regOk
+                    + ", fail=" + regFail + ", hasLoadJava=" + hasLoadJava);
 
             // 1:1 对齐 QFun 原生 source 执行
             interpreter.source(scriptFile.getAbsolutePath());

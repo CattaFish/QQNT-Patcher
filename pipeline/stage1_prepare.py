@@ -2,6 +2,7 @@
 import os
 import sys
 import shutil
+import struct
 import zipfile
 from .subid_sync import sync_subid_incremental
 from .context import Colors
@@ -38,26 +39,108 @@ def _compile_java_tree(ctx, source_files, out_dir, cp_entries, sourcepath=None, 
     ctx.run_cmd(cmd)
 
 
+def _read_class_source_file(class_path):
+    """读取 .class 文件的 SourceFile 属性，用于识别同文件内声明的非 public 顶层类"""
+    try:
+        with open(class_path, "rb") as f:
+            data = f.read()
+        if len(data) < 10 or data[:4] != b"\xCA\xFE\xBA\xBE":
+            return None
+        pos = 8  # magic (4) + minor (2) + major (2)
+        cp_count = struct.unpack_from(">H", data, pos)[0]
+        pos += 2
+        utf8_pool = {}
+        i = 1
+        while i < cp_count:
+            tag = data[pos]
+            pos += 1
+            if tag == 1:  # CONSTANT_Utf8
+                ln = struct.unpack_from(">H", data, pos)[0]
+                pos += 2
+                utf8_pool[i] = data[pos:pos + ln].decode("utf-8", errors="ignore")
+                pos += ln
+            elif tag in (3, 4, 9, 10, 11, 12, 17, 18):
+                pos += 4
+            elif tag in (5, 6):
+                pos += 8
+                i += 1
+            elif tag in (7, 8, 16, 19, 20):
+                pos += 2
+            elif tag == 15:
+                pos += 3
+            else:
+                return None
+            i += 1
+
+        # access_flags (2) + this_class (2) + super_class (2)
+        pos += 6
+        if_count = struct.unpack_from(">H", data, pos)[0]
+        pos += 2 + if_count * 2
+
+        fields_count = struct.unpack_from(">H", data, pos)[0]
+        pos += 2
+        for _ in range(fields_count):
+            pos += 6
+            attr_count = struct.unpack_from(">H", data, pos)[0]
+            pos += 2
+            for _ in range(attr_count):
+                attr_len = struct.unpack_from(">I", data, pos + 2)[0]
+                pos += 6 + attr_len
+
+        methods_count = struct.unpack_from(">H", data, pos)[0]
+        pos += 2
+        for _ in range(methods_count):
+            pos += 6
+            attr_count = struct.unpack_from(">H", data, pos)[0]
+            pos += 2
+            for _ in range(attr_count):
+                attr_len = struct.unpack_from(">I", data, pos + 2)[0]
+                pos += 6 + attr_len
+
+        attrs_count = struct.unpack_from(">H", data, pos)[0]
+        pos += 2
+        for _ in range(attrs_count):
+            name_idx, attr_len = struct.unpack_from(">HI", data, pos)
+            pos += 6
+            if utf8_pool.get(name_idx) == "SourceFile" and attr_len == 2:
+                src_idx = struct.unpack_from(">H", data, pos)[0]
+                return utf8_pool.get(src_idx)
+            pos += attr_len
+    except Exception:
+        return None
+    return None
+
+
 def _cleanup_stale_classes(src_dir, bin_dir, java_files):
-    """清理已被删除或重命名的源码残留的旧 .class 文件"""
-    valid_stems = {
-        os.path.splitext(os.path.relpath(jf, src_dir))[0]
-        for jf in java_files
-    }
+    """清理已被删除或重命名的源码残留的旧 .class 文件（保留同文件内多顶层类）"""
+    valid_stems = set()
+    valid_dir_sources = {}
+    for jf in java_files:
+        rel = os.path.relpath(jf, src_dir)
+        valid_stems.add(os.path.splitext(rel)[0])
+        rel_dir, fname = os.path.split(rel)
+        valid_dir_sources.setdefault(rel_dir, set()).add(fname)
+
     removed = 0
     for r, _, fs in os.walk(bin_dir):
         for fname in fs:
             if not fname.endswith(".class"):
                 continue
             cf = os.path.join(r, fname)
-            rel_stem = os.path.splitext(os.path.relpath(cf, bin_dir))[0]
+            rel = os.path.relpath(cf, bin_dir)
+            rel_dir = os.path.dirname(rel)
+            rel_stem = os.path.splitext(rel)[0]
             top_stem = rel_stem.split("$", 1)[0]
-            if top_stem not in valid_stems:
-                try:
-                    os.remove(cf)
-                    removed += 1
-                except OSError:
-                    pass
+            if top_stem in valid_stems:
+                continue
+            src_name = _read_class_source_file(cf)
+            if src_name and src_name in valid_dir_sources.get(rel_dir, ()):
+                continue
+            try:
+                os.remove(cf)
+                removed += 1
+            except OSError:
+                pass
     return removed
 
 
@@ -147,11 +230,15 @@ def run_stage1(ctx):
     if removed_stale > 0:
         ctx.log("INFO", f"已清理 {removed_stale} 个过期 .class 文件")
 
+    # 一次性自愈标记：强制旧缓存全量重编一次，恢复此前被误删的同文件非 public 顶层类
+    bin_schema_stamp = os.path.join(bin_dir, ".bin_schema_v2")
+    force_full_src_rebuild = not os.path.exists(bin_schema_stamp)
+
     # 业务代码增量重编
     latest_stub_mtime = max((os.path.getmtime(f) for f in stub_files), default=0)
     latest_src_mtime = max(max((os.path.getmtime(f) for f in java_files), default=0), latest_stub_mtime)
-    if stub_rebuilt or removed_stale > 0 or not os.path.exists(target_patch_dex) or os.path.getmtime(target_patch_dex) < latest_src_mtime:
-        if stub_rebuilt:
+    if force_full_src_rebuild or stub_rebuilt or removed_stale > 0 or not os.path.exists(target_patch_dex) or os.path.getmtime(target_patch_dex) < latest_src_mtime:
+        if force_full_src_rebuild or stub_rebuilt:
             modified_java = list(java_files)
         else:
             modified_java = []
@@ -186,6 +273,9 @@ def run_stage1(ctx):
             shutil.rmtree(temp_patch_dir, ignore_errors=True)
             if os.path.exists(patch_classes_jar):
                 os.remove(patch_classes_jar)
+            if force_full_src_rebuild:
+                with open(bin_schema_stamp, "w", encoding="utf-8") as sf:
+                    sf.write("v2\n")
             ctx.log("OK", f"增量编译扩展业务类: {len(modified_java)} 个源码变更")
 
     ctx.libs_dex_path = libs_cached_dex if os.path.exists(libs_cached_dex) else None
