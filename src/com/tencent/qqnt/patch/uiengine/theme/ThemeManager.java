@@ -25,7 +25,7 @@ import java.util.Locale;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * 主题管理器：内置 3 套差异化液态玻璃预设 + 外部 /zzz/themes/<name>/ 热加载与示例包生成
+ * 主题管理器：内置 3 套差异化液态玻璃预设 + 外部 /zzz/themes/<name>/ 独立热加载与示例包生成
  */
 public final class ThemeManager {
 
@@ -113,60 +113,74 @@ public final class ThemeManager {
         return StorageHelper.getZzzSubDir(context, "themes", autoCreate);
     }
 
-    public static List<ThemeOption> listAvailableThemes(Context context) {
+    public static List<ThemeOption> listBuiltinThemes() {
         List<ThemeOption> list = new ArrayList<>();
-        list.add(new ThemeOption(BUILTIN_GLACIER, "冰川蓝 (内置)", "中性清透液态玻璃，自适应日夜模式", false));
-        list.add(new ThemeOption(BUILTIN_SAKURA, "樱落粉 (内置)", "樱粉柔雾液态玻璃与暖粉流光按钮", false));
-        list.add(new ThemeOption(BUILTIN_NIGHTFALL, "星夜紫 (内置)", "深邃雾紫液态玻璃，沉浸暗夜风格", false));
+        list.add(new ThemeOption(BUILTIN_GLACIER, "冰川蓝", "中性清透液态玻璃，自适应日夜模式", false));
+        list.add(new ThemeOption(BUILTIN_SAKURA, "樱落粉", "樱粉柔雾液态玻璃与暖粉流光按钮", false));
+        list.add(new ThemeOption(BUILTIN_NIGHTFALL, "星夜紫", "深邃雾紫液态玻璃，沉浸暗夜风格", false));
+        return list;
+    }
 
+    public static List<ThemeOption> listExternalThemes(Context context) {
+        List<ThemeOption> list = new ArrayList<>();
         File root = getThemesRootDir(context, false);
-        if (root != null && root.exists() && root.isDirectory()) {
-            File[] dirs = root.listFiles();
-            if (dirs != null) {
-                Arrays.sort(dirs, Comparator.comparing(File::getName));
-                for (File dir : dirs) {
-                    if (dir == null || !dir.isDirectory() || dir.getName().startsWith(".")) continue;
-                    String folderName = dir.getName();
-                    File jsonFile = new File(dir, "theme.json");
-                    ThemeAssetResolver probe = new ThemeAssetResolver(EXTERNAL_PREFIX + folderName, dir, false);
-                    boolean hasBg = probe.hasAnyCustomBackground();
-                    boolean hasIcon = probe.hasAnyCustomIcon();
-                    if (!jsonFile.exists() && !hasBg && !hasIcon) {
-                        continue;
-                    }
-                    String displayName = folderName;
-                    String desc = buildAutoDesc(hasBg, hasIcon);
-                    if (jsonFile.isFile()) {
-                        JSONObject obj = readJsonSafe(jsonFile, false);
-                        if (obj != null) {
-                            String n = obj.optString("name", "").trim();
-                            String d = obj.optString("description", "").trim();
-                            if (!n.isEmpty()) displayName = n;
-                            if (!d.isEmpty()) desc = d;
-                        } else {
-                            desc = "theme.json 解析失败，请检查语法";
-                        }
-                    }
-                    list.add(new ThemeOption(EXTERNAL_PREFIX + folderName, displayName + " (外部)", desc, true));
+        if (root == null || !root.exists() || !root.isDirectory()) {
+            return list;
+        }
+        File[] dirs = root.listFiles();
+        if (dirs == null) {
+            return list;
+        }
+        Arrays.sort(dirs, Comparator.comparing(File::getName));
+        for (File dir : dirs) {
+            if (dir == null || !dir.isDirectory() || dir.getName().startsWith(".")) continue;
+            String folderName = dir.getName();
+            File jsonFile = new File(dir, "theme.json");
+            ThemeAssetResolver probe = ThemeAssetResolver.forExternal(EXTERNAL_PREFIX + folderName, dir, false);
+            boolean hasBg = probe.hasAnyCustomBackground();
+            boolean hasIcon = probe.hasAnyCustomIcon();
+            if (!jsonFile.exists() && !hasBg && !hasIcon) {
+                continue;
+            }
+            String displayName = folderName;
+            String desc = buildAutoDesc(hasBg, hasIcon);
+            if (jsonFile.isFile()) {
+                JSONObject obj = readJsonSafe(jsonFile, false);
+                if (obj != null) {
+                    String n = obj.optString("name", "").trim();
+                    String d = obj.optString("description", "").trim();
+                    if (!n.isEmpty()) displayName = n;
+                    if (!d.isEmpty()) desc = d;
+                } else {
+                    desc = "theme.json 解析失败，请检查语法";
                 }
             }
+            list.add(new ThemeOption(EXTERNAL_PREFIX + folderName, displayName, desc, true));
         }
         return list;
     }
 
+    public static List<ThemeOption> listAvailableThemes(Context context) {
+        List<ThemeOption> list = listBuiltinThemes();
+        list.addAll(listExternalThemes(context));
+        return list;
+    }
+
     private static String buildAutoDesc(boolean hasBg, boolean hasIcon) {
-        if (hasBg && hasIcon) return "外部主题包 (自定义背景 + 自定义图标)";
-        if (hasBg) return "外部主题包 (自定义背景图)";
-        if (hasIcon) return "外部主题包 (自定义图标)";
-        return "外部主题包 (自定义配色)";
+        if (hasBg && hasIcon) return "自定义背景 + 自定义图标";
+        if (hasBg) return "自定义背景图";
+        if (hasIcon) return "自定义图标";
+        return "自定义配色";
     }
 
     public static String getCurrentThemeName(Context context) {
         String id = getSelectedThemeId();
         for (ThemeOption opt : listAvailableThemes(context)) {
-            if (opt.id.equals(id)) return opt.name;
+            if (opt.id.equals(id)) {
+                return (opt.isExternal ? "自定义 · " : "默认 · ") + opt.name;
+            }
         }
-        return "冰川蓝 (内置)";
+        return "默认 · 冰川蓝";
     }
 
     public static UiTheme loadActiveTheme(Context context) {
@@ -178,16 +192,28 @@ public final class ThemeManager {
         String id = getSelectedThemeId();
 
         if (id.startsWith(EXTERNAL_PREFIX)) {
-            String dirName = id.substring(EXTERNAL_PREFIX.length());
-            File themeDir = new File(getThemesRootDir(context, false), dirName);
-            if (themeDir.exists() && themeDir.isDirectory()) {
-                UiTheme ext = loadExternalTheme(themeDir, dirName, isNight);
-                if (ext != null) return ext;
+            String dirName = id.substring(EXTERNAL_PREFIX.length()).trim();
+            File root = getThemesRootDir(context, false);
+            if (root != null && isSafeDirName(dirName)) {
+                File themeDir = new File(root, dirName);
+                if (themeDir.exists() && themeDir.isDirectory()) {
+                    UiTheme ext = loadExternalTheme(themeDir, dirName, isNight);
+                    if (ext != null) return ext;
+                } else {
+                    sLastLoadError = "未找到自定义主题目录: " + dirName;
+                }
             } else {
-                sLastLoadError = "未找到外部主题目录: " + dirName;
+                sLastLoadError = "自定义主题目录名无效";
             }
+            return buildBuiltinTheme(BUILTIN_GLACIER, isNight);
         }
         return buildBuiltinTheme(id, isNight);
+    }
+
+    private static boolean isSafeDirName(String name) {
+        return name != null && !name.isEmpty()
+                && !".".equals(name) && !"..".equals(name)
+                && name.indexOf('/') < 0 && name.indexOf('\\') < 0;
     }
 
     public static boolean createSampleTheme(Context context) {
@@ -202,7 +228,7 @@ public final class ThemeManager {
             String template = "{\n"
                     + "  \"version\": 1,\n"
                     + "  \"name\": \"示例液态玻璃主题\",\n"
-                    + "  \"description\": \"支持 bg_login/bg_country/bg_global 与 icons/ic_logo,ic_back,ic_login_go,ic_phone,ic_account,ic_qr,ic_other_login,ic_register,ic_zzz；可选 force_mode: light|dark\",\n"
+                    + "  \"description\": \"自定义液态玻璃主题示例\",\n"
                     + "  \"glass_blur_radius\": 5,\n"
                     + "  \"glass_saturation\": 1.6,\n"
                     + "  \"card_radius_dp\": 22,\n"
@@ -277,9 +303,11 @@ public final class ThemeManager {
     }
 
     private static UiTheme buildBuiltinTheme(String id, boolean isNight) {
-        ThemeAssetResolver resolver = new ThemeAssetResolver(id, null, isNight);
+        String resolvedId = (BUILTIN_SAKURA.equals(id) || BUILTIN_NIGHTFALL.equals(id))
+                ? id : BUILTIN_GLACIER;
+        ThemeAssetResolver resolver = ThemeAssetResolver.forBuiltin(resolvedId, isNight);
 
-        if (BUILTIN_SAKURA.equals(id)) {
+        if (BUILTIN_SAKURA.equals(resolvedId)) {
             UiTheme.Builder b = UiTheme.builder(BUILTIN_SAKURA, "樱落粉", isNight)
                     .description("樱粉柔雾液态玻璃")
                     .assets(resolver);
@@ -303,10 +331,10 @@ public final class ThemeManager {
             return b.build();
         }
 
-        if (BUILTIN_NIGHTFALL.equals(id)) {
+        if (BUILTIN_NIGHTFALL.equals(resolvedId)) {
             return UiTheme.builder(BUILTIN_NIGHTFALL, "星夜紫", true)
                     .description("深邃雾紫液态玻璃")
-                    .assets(new ThemeAssetResolver(id, null, true))
+                    .assets(ThemeAssetResolver.forBuiltin(BUILTIN_NIGHTFALL, true))
                     .bgColors(Color.parseColor("#1A1733"), Color.parseColor("#141326"), Color.parseColor("#0C0D18"))
                     .scrimColors(Color.parseColor("#160C0D18"), Color.parseColor("#820C0D18"))
                     .glassStyle(Color.argb(96, 24, 22, 46), Color.argb(66, 196, 198, 255), Color.argb(96, 222, 224, 255), 6, 1.65f)
@@ -338,7 +366,7 @@ public final class ThemeManager {
             UiTheme.Builder b = UiTheme.builder(fullId, name, effectiveNight)
                     .description(desc)
                     .external(true)
-                    .assets(new ThemeAssetResolver(fullId, themeDir, effectiveNight));
+                    .assets(ThemeAssetResolver.forExternal(fullId, themeDir, effectiveNight));
 
             if (root != null) {
                 int blur = clampInt(root.optInt("glass_blur_radius", 5), 0, 14);

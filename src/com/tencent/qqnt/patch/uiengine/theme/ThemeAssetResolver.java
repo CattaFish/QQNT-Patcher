@@ -10,6 +10,7 @@ import com.tencent.qqnt.patch.util.PatchAssetHelper;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.InputStream;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -55,11 +56,25 @@ public final class ThemeAssetResolver {
     private final String mThemeId;
     private final File mExternalDir;
     private final boolean mIsNight;
+    private final boolean mIsExternal;
+
+    public static ThemeAssetResolver forBuiltin(String themeId, boolean isNight) {
+        return new ThemeAssetResolver(themeId, null, isNight, false);
+    }
+
+    public static ThemeAssetResolver forExternal(String themeId, File externalDir, boolean isNight) {
+        return new ThemeAssetResolver(themeId, externalDir, isNight, true);
+    }
 
     public ThemeAssetResolver(String themeId, File externalDir, boolean isNight) {
+        this(themeId, externalDir, isNight, externalDir != null);
+    }
+
+    public ThemeAssetResolver(String themeId, File externalDir, boolean isNight, boolean isExternal) {
         this.mThemeId = themeId != null ? themeId : "";
-        this.mExternalDir = externalDir;
+        this.mExternalDir = isExternal ? externalDir : null;
         this.mIsNight = isNight;
+        this.mIsExternal = isExternal;
     }
 
     public static void clearIconCache() {
@@ -67,14 +82,20 @@ public final class ThemeAssetResolver {
     }
 
     public boolean hasSceneBackground(String sceneKey) {
-        if (mExternalDir == null || !mExternalDir.isDirectory() || sceneKey == null || sceneKey.trim().isEmpty()) {
+        if (!mIsExternal || mExternalDir == null || !mExternalDir.isDirectory()
+                || sceneKey == null || sceneKey.trim().isEmpty()) {
             return false;
         }
-        String prefix = "bg_" + sceneKey.trim();
+        String prefix = ("bg_" + sceneKey.trim()).toLowerCase(Locale.ROOT);
         File[] files = mExternalDir.listFiles();
         if (files == null) return false;
         for (File f : files) {
-            if (f != null && f.isFile() && f.length() > 0 && f.getName().startsWith(prefix)) {
+            if (f == null || !f.isFile() || f.length() <= 0) continue;
+            String name = f.getName();
+            if (!isSupportedImageName(name)) continue;
+            int dot = name.lastIndexOf('.');
+            String base = (dot > 0 ? name.substring(0, dot) : name).toLowerCase(Locale.ROOT);
+            if (base.equals(prefix) || base.startsWith(prefix + "_")) {
                 return true;
             }
         }
@@ -88,12 +109,15 @@ public final class ThemeAssetResolver {
 
         String[] baseNames = buildBgSearchOrder(scene, orient, otherOrient, mIsNight);
 
-        if (mExternalDir != null && mExternalDir.isDirectory()) {
-            File hit = findFirstFileByBases(mExternalDir, baseNames);
-            if (hit != null) {
-                String key = "file:" + hit.getAbsolutePath() + "@" + hit.lastModified() + "@" + hit.length();
-                return new BgSource(key, hit, null);
+        if (mIsExternal) {
+            if (mExternalDir != null && mExternalDir.isDirectory()) {
+                File hit = findFirstFileByBases(mExternalDir, baseNames);
+                if (hit != null) {
+                    String key = "file:" + hit.getAbsolutePath() + "@" + hit.lastModified() + "@" + hit.length();
+                    return new BgSource(key, hit, null);
+                }
             }
+            return null;
         }
 
         if (ctx != null) {
@@ -107,6 +131,7 @@ public final class ThemeAssetResolver {
 
     /**
      * 按图标 Key 高清加载自定义小图（2x 超采样 + 双线性过滤，彻底消除锯齿与糊图）
+     * 自定义主题与内置主题严格隔离，未命中返回 null，由上层使用纯矢量图标。
      */
     public Bitmap resolveIcon(Context ctx, String iconKey, int displayPx) {
         if (ctx == null || iconKey == null || iconKey.trim().isEmpty()) return null;
@@ -117,21 +142,24 @@ public final class ThemeAssetResolver {
                 ? new String[]{keyName + "_night", keyName}
                 : new String[]{keyName, keyName + "_night"};
 
-        if (mExternalDir != null && mExternalDir.isDirectory()) {
-            File iconsDir = new File(mExternalDir, "icons");
-            File hit = findFirstFileByBases(iconsDir, bases);
-            if (hit != null) {
-                String cacheKey = mThemeId + "|file:" + hit.getAbsolutePath()
-                        + "@" + hit.lastModified() + "@" + targetPx;
-                Bitmap cached = sIconCache.get(cacheKey);
-                if (cached != null && !cached.isRecycled()) return cached;
+        if (mIsExternal) {
+            if (mExternalDir != null && mExternalDir.isDirectory()) {
+                File iconsDir = new File(mExternalDir, "icons");
+                File hit = findFirstFileByBases(iconsDir, bases);
+                if (hit != null) {
+                    String cacheKey = mThemeId + "|file:" + hit.getAbsolutePath()
+                            + "@" + hit.lastModified() + "@" + hit.length() + "@" + targetPx;
+                    Bitmap cached = sIconCache.get(cacheKey);
+                    if (cached != null && !cached.isRecycled()) return cached;
 
-                Bitmap decoded = decodeHighQualityFile(hit, targetPx);
-                if (decoded != null) {
-                    sIconCache.put(cacheKey, decoded);
-                    return decoded;
+                    Bitmap decoded = decodeHighQualityFile(hit, targetPx);
+                    if (decoded != null) {
+                        sIconCache.put(cacheKey, decoded);
+                        return decoded;
+                    }
                 }
             }
+            return null;
         }
 
         String hitAsset = findFirstAssetByBases(ctx, BUILTIN_THEME_ROOT + "icons/", bases);
@@ -150,23 +178,38 @@ public final class ThemeAssetResolver {
     }
 
     public boolean hasAnyCustomBackground() {
-        if (mExternalDir == null || !mExternalDir.isDirectory()) return false;
+        if (!mIsExternal || mExternalDir == null || !mExternalDir.isDirectory()) return false;
         File[] files = mExternalDir.listFiles();
         if (files == null) return false;
         for (File f : files) {
-            if (f != null && f.isFile() && f.getName().startsWith("bg_")) return true;
+            if (f == null || !f.isFile() || f.length() <= 0) continue;
+            String name = f.getName();
+            if (isSupportedImageName(name) && name.toLowerCase(Locale.ROOT).startsWith("bg_")) {
+                return true;
+            }
         }
         return false;
     }
 
     public boolean hasAnyCustomIcon() {
-        if (mExternalDir == null || !mExternalDir.isDirectory()) return false;
+        if (!mIsExternal || mExternalDir == null || !mExternalDir.isDirectory()) return false;
         File iconsDir = new File(mExternalDir, "icons");
         if (!iconsDir.isDirectory()) return false;
         File[] files = iconsDir.listFiles();
         if (files == null) return false;
         for (File f : files) {
-            if (f != null && f.isFile() && !f.getName().startsWith(".")) return true;
+            if (f != null && f.isFile() && f.length() > 0 && isSupportedImageName(f.getName())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isSupportedImageName(String name) {
+        if (name == null || name.isEmpty() || name.startsWith(".")) return false;
+        String lower = name.toLowerCase(Locale.ROOT);
+        for (String ext : IMAGE_EXTS) {
+            if (lower.endsWith(ext)) return true;
         }
         return false;
     }

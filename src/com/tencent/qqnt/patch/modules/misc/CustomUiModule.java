@@ -9,6 +9,8 @@ import android.view.Gravity;
 import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.graphics.drawable.GradientDrawable;
+import android.text.TextUtils;
 
 import com.tencent.qqnt.patch.AppContext;
 import com.tencent.qqnt.patch.IPatchModule;
@@ -103,41 +105,49 @@ public class CustomUiModule implements IPatchModule {
         File themesDir = ThemeManager.getThemesRootDir(ctx, true);
         String dirPath = themesDir.getAbsolutePath();
 
-        List<ThemeManager.ThemeOption> options = ThemeManager.listAvailableThemes(ctx);
+        List<ThemeManager.ThemeOption> builtinOptions = ThemeManager.listBuiltinThemes();
+        List<ThemeManager.ThemeOption> externalOptions = ThemeManager.listExternalThemes(ctx);
+
         String currentId = ThemeManager.getSelectedThemeId();
-        int initialIdx = 0;
-        List<SettingDialogBuilder.OptionCard> cards = new ArrayList<>();
-        for (int i = 0; i < options.size(); i++) {
-            ThemeManager.ThemeOption opt = options.get(i);
-            if (opt.id.equals(currentId)) initialIdx = i;
-            cards.add(new SettingDialogBuilder.OptionCard(opt.name, opt.desc));
+        boolean matched = false;
+        for (ThemeManager.ThemeOption opt : builtinOptions) {
+            if (opt.id.equals(currentId)) {
+                matched = true;
+                break;
+            }
+        }
+        if (!matched) {
+            for (ThemeManager.ThemeOption opt : externalOptions) {
+                if (opt.id.equals(currentId)) {
+                    matched = true;
+                    break;
+                }
+            }
         }
 
-        final int[] selectedIdx = new int[]{ initialIdx };
+        final String[] selectedThemeId = new String[]{ matched ? currentId : ThemeManager.BUILTIN_GLACIER };
         final boolean[] loginEnabled = new boolean[]{ !ConfigManager.hasFlag(KEY_LOGIN_PAGE_OFF) };
         final String[] appearanceMode = new String[]{ ThemeManager.getAppearanceMode() };
 
         SettingDialogBuilder dlg = SettingDialogBuilder.build(activity, "自定义界面 (实验性)")
                 .setSubTitle("切换主题与页面开关，返回后立即生效");
 
-        dlg.addTip("[外部主题目录] " + dirPath + " (点击复制)\n"
-                + "背景图：bg_login_portrait.jpg / bg_login_landscape.jpg (或 bg_global_*)\n"
-                + "自定义图标：icons/ 下放 ic_back / ic_login_go / ic_phone / ic_account / ic_other_login(ic_more) / ic_register / ic_zzz.png", v -> {
+        dlg.addTip("[自定义主题目录] " + dirPath + " (点击复制)", v -> {
             if (UiUtils.copyToClipboard(activity, "zzz_themes_dir", dirPath)) {
                 ToastHelper.show(activity, "已复制主题目录路径");
             }
         });
 
-        dlg.addTip("[页面预览入口] 点击直接打开登录、注册、短信验证及头像编辑页 (无需退出账号)", v ->
+        dlg.addTip("[页面预览] 打开登录、注册及弹窗预览", v ->
                 LoginRegisterPreviewHelper.showPreviewChooser(activity));
 
         dlg.addSwitch("登录页新样式", "覆盖登录、注册、短信验证页及半屏弹窗", loginEnabled[0], checked -> loginEnabled[0] = checked);
         dlg.addCustomView(buildAppearanceSelector(activity, dlg, appearanceMode));
-        dlg.addRadioCards(cards, initialIdx, idx -> selectedIdx[0] = idx);
+        dlg.addCustomView(buildSeparatedThemeSelector(activity, dlg, builtinOptions, externalOptions, selectedThemeId));
 
         dlg.setNeutralButton("生成示例主题", d -> {
             boolean created = ThemeManager.createSampleTheme(ctx);
-            ToastHelper.show(activity, created ? "已生成 zzz/themes/示例主题/ (含 icons 目录)" : "生成示例主题失败");
+            ToastHelper.show(activity, created ? "已生成 zzz/themes/示例主题/" : "生成示例主题失败");
             d.dismiss();
             if (created) {
                 onConfigClick(activity, onSaved);
@@ -147,18 +157,192 @@ public class CustomUiModule implements IPatchModule {
         dlg.setNegativeButton("取消", null);
         dlg.setPositiveButton("保存并应用", d -> {
             ConfigManager.setFlag(KEY_LOGIN_PAGE_OFF, !loginEnabled[0]);
-            if (selectedIdx[0] >= 0 && selectedIdx[0] < options.size()) {
-                ThemeManager.setSelectedThemeId(options.get(selectedIdx[0]).id);
-            }
+            ThemeManager.setSelectedThemeId(selectedThemeId[0]);
             ThemeManager.setAppearanceMode(appearanceMode[0]);
-         ThemeManager.loadActiveTheme(ctx);
-         String err = ThemeManager.getLastLoadError();
-         d.dismiss();
-         ToastHelper.show(activity, err.isEmpty() ? "已应用主题配置" : ("已应用 (警告: " + err + ")"));
-         if (onSaved != null) onSaved.run();
+            ThemeManager.loadActiveTheme(ctx);
+            String err = ThemeManager.getLastLoadError();
+            d.dismiss();
+            ToastHelper.show(activity, err.isEmpty() ? "已应用主题配置" : ("已应用 (警告: " + err + ")"));
+            if (onSaved != null) onSaved.run();
         });
 
         dlg.show();
+    }
+
+    private static View buildSeparatedThemeSelector(
+            Context ctx,
+            SettingDialogBuilder dlg,
+            List<ThemeManager.ThemeOption> builtinOptions,
+            List<ThemeManager.ThemeOption> externalOptions,
+            final String[] selectedThemeId
+    ) {
+        LinearLayout container = new LinearLayout(ctx);
+        container.setOrientation(LinearLayout.VERTICAL);
+
+        final List<ThemeCardViews> allCards = new ArrayList<>();
+        final Runnable refreshCards = () -> {
+            for (ThemeCardViews cv : allCards) {
+                boolean active = cv.themeId.equals(selectedThemeId[0]);
+                styleThemeCard(ctx, dlg, cv, active);
+            }
+        };
+
+        container.addView(buildThemeSectionHeader(ctx, dlg, "默认主题", false));
+        for (ThemeManager.ThemeOption opt : builtinOptions) {
+            ThemeCardViews cv = createThemeCard(ctx, dlg, opt, selectedThemeId, refreshCards);
+            allCards.add(cv);
+            container.addView(cv.root);
+        }
+
+        container.addView(buildThemeSectionHeader(ctx, dlg, "自定义主题", true));
+        if (externalOptions.isEmpty()) {
+            TextView emptyTv = new TextView(ctx);
+            emptyTv.setText("暂无自定义主题");
+            emptyTv.setTextSize(12.5f);
+            emptyTv.setTextColor(dlg.subTextColor);
+            emptyTv.setGravity(Gravity.CENTER);
+            int padV = UiDsl.dp(ctx, 12f);
+            emptyTv.setPadding(UiDsl.dp(ctx, 12f), padV, UiDsl.dp(ctx, 12f), padV);
+            emptyTv.setBackground(UiDsl.roundedRect(ctx, dlg.cardBgColor, 10f, dlg.strokeColor, 1f));
+            LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            elp.bottomMargin = UiDsl.dp(ctx, 4f);
+            container.addView(emptyTv, elp);
+        } else {
+            for (ThemeManager.ThemeOption opt : externalOptions) {
+                ThemeCardViews cv = createThemeCard(ctx, dlg, opt, selectedThemeId, refreshCards);
+                allCards.add(cv);
+                container.addView(cv.root);
+            }
+        }
+
+        refreshCards.run();
+        LinearLayout.LayoutParams wrapLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        wrapLp.bottomMargin = UiDsl.dp(ctx, 4f);
+        container.setLayoutParams(wrapLp);
+        return container;
+    }
+
+    private static final class ThemeCardViews {
+        final String themeId;
+        final LinearLayout root;
+        final View outerDot;
+        final View innerDot;
+        final TextView titleTv;
+
+        ThemeCardViews(String themeId, LinearLayout root, View outerDot, View innerDot, TextView titleTv) {
+            this.themeId = themeId;
+            this.root = root;
+            this.outerDot = outerDot;
+            this.innerDot = innerDot;
+            this.titleTv = titleTv;
+        }
+    }
+
+    private static View buildThemeSectionHeader(
+            Context ctx, SettingDialogBuilder dlg, String label, boolean addTopGap) {
+        TextView tv = new TextView(ctx);
+        tv.setText(label);
+        tv.setTextSize(12f);
+        tv.setTextColor(dlg.subTextColor);
+        tv.getPaint().setFakeBoldText(true);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.leftMargin = UiDsl.dp(ctx, 2f);
+        lp.topMargin = UiDsl.dp(ctx, addTopGap ? 10f : 2f);
+        lp.bottomMargin = UiDsl.dp(ctx, 6f);
+        tv.setLayoutParams(lp);
+        return tv;
+    }
+
+    private static ThemeCardViews createThemeCard(
+            Context ctx,
+            SettingDialogBuilder dlg,
+            ThemeManager.ThemeOption opt,
+            final String[] selectedThemeId,
+            final Runnable refreshCards
+    ) {
+        LinearLayout card = new LinearLayout(ctx);
+        card.setOrientation(LinearLayout.HORIZONTAL);
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        int padH = UiDsl.dp(ctx, 12f);
+        int padV = UiDsl.dp(ctx, 10f);
+        card.setPadding(padH, padV, padH, padV);
+
+        int dotSize = UiDsl.dp(ctx, 16f);
+        android.widget.FrameLayout dotHost = new android.widget.FrameLayout(ctx);
+        View outerDot = new View(ctx);
+        dotHost.addView(outerDot, new android.widget.FrameLayout.LayoutParams(dotSize, dotSize, Gravity.CENTER));
+        int innerSize = UiDsl.dp(ctx, 8f);
+        View innerDot = new View(ctx);
+        dotHost.addView(innerDot, new android.widget.FrameLayout.LayoutParams(innerSize, innerSize, Gravity.CENTER));
+
+        LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(dotSize, dotSize);
+        dotLp.rightMargin = UiDsl.dp(ctx, 10f);
+        card.addView(dotHost, dotLp);
+
+        LinearLayout textCol = new LinearLayout(ctx);
+        textCol.setOrientation(LinearLayout.VERTICAL);
+
+        TextView titleTv = new TextView(ctx);
+        titleTv.setText(opt.name);
+        titleTv.setTextSize(13.5f);
+        titleTv.setSingleLine(true);
+        titleTv.setEllipsize(TextUtils.TruncateAt.END);
+        textCol.addView(titleTv);
+
+        if (opt.desc != null && !opt.desc.isEmpty()) {
+            TextView descTv = new TextView(ctx);
+            descTv.setText(opt.desc);
+            descTv.setTextSize(11.5f);
+            descTv.setTextColor(dlg.subTextColor);
+            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            dlp.topMargin = UiDsl.dp(ctx, 2f);
+            textCol.addView(descTv, dlp);
+        }
+
+        card.addView(textCol, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        cardLp.bottomMargin = UiDsl.dp(ctx, 6f);
+        card.setLayoutParams(cardLp);
+
+        card.setOnClickListener(v -> {
+            selectedThemeId[0] = opt.id;
+            refreshCards.run();
+        });
+
+        return new ThemeCardViews(opt.id, card, outerDot, innerDot, titleTv);
+    }
+
+    private static void styleThemeCard(
+            Context ctx, SettingDialogBuilder dlg, ThemeCardViews cv, boolean active) {
+        int bgColor = active
+                ? Color.argb(26, Color.red(dlg.accentColor), Color.green(dlg.accentColor), Color.blue(dlg.accentColor))
+                : dlg.cardBgColor;
+        int strokeColor = active ? dlg.accentColor : dlg.strokeColor;
+        cv.root.setBackground(UiDsl.roundedRect(ctx, bgColor, 10f, strokeColor, active ? 1.5f : 1f));
+        cv.titleTv.setTextColor(active ? dlg.accentColor : dlg.textColor);
+        cv.titleTv.getPaint().setFakeBoldText(active);
+
+        GradientDrawable outer = new GradientDrawable();
+        outer.setShape(GradientDrawable.OVAL);
+        outer.setColor(Color.TRANSPARENT);
+        outer.setStroke(Math.max(1, UiDsl.dp(ctx, active ? 1.5f : 1.2f)), active ? dlg.accentColor : dlg.subTextColor);
+        cv.outerDot.setBackground(outer);
+
+        if (active) {
+            GradientDrawable inner = new GradientDrawable();
+            inner.setShape(GradientDrawable.OVAL);
+            inner.setColor(dlg.accentColor);
+            cv.innerDot.setBackground(inner);
+            cv.innerDot.setVisibility(View.VISIBLE);
+        } else {
+            cv.innerDot.setVisibility(View.GONE);
+        }
     }
 
     private static View buildAppearanceSelector(

@@ -97,7 +97,11 @@ public final class UiTheme {
         this.cardRadiusDp = b.cardRadiusDp;
         this.inputRadiusDp = b.inputRadiusDp;
         this.actionBtnSizeDp = b.actionBtnSizeDp;
-        this.assets = b.assets != null ? b.assets : new ThemeAssetResolver(b.id, null, b.isNight);
+        this.assets = b.assets != null
+                ? b.assets
+                : (b.isExternal
+                    ? ThemeAssetResolver.forExternal(b.id, null, b.isNight)
+                    : ThemeAssetResolver.forBuiltin(b.id, b.isNight));
     }
 
     public ThemeAssetResolver.BgSource resolveBackground(Context ctx, String sceneKey, boolean isLandscape) {

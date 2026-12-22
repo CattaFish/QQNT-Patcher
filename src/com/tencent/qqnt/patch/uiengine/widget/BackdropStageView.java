@@ -67,6 +67,8 @@ public class BackdropStageView extends FrameLayout {
     private boolean mHasExpectedStageSize = false;
 
     private volatile String mLoadedKey = "";
+    private volatile String mLoadedThemeId = "";
+    private volatile int mLoadedThemeVersion = -1;
     private Bitmap mCurrentBitmap = null;
     private volatile Bitmap mBlurredBitmap = null;
 
@@ -218,19 +220,24 @@ public class BackdropStageView extends FrameLayout {
         final int targetStageH = Math.max(1, h);
         final Context appCtx = getContext().getApplicationContext();
 
+        final String curThemeId = theme.id != null ? theme.id : "";
+        final int curVer = ThemeManager.getVersion();
+        final boolean themeChanged = !curThemeId.equals(mLoadedThemeId) || curVer != mLoadedThemeVersion;
+
         final ThemeAssetResolver.BgSource src = theme.resolveBackground(appCtx, mSceneKey, mIsLandscape);
         final String srcKey = (src != null)
                 ? src.cacheKey
                 : ("grad:" + theme.bgTopColor + ":" + theme.bgMidColor + ":" + theme.bgBottomColor);
 
-        final String cacheKey = "v" + ThemeManager.getVersion()
+        final String cacheKey = "v" + curVer
                 + "|" + mSceneKey
                 + "|" + srcKey
                 + "|r" + theme.glassBlurRadius
                 + "|s" + Math.round(theme.glassSaturation * 100f)
                 + "|" + targetStageW + "x" + targetStageH;
 
-        final String diskKey = mSceneKey
+        final String diskKey = (theme.isExternal ? "ext:" : "builtin:")
+                + mSceneKey
                 + "|" + srcKey
                 + "|r" + theme.glassBlurRadius
                 + "|s" + Math.round(theme.glassSaturation * 100f)
@@ -239,10 +246,19 @@ public class BackdropStageView extends FrameLayout {
                 + "|bg" + theme.bgTopColor + ":" + theme.bgMidColor + ":" + theme.bgBottomColor
                 + "|" + targetStageW + "x" + targetStageH;
 
-        if (cacheKey.equals(mLoadedKey) && mBlurredBitmap != null && !mBlurredBitmap.isRecycled()) {
+        if (!themeChanged && cacheKey.equals(mLoadedKey) && mBlurredBitmap != null && !mBlurredBitmap.isRecycled()) {
             return;
         }
         mLoadedKey = cacheKey;
+        mLoadedThemeId = curThemeId;
+        mLoadedThemeVersion = curVer;
+
+        if (themeChanged) {
+            mCurrentBitmap = null;
+            mBlurredBitmap = null;
+            mBgImageView.setImageDrawable(null);
+            mScrimView.setAlpha(0f);
+        }
 
         ThemeBackdropCache.BackdropPair cached = ThemeBackdropCache.get(cacheKey);
         if (cached != null) {
@@ -262,7 +278,7 @@ public class BackdropStageView extends FrameLayout {
         final UiTheme snapTheme = theme;
         final boolean isLand = targetStageW > targetStageH;
 
-        // 冷启动且无任何兜底图时同步准备首帧，杜绝前几帧空背景闪烁
+        // 冷启动或切换主题且无兜底图时同步准备首帧，杜绝前几帧旧壁纸残留或空白闪烁
         if (!hasFallback) {
             ThemeBackdropCache.BackdropPair diskHit = (src != null)
                     ? BackdropDiskCache.loadPair(appCtx, diskKey)
@@ -281,19 +297,29 @@ public class BackdropStageView extends FrameLayout {
                 if (src != null && fullBmp != null && !fullBmp.isRecycled()) {
                     final Bitmap saveFull = fullBmp;
                     final Bitmap saveBlur = blurBmp;
-                    sImgPool.execute(() -> BackdropDiskCache.savePair(appCtx, diskKey, saveFull, saveBlur));
+                    sImgPool.execute(() -> {
+                        if (curVer != ThemeManager.getVersion()) return;
+                        BackdropDiskCache.savePair(appCtx, diskKey, saveFull, saveBlur);
+                    });
                 }
                 return;
+            }
+            if (themeChanged) {
+                for (Runnable r : mBlurListeners) {
+                    try { r.run(); } catch (Throwable ignored) {}
+                }
             }
         }
 
         sImgPool.execute(() -> {
+            if (curVer != ThemeManager.getVersion()) return;
             if (src != null) {
                 ThemeBackdropCache.BackdropPair diskHit = BackdropDiskCache.loadPair(appCtx, diskKey);
+                if (curVer != ThemeManager.getVersion()) return;
                 if (diskHit != null) {
                     ThemeBackdropCache.put(cacheKey, mSceneKey, isLand, diskHit.fullBitmap, diskHit.blurredBitmap);
                     AppContext.runOnUIThread(() -> {
-                        if (!cacheKey.equals(mLoadedKey)) return;
+                        if (curVer != ThemeManager.getVersion() || !cacheKey.equals(mLoadedKey)) return;
                         applyLoadedPair(diskHit.fullBitmap, diskHit.blurredBitmap);
                     });
                     return;
@@ -302,6 +328,7 @@ public class BackdropStageView extends FrameLayout {
 
             Bitmap fullBmp = decodeSource(appCtx, src);
             Bitmap blurBmp = buildBlurredBackdrop(fullBmp, snapTheme, targetStageW, targetStageH);
+            if (curVer != ThemeManager.getVersion()) return;
             if (blurBmp != null) {
                 ThemeBackdropCache.put(cacheKey, mSceneKey, isLand, fullBmp, blurBmp);
                 if (src != null && fullBmp != null && !fullBmp.isRecycled()) {
@@ -312,7 +339,7 @@ public class BackdropStageView extends FrameLayout {
             final Bitmap finalFull = fullBmp;
             final Bitmap finalBlur = blurBmp;
             AppContext.runOnUIThread(() -> {
-                if (!cacheKey.equals(mLoadedKey)) return;
+                if (curVer != ThemeManager.getVersion() || !cacheKey.equals(mLoadedKey)) return;
                 applyLoadedPair(finalFull, finalBlur);
             });
         });
@@ -366,6 +393,8 @@ public class BackdropStageView extends FrameLayout {
 
     public void release() {
         mLoadedKey = "";
+        mLoadedThemeId = "";
+        mLoadedThemeVersion = -1;
         mBlurListeners.clear();
         mBgImageView.setImageDrawable(null);
         mScrimView.setAlpha(0f);
