@@ -59,6 +59,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * Zzz 设置导入与导出管理模块
@@ -84,6 +87,13 @@ public class SettingBackupModule implements IPatchModule {
     private static volatile String sPendingExportJson = null;
     private static volatile String sPendingExportName = null;
     private static volatile WeakReference<Runnable> sPendingRefreshRef = null;
+
+    private static final Map<String, String> sSummaryCache = new ConcurrentHashMap<>();
+    private static final ExecutorService sMetaWorker = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "ZzzSettingBackup-Meta");
+        t.setDaemon(true);
+        return t;
+    });
 
     @Override
     public String getId() {
@@ -156,6 +166,28 @@ public class SettingBackupModule implements IPatchModule {
         }
     }
 
+    private static String buildSummaryCacheKey(File f) {
+        return f.getAbsolutePath() + "@" + f.lastModified() + "@" + f.length();
+    }
+
+    private static String getCachedSummary(File f) {
+        return sSummaryCache.get(buildSummaryCacheKey(f));
+    }
+
+    private static String loadAndCacheSummary(File f) {
+        String key = buildSummaryCacheKey(f);
+        String cached = sSummaryCache.get(key);
+        if (cached != null) {
+            return cached;
+        }
+        String summary = inspectBackupSummary(f);
+        if (sSummaryCache.size() > 100) {
+            sSummaryCache.clear();
+        }
+        sSummaryCache.put(key, summary);
+        return summary;
+    }
+
     public static void showMainDialog(Activity activity, Runnable onRefresh) {
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
 
@@ -180,23 +212,33 @@ public class SettingBackupModule implements IPatchModule {
 
         final Dialog[] mainDialogRef = new Dialog[1];
         final int[] selectedIdx = new int[]{0};
+        final boolean[] loadingRestore = new boolean[]{false};
+        final List<TextView> descViews = new ArrayList<>();
+        final List<String> suffixes = new ArrayList<>();
+        final List<Integer> pendingIndices = new ArrayList<>();
 
         if (backupFiles.isEmpty()) {
             dlg.addTip("暂无本地备份", null);
         } else {
             List<SettingDialogBuilder.OptionCard> cards = new ArrayList<>();
             SimpleDateFormat sdf = new SimpleDateFormat("MM-dd HH:mm", Locale.getDefault());
-            for (File f : backupFiles) {
-                String summary = inspectBackupSummary(f);
-                String desc = (summary.isEmpty() ? "" : summary + "  ")
-                        + formatFileSize(f.length()) + "  "
-                        + sdf.format(new Date(f.lastModified()));
+            for (int i = 0; i < backupFiles.size(); i++) {
+                File f = backupFiles.get(i);
+                String suffix = formatFileSize(f.length()) + "  " + sdf.format(new Date(f.lastModified()));
+                suffixes.add(suffix);
+                String cached = getCachedSummary(f);
+                String summary = (cached != null) ? cached : "读取中...";
+                if (cached == null) {
+                    pendingIndices.add(i);
+                }
+                String desc = (summary.isEmpty() ? "" : summary + "  ") + suffix;
                 cards.add(new SettingDialogBuilder.OptionCard(f.getName(), desc));
             }
-            dlg.addRadioCards(cards, 0, index -> selectedIdx[0] = index);
+            dlg.addRadioCards(cards, 0, index -> selectedIdx[0] = index, descViews);
         }
 
-        dlg.addCustomView(buildActionRow(
+        // 固定在滚动列表下方、主按钮行上方
+        dlg.addFooterView(buildActionRow(
                 activity,
                 dlg,
                 v -> {
@@ -209,7 +251,7 @@ public class SettingBackupModule implements IPatchModule {
                 }
         ));
 
-        dlg.addCustomView(buildClipboardButton(
+        dlg.addFooterView(buildClipboardButton(
                 activity,
                 dlg,
                 v -> handleClipboardImport(activity, mainDialogRef[0], onRefresh)
@@ -229,22 +271,53 @@ public class SettingBackupModule implements IPatchModule {
             });
             dlg.setNegativeButton("关闭", null);
             dlg.setPositiveButton("恢复", d -> {
+                if (loadingRestore[0]) return;
                 int idx = selectedIdx[0];
-                if (idx >= 0 && idx < backupFiles.size()) {
-                    File target = backupFiles.get(idx);
+                if (idx < 0 || idx >= backupFiles.size()) return;
+                final File target = backupFiles.get(idx);
+                loadingRestore[0] = true;
+                sMetaWorker.execute(() -> {
                     String raw = readTextFromFile(target);
                     BackupPackage pkg = parseBackupJson(raw, target.getName());
-                    if (pkg == null) {
-                        ToastHelper.show(activity, "备份文件格式无效或已损坏");
-                        return;
-                    }
-                    d.dismiss();
-                    showImportConfirmDialog(activity, pkg, true, onRefresh);
-                }
+                    AppContext.runOnUIThread(() -> {
+                        loadingRestore[0] = false;
+                        if (activity.isFinishing() || activity.isDestroyed() || !d.isShowing()) {
+                            return;
+                        }
+                        if (pkg == null) {
+                            ToastHelper.show(activity, "备份文件格式无效或已损坏");
+                            return;
+                        }
+                        d.dismiss();
+                        showImportConfirmDialog(activity, pkg, true, onRefresh);
+                    });
+                });
             });
         }
 
-        mainDialogRef[0] = dlg.show();
+        final Dialog dialog = dlg.show();
+        mainDialogRef[0] = dialog;
+
+        if (dialog != null && !pendingIndices.isEmpty()) {
+            sMetaWorker.execute(() -> {
+                for (int idx : pendingIndices) {
+                    if (!dialog.isShowing() || activity.isFinishing() || activity.isDestroyed()) {
+                        return;
+                    }
+                    final File f = backupFiles.get(idx);
+                    final String summary = loadAndCacheSummary(f);
+                    final String finalDesc = (summary.isEmpty() ? "" : summary + "  ") + suffixes.get(idx);
+                    final TextView tv = (idx < descViews.size()) ? descViews.get(idx) : null;
+                    if (tv == null) continue;
+                    AppContext.runOnUIThread(() -> {
+                        if (dialog.isShowing() && !activity.isFinishing() && !activity.isDestroyed()) {
+                            tv.setText(finalDesc);
+                            tv.setVisibility(View.VISIBLE);
+                        }
+                    });
+                }
+            });
+        }
     }
 
     private static View buildActionRow(
@@ -259,7 +332,7 @@ public class SettingBackupModule implements IPatchModule {
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
         );
-        rowLp.topMargin = SettingDialogBuilder.dp2px(activity, 4);
+        rowLp.topMargin = 0;
         rowLp.bottomMargin = SettingDialogBuilder.dp2px(activity, 8);
         row.setLayoutParams(rowLp);
 
@@ -286,7 +359,7 @@ public class SettingBackupModule implements IPatchModule {
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
         );
-        lp.bottomMargin = SettingDialogBuilder.dp2px(activity, 8);
+        lp.bottomMargin = 0;
         btn.setLayoutParams(lp);
         return btn;
     }
@@ -402,7 +475,11 @@ public class SettingBackupModule implements IPatchModule {
         dlg.setSubTitle("确定删除 " + targetFile.getName() + "？");
 
         dlg.setPositiveButton("删除", d -> {
+            String cacheKey = buildSummaryCacheKey(targetFile);
             boolean ok = targetFile.delete();
+            if (ok) {
+                sSummaryCache.remove(cacheKey);
+            }
             ToastHelper.show(activity, ok ? "已删除" : "删除失败");
             d.dismiss();
             if (onRefresh != null) onRefresh.run();
@@ -886,16 +963,27 @@ public class SettingBackupModule implements IPatchModule {
         if (parent != null && !parent.exists() && !parent.mkdirs()) {
             return "无法创建备份目录";
         }
+        String oldKey = outFile.exists() ? buildSummaryCacheKey(outFile) : null;
         File tmpFile = new File(parent, outFile.getName() + ".tmp");
         try {
             if (tmpFile.exists()) tmpFile.delete();
             try (FileOutputStream fos = new FileOutputStream(tmpFile)) {
                 fos.write(jsonContent.getBytes(StandardCharsets.UTF_8));
                 fos.flush();
+                fos.getFD().sync();
             }
-            if (outFile.exists()) outFile.delete();
             if (!tmpFile.renameTo(outFile)) {
-                return "重命名文件失败";
+                if (outFile.exists() && !outFile.delete()) {
+                    tmpFile.delete();
+                    return "无法覆盖旧备份文件";
+                }
+                if (!tmpFile.renameTo(outFile)) {
+                    tmpFile.delete();
+                    return "重命名文件失败";
+                }
+            }
+            if (oldKey != null) {
+                sSummaryCache.remove(oldKey);
             }
             PLog.i(TAG, "保存设置备份成功: " + outFile.getAbsolutePath());
             return null;

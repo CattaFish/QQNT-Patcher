@@ -24,6 +24,8 @@ import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public class QQVersionModule implements IPatchModule {
@@ -84,8 +86,14 @@ public class QQVersionModule implements IPatchModule {
 
     private static final AtomicBoolean sDictLoaded = new AtomicBoolean(false);
     private static final AtomicBoolean sOtaChecked = new AtomicBoolean(false);
+    private static final Object sSaveLock = new Object();
+    private static final ExecutorService sSaveExecutor = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "QQVersion-CacheSave");
+        t.setDaemon(true);
+        return t;
+    });
     private static final Handler sDebounceHandler = new Handler(Looper.getMainLooper());
-    private static final Runnable sSaveRunnable = () -> new Thread(QQVersionModule::doSaveSubidCache).start();
+    private static final Runnable sSaveRunnable = () -> sSaveExecutor.execute(QQVersionModule::doSaveSubidCache);
 
     @Override public String getId() { return "qq_version"; }
     @Override public String getName() { return "发送者 QQ 版本识别"; }
@@ -335,6 +343,7 @@ public class QQVersionModule implements IPatchModule {
 
                 for (String endpoint : candidateUrls) {
                     HttpURLConnection conn = null;
+                    File tmpFile = new File(extFile.getAbsolutePath() + ".tmp");
                     try {
                         URL url = new URL(endpoint);
                         conn = (HttpURLConnection) url.openConnection();
@@ -357,7 +366,6 @@ public class QQVersionModule implements IPatchModule {
 
                         if (code == 200) {
                             String newEtag = conn.getHeaderField("ETag");
-                            File tmpFile = new File(extFile.getAbsolutePath() + ".tmp");
 
                             try (InputStream is = conn.getInputStream();
                                  FileOutputStream fos = new FileOutputStream(tmpFile)) {
@@ -371,21 +379,26 @@ public class QQVersionModule implements IPatchModule {
                             }
 
                             if (tmpFile.exists() && tmpFile.length() > 0) {
-                                if (extFile.exists()) extFile.delete();
-                                tmpFile.renameTo(extFile);
+                                // 先校验并解析 JSON，避免异常响应覆盖本地字典或污染 ETag
+                                try (InputStream fis = new FileInputStream(tmpFile)) {
+                                    parseJsonDictionary(fis);
+                                }
+
+                                if (!replaceFileAtomically(tmpFile, extFile)) {
+                                    PLog.w(TAG, "原子替换 SubID 字典失败: " + extFile.getName());
+                                    continue;
+                                }
 
                                 if (newEtag != null && !newEtag.isEmpty()) {
                                     sp.edit().putString(KEY_ETAG, newEtag).apply();
                                 }
 
-                                try (InputStream fis = new FileInputStream(extFile)) {
-                                    parseJsonDictionary(fis);
-                                }
                                 PLog.i(TAG, "SubID 字典云端实时同步成功！当前内存收录: " + sExactTable.size() + " 条");
                                 return;
                             }
                         }
                     } catch (Throwable e) {
+                        tmpFile.delete();
                         PLog.w(TAG, "拉取 SubID 节点失败 [" + endpoint + "]: " + e.getMessage());
                     } finally {
                         if (conn != null) conn.disconnect();
@@ -527,31 +540,67 @@ public class QQVersionModule implements IPatchModule {
     }
 
     private static void doSaveSubidCache() {
-        try {
-            Context ctx = AppContext.get();
-            if (ctx == null) return;
-            File f = getCacheFile(ctx);
-            if (f == null) return;
+        synchronized (sSaveLock) {
+            File tmpFile = null;
+            try {
+                Context ctx = AppContext.get();
+                if (ctx == null) return;
+                File f = getCacheFile(ctx);
+                if (f == null) return;
 
-            JSONObject root = new JSONObject();
-            for (Map.Entry<String, List<UserDeviceRecord>> entry : sUserRecords.entrySet()) {
-                JSONArray arr = new JSONArray();
-                for (UserDeviceRecord record : entry.getValue()) {
-                    JSONObject r = new JSONObject();
-                    r.put("sub", record.subId);
-                    r.put("t", record.timestamp);
-                    arr.put(r);
+                File parent = f.getParentFile();
+                if (parent != null && !parent.exists()) {
+                    parent.mkdirs();
                 }
-                root.put(entry.getKey(), arr);
-            }
 
-            try (FileOutputStream fos = new FileOutputStream(f, false);
-                 OutputStreamWriter osw = new OutputStreamWriter(fos, StandardCharsets.UTF_8)) {
-                osw.write(root.toString());
-                osw.flush();
-                fos.getFD().sync();
+                JSONObject root = new JSONObject();
+                for (Map.Entry<String, List<UserDeviceRecord>> entry : sUserRecords.entrySet()) {
+                    JSONArray arr = new JSONArray();
+                    for (UserDeviceRecord record : entry.getValue()) {
+                        JSONObject r = new JSONObject();
+                        r.put("sub", record.subId);
+                        r.put("t", record.timestamp);
+                        arr.put(r);
+                    }
+                    root.put(entry.getKey(), arr);
+                }
+
+                tmpFile = new File(f.getAbsolutePath() + ".tmp");
+                if (tmpFile.exists()) {
+                    tmpFile.delete();
+                }
+                try (FileOutputStream fos = new FileOutputStream(tmpFile, false);
+                     OutputStreamWriter osw = new OutputStreamWriter(fos, StandardCharsets.UTF_8)) {
+                    osw.write(root.toString());
+                    osw.flush();
+                    fos.getFD().sync();
+                }
+
+                if (!replaceFileAtomically(tmpFile, f)) {
+                    PLog.w(TAG, "原子替换 subid 缓存失败: " + f.getName());
+                }
+            } catch (Throwable t) {
+                if (tmpFile != null && tmpFile.exists()) {
+                    tmpFile.delete();
+                }
+                PLog.w(TAG, "保存 subid 缓存异常: " + t.getMessage());
             }
-        } catch (Throwable ignored) {}
+        }
+    }
+
+    private static boolean replaceFileAtomically(File tmpFile, File targetFile) {
+        if (tmpFile.renameTo(targetFile)) {
+            return true;
+        }
+        if (targetFile.exists() && !targetFile.delete()) {
+            tmpFile.delete();
+            return false;
+        }
+        if (!tmpFile.renameTo(targetFile)) {
+            tmpFile.delete();
+            return false;
+        }
+        return true;
     }
 
     private static File getCacheFile(Context context) { return StorageHelper.getZzzFile(context, "subid_cache.json"); }

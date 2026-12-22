@@ -7,6 +7,7 @@ import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.text.InputType;
+import android.util.DisplayMetrics;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -71,6 +72,7 @@ public class SettingDialogBuilder {
     public final int dangerColor;
 
     private final List<View> contentViews = new ArrayList<>();
+    private final List<View> footerViews = new ArrayList<>();
     private final List<EditText> inputFields = new ArrayList<>();
 
     private CharSequence posText = "保存";
@@ -119,7 +121,7 @@ public class SettingDialogBuilder {
         return this;
     }
 
-    public SettingDialogBuilder addNoticeBanner(CharSequence title, CharSequence desc, String actionText, View.OnClickListener onAction) {
+    public View createNoticeBannerView(CharSequence title, CharSequence desc, String actionText, View.OnClickListener onAction) {
         LinearLayout card = new LinearLayout(activity);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setPadding(dp2px(activity, 12f), dp2px(activity, 10f), dp2px(activity, 12f), dp2px(activity, 10f));
@@ -130,7 +132,8 @@ public class SettingDialogBuilder {
         bg.setStroke(dp2px(activity, 1f), isNight ? Color.parseColor("#59421A") : Color.parseColor("#FFE58F"));
         card.setBackground(bg);
 
-        LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         cardLp.bottomMargin = dp2px(activity, 12f);
         card.setLayoutParams(cardLp);
 
@@ -162,13 +165,18 @@ public class SettingDialogBuilder {
             btnBg.setCornerRadius(dp2px(activity, 8f));
             btn.setBackground(btnBg);
 
-            LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp2px(activity, 36f));
+            LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp2px(activity, 36f));
             btn.setLayoutParams(btnLp);
             btn.setOnClickListener(onAction);
             card.addView(btn);
         }
 
-        contentViews.add(card);
+        return card;
+    }
+
+    public SettingDialogBuilder addNoticeBanner(CharSequence title, CharSequence desc, String actionText, View.OnClickListener onAction) {
+        contentViews.add(createNoticeBannerView(title, desc, actionText, onAction));
         return this;
     }
 
@@ -364,7 +372,8 @@ public class SettingDialogBuilder {
         bg.setCornerRadius(dp2px(activity, 10f));
         et.setBackground(bg);
 
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp2px(activity, 44f));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp2px(activity, 44f));
         lp.bottomMargin = dp2px(activity, 10f);
         et.setLayoutParams(lp);
 
@@ -384,6 +393,15 @@ public class SettingDialogBuilder {
     }
 
     public SettingDialogBuilder addRadioCards(List<OptionCard> cards, int initialIndex, OnSelectListener listener) {
+        return addRadioCards(cards, initialIndex, listener, null);
+    }
+
+    public SettingDialogBuilder addRadioCards(
+            List<OptionCard> cards,
+            int initialIndex,
+            OnSelectListener listener,
+            List<TextView> outDescViews
+    ) {
         final int[] selected = new int[]{ initialIndex };
         final List<LinearLayout> cardViews = new ArrayList<>();
 
@@ -412,7 +430,8 @@ public class SettingDialogBuilder {
             c.setOrientation(LinearLayout.VERTICAL);
             c.setPadding(dp2px(activity, 14f), dp2px(activity, 12f), dp2px(activity, 14f), dp2px(activity, 12f));
 
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             lp.bottomMargin = dp2px(activity, 10f);
             c.setLayoutParams(lp);
 
@@ -423,14 +442,21 @@ public class SettingDialogBuilder {
             tvTitle.setTextColor(textColor);
             c.addView(tvTitle);
 
-            if (opt.desc != null && !opt.desc.isEmpty()) {
-                TextView tvDesc = new TextView(activity);
-                tvDesc.setText(opt.desc);
+            TextView tvDesc = null;
+            if ((opt.desc != null && !opt.desc.isEmpty()) || outDescViews != null) {
+                tvDesc = new TextView(activity);
+                tvDesc.setText(opt.desc != null ? opt.desc : "");
                 tvDesc.setTextSize(12);
                 tvDesc.setTextColor(subTextColor);
                 tvDesc.setLineSpacing(dp2px(activity, 2f), 1f);
                 tvDesc.setPadding(0, dp2px(activity, 4f), 0, 0);
+                if (opt.desc == null || opt.desc.isEmpty()) {
+                    tvDesc.setVisibility(View.GONE);
+                }
                 c.addView(tvDesc);
+            }
+            if (outDescViews != null) {
+                outDescViews.add(tvDesc);
             }
 
             c.setOnClickListener(v -> {
@@ -449,6 +475,13 @@ public class SettingDialogBuilder {
 
     public SettingDialogBuilder addCustomView(View v) {
         contentViews.add(v);
+        return this;
+    }
+
+    public SettingDialogBuilder addFooterView(View v) {
+        if (v != null) {
+            footerViews.add(v);
+        }
         return this;
     }
 
@@ -491,8 +524,58 @@ public class SettingDialogBuilder {
             dialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
         }
 
+        DisplayMetrics dm = activity.getResources().getDisplayMetrics();
+        boolean isLandscape = dm.widthPixels > dm.heightPixels;
+        final int maxDialogH = (int) (dm.heightPixels * (isLandscape ? 0.88f : 0.84f));
+        final int defaultMaxScrollH = (int) (dm.heightPixels * (isLandscape ? 0.56f : 0.60f));
+        final int[] maxScrollHeightRef = new int[]{ defaultMaxScrollH };
+
+        final ScrollView scroll = new ScrollView(activity) {
+            @Override
+            protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+                int mode = MeasureSpec.getMode(heightMeasureSpec);
+                int size = MeasureSpec.getSize(heightMeasureSpec);
+                int limit = maxScrollHeightRef[0];
+                int targetH = (mode == MeasureSpec.UNSPECIFIED) ? limit : Math.min(size, limit);
+                super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(targetH, MeasureSpec.AT_MOST));
+            }
+        };
+        scroll.setVerticalScrollBarEnabled(false);
+
         int pad = dp2px(activity, 18f);
-        LinearLayout root = new LinearLayout(activity);
+        LinearLayout root = new LinearLayout(activity) {
+            @Override
+            protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+                int wSize = MeasureSpec.getSize(widthMeasureSpec);
+                int innerW = Math.max(0, wSize - getPaddingLeft() - getPaddingRight());
+                int childWSpec = MeasureSpec.makeMeasureSpec(innerW, MeasureSpec.EXACTLY);
+                int unspecH = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED);
+
+                int fixedH = getPaddingTop() + getPaddingBottom();
+                for (int i = 0; i < getChildCount(); i++) {
+                    View child = getChildAt(i);
+                    if (child == null || child == scroll || child.getVisibility() == View.GONE) continue;
+                    ViewGroup.LayoutParams lp = child.getLayoutParams();
+                    int topM = 0;
+                    int botM = 0;
+                    if (lp instanceof ViewGroup.MarginLayoutParams) {
+                        topM = ((ViewGroup.MarginLayoutParams) lp).topMargin;
+                        botM = ((ViewGroup.MarginLayoutParams) lp).bottomMargin;
+                    }
+                    child.measure(childWSpec, unspecH);
+                    fixedH += child.getMeasuredHeight() + topM + botM;
+                }
+
+                int mode = MeasureSpec.getMode(heightMeasureSpec);
+                int availDialogH = (mode == MeasureSpec.UNSPECIFIED)
+                        ? maxDialogH
+                        : Math.min(MeasureSpec.getSize(heightMeasureSpec), maxDialogH);
+                int minScrollH = dp2px(activity, 72f);
+                maxScrollHeightRef[0] = Math.max(minScrollH, Math.min(defaultMaxScrollH, availDialogH - fixedH));
+
+                super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+            }
+        };
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(pad, pad, pad, pad);
 
@@ -521,35 +604,42 @@ public class SettingDialogBuilder {
             title.setPadding(0, 0, 0, dp2px(activity, 12f));
         }
 
-        final int maxH = (int) (activity.getResources().getDisplayMetrics().heightPixels * 0.65f);
-        ScrollView scroll = new ScrollView(activity) {
-            @Override
-            protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-                int mode = MeasureSpec.getMode(heightMeasureSpec);
-                int size = MeasureSpec.getSize(heightMeasureSpec);
-                int targetH = (mode == MeasureSpec.UNSPECIFIED) ? maxH : Math.min(size, maxH);
-                super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(targetH, MeasureSpec.AT_MOST));
-            }
-        };
-        scroll.setVerticalScrollBarEnabled(false);
         LinearLayout scrollContent = new LinearLayout(activity);
         scrollContent.setOrientation(LinearLayout.VERTICAL);
-
         for (View v : contentViews) {
             scrollContent.addView(v);
         }
 
         scroll.addView(scrollContent);
-        LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(
+        root.addView(scroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
-        );
-        root.addView(scroll, scrollLp);
+        ));
+
+        if (!footerViews.isEmpty()) {
+            View footerDivider = new View(activity);
+            footerDivider.setBackgroundColor(strokeColor);
+            LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp2px(activity, 0.8f)));
+            divLp.topMargin = dp2px(activity, 2f);
+            divLp.bottomMargin = dp2px(activity, 10f);
+            root.addView(footerDivider, divLp);
+
+            LinearLayout footerContainer = new LinearLayout(activity);
+            footerContainer.setOrientation(LinearLayout.VERTICAL);
+            for (View fv : footerViews) {
+                footerContainer.addView(fv);
+            }
+            root.addView(footerContainer, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+            ));
+        }
 
         // 底部动作按钮行
         LinearLayout btnRow = new LinearLayout(activity);
         btnRow.setOrientation(LinearLayout.HORIZONTAL);
-        btnRow.setPadding(0, dp2px(activity, 12f), 0, 0);
+        btnRow.setPadding(0, dp2px(activity, footerViews.isEmpty() ? 12f : 10f), 0, 0);
 
         if (neutralText != null) {
             Button neutralBtn = createButton(activity, neutralText, inputBgColor, dangerColor);
@@ -588,7 +678,7 @@ public class SettingDialogBuilder {
         dialog.show();
 
         if (dialog.getWindow() != null) {
-            int w = (int) (activity.getResources().getDisplayMetrics().widthPixels * 0.88f);
+            int w = (int) (dm.widthPixels * 0.88f);
             dialog.getWindow().setLayout(w, ViewGroup.LayoutParams.WRAP_CONTENT);
         }
 

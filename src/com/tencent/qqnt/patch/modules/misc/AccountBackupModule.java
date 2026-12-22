@@ -46,7 +46,11 @@ import java.util.Date;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
@@ -71,6 +75,23 @@ public class AccountBackupModule implements IPatchModule {
     private static final byte MODE_BYTE_AES = 0x01;
 
     private static final Pattern UIN_FILE_PATTERN = Pattern.compile("^u_(\\d+)_t$");
+
+    private static final class BackupMeta {
+        final Set<String> uins;
+        final String summary;
+
+        BackupMeta(Set<String> uins, String summary) {
+            this.uins = uins;
+            this.summary = summary;
+        }
+    }
+
+    private static final Map<String, BackupMeta> sMetaCache = new ConcurrentHashMap<>();
+    private static final ExecutorService sMetaWorker = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "ZzzAccountBackup-Meta");
+        t.setDaemon(true);
+        return t;
+    });
 
     @Override
     public String getId() {
@@ -149,6 +170,38 @@ public class AccountBackupModule implements IPatchModule {
         return custom.isEmpty() ? DEFAULT_SECRET : custom;
     }
 
+    private static String getActiveSecretFingerprint() {
+        try {
+            byte[] d = sha256(getActiveSecret().getBytes(StandardCharsets.UTF_8));
+            return String.format(Locale.ROOT, "%02x%02x%02x%02x",
+                    d[0] & 0xFF, d[1] & 0xFF, d[2] & 0xFF, d[3] & 0xFF);
+        } catch (Throwable ignored) {
+            return String.valueOf(getActiveSecret().hashCode());
+        }
+    }
+
+    private static String buildMetaCacheKey(File f, String secretFp) {
+        return f.getAbsolutePath() + "@" + f.lastModified() + "@" + f.length() + "@" + secretFp;
+    }
+
+    private static BackupMeta getCachedMeta(File f, String secretFp) {
+        return sMetaCache.get(buildMetaCacheKey(f, secretFp));
+    }
+
+    private static BackupMeta loadAndCacheMeta(File f, String secretFp) {
+        String key = buildMetaCacheKey(f, secretFp);
+        BackupMeta cached = sMetaCache.get(key);
+        if (cached != null) {
+            return cached;
+        }
+        BackupMeta meta = inspectBackupMeta(f);
+        if (sMetaCache.size() > 100) {
+            sMetaCache.clear();
+        }
+        sMetaCache.put(key, meta);
+        return meta;
+    }
+
     public static void showObfuscateConfigDialog(Activity activity, Runnable onRefresh) {
         if (activity == null || activity.isFinishing()) return;
 
@@ -197,18 +250,27 @@ public class AccountBackupModule implements IPatchModule {
 
         final int[] selectedIdx = new int[]{0};
         final boolean[] clearAllData = new boolean[]{false};
+        final String secretFp = getActiveSecretFingerprint();
+        final List<TextView> descViews = new ArrayList<>();
+        final List<String> suffixes = new ArrayList<>();
+        final List<Integer> pendingIndices = new ArrayList<>();
 
         List<SettingDialogBuilder.OptionCard> cards = new ArrayList<>();
         SimpleDateFormat sdf = new SimpleDateFormat("MM-dd HH:mm", Locale.getDefault());
-        for (File f : zipFiles) {
-            String uinInfo = inspectBackupUinsSummary(f);
-            String desc = (uinInfo.isEmpty() ? "" : uinInfo + "  ")
-                    + formatFileSize(f.length()) + "  "
-                    + sdf.format(new Date(f.lastModified()));
+        for (int i = 0; i < zipFiles.size(); i++) {
+            File f = zipFiles.get(i);
+            String suffix = formatFileSize(f.length()) + "  " + sdf.format(new Date(f.lastModified()));
+            suffixes.add(suffix);
+            BackupMeta cached = getCachedMeta(f, secretFp);
+            String uinInfo = (cached != null) ? cached.summary : "读取中...";
+            if (cached == null) {
+                pendingIndices.add(i);
+            }
+            String desc = (uinInfo.isEmpty() ? "" : uinInfo + "  ") + suffix;
             cards.add(new SettingDialogBuilder.OptionCard(f.getName(), desc));
         }
 
-        dlg.addRadioCards(cards, 0, index -> selectedIdx[0] = index);
+        dlg.addRadioCards(cards, 0, index -> selectedIdx[0] = index, descViews);
 
         dlg.addSwitch(
                 "清空应用数据",
@@ -218,7 +280,8 @@ public class AccountBackupModule implements IPatchModule {
         );
 
         final Dialog[] mainDialogRef = new Dialog[1];
-        dlg.addCustomView(buildActionRow(
+        // 新建备份 / 删除选中 固定在滚动区下方
+        dlg.addFooterView(buildActionRow(
                 activity,
                 dlg,
                 v -> {
@@ -246,7 +309,29 @@ public class AccountBackupModule implements IPatchModule {
         });
 
         dlg.setNegativeButton("关闭", null);
-        mainDialogRef[0] = dlg.show();
+        final Dialog dialog = dlg.show();
+        mainDialogRef[0] = dialog;
+
+        if (dialog != null && !pendingIndices.isEmpty()) {
+            sMetaWorker.execute(() -> {
+                for (int idx : pendingIndices) {
+                    if (!dialog.isShowing() || activity.isFinishing() || activity.isDestroyed()) {
+                        return;
+                    }
+                    final File f = zipFiles.get(idx);
+                    final BackupMeta meta = loadAndCacheMeta(f, secretFp);
+                    final String finalDesc = (meta.summary.isEmpty() ? "" : meta.summary + "  ") + suffixes.get(idx);
+                    final TextView tv = (idx < descViews.size()) ? descViews.get(idx) : null;
+                    if (tv == null) continue;
+                    AppContext.runOnUIThread(() -> {
+                        if (dialog.isShowing() && !activity.isFinishing() && !activity.isDestroyed()) {
+                            tv.setText(finalDesc);
+                            tv.setVisibility(View.VISIBLE);
+                        }
+                    });
+                }
+            });
+        }
     }
 
     private static View buildActionRow(
@@ -261,7 +346,8 @@ public class AccountBackupModule implements IPatchModule {
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
         );
-        rowLp.topMargin = SettingDialogBuilder.dp2px(activity, 8);
+        rowLp.topMargin = 0;
+        rowLp.bottomMargin = 0;
         row.setLayoutParams(rowLp);
 
         TextView btnNew = createCardButton(activity, dlg, "新建备份", dlg.accentColor, onNewBackup);
@@ -366,7 +452,11 @@ public class AccountBackupModule implements IPatchModule {
         dlg.setSubTitle("确定删除 " + zipFile.getName() + "？");
 
         dlg.setPositiveButton("删除", d -> {
+            String cacheKey = buildMetaCacheKey(zipFile, getActiveSecretFingerprint());
             boolean ok = zipFile.delete();
+            if (ok) {
+                sMetaCache.remove(cacheKey);
+            }
             ToastHelper.show(activity, ok ? "已删除" : "删除失败");
             d.dismiss();
             if (onRefresh != null) onRefresh.run();
@@ -393,16 +483,28 @@ public class AccountBackupModule implements IPatchModule {
         dlg.setSubTitle("恢复 " + zipFile.getName() + (shouldClearAll ? " (并清空数据)" : "") + " 并重启 QQ？");
 
         final Dialog[] confirmDlgRef = new Dialog[1];
-        if (!currentUin.isEmpty() && !hasAnyBackupForUin(allZips, currentUin)) {
-            dlg.addNoticeBanner(
-                    "当前账号尚未备份",
-                    "账号 " + currentUin + " 无本地备份，继续恢复将覆盖登录状态",
-                    "立即备份",
-                    v -> {
-                        if (confirmDlgRef[0] != null) confirmDlgRef[0].dismiss();
-                        showBackupDialog(activity, onRefresh);
-                    }
-            );
+        final String secretFp = getActiveSecretFingerprint();
+        LinearLayout asyncWarningSlot = null;
+
+        if (!currentUin.isEmpty()) {
+            Boolean hasBackup = checkHasBackupFromCache(allZips, currentUin, secretFp);
+            View.OnClickListener backupClick = v -> {
+                if (confirmDlgRef[0] != null) confirmDlgRef[0].dismiss();
+                showBackupDialog(activity, onRefresh);
+            };
+            if (Boolean.FALSE.equals(hasBackup)) {
+                dlg.addNoticeBanner(
+                        "当前账号尚未备份",
+                        "账号 " + currentUin + " 无本地备份，继续恢复将覆盖登录状态",
+                        "立即备份",
+                        backupClick
+                );
+            } else if (hasBackup == null) {
+                asyncWarningSlot = new LinearLayout(activity);
+                asyncWarningSlot.setOrientation(LinearLayout.VERTICAL);
+                asyncWarningSlot.setVisibility(View.GONE);
+                dlg.addCustomView(asyncWarningSlot);
+            }
         }
 
         dlg.setPositiveButton("确定", d -> {
@@ -423,36 +525,67 @@ public class AccountBackupModule implements IPatchModule {
             d.dismiss();
             showMainDialog(activity, onRefresh);
         });
-        confirmDlgRef[0] = dlg.show();
-    }
+        final Dialog dialog = dlg.show();
+        confirmDlgRef[0] = dialog;
 
-    private static boolean hasAnyBackupForUin(List<File> allZips, String targetUin) {
-        if (allZips == null || targetUin == null || targetUin.isEmpty()) return true;
-        String marker = "user/u_" + targetUin + "_t";
-        for (File f : allZips) {
-            try {
-                byte[] zipBytes = decodePackageToPlainZip(f);
-                if (zipBytes == null) continue;
-                try (ZipInputStream zis = new ZipInputStream(new ByteArrayInputStream(zipBytes))) {
-                    ZipEntry entry;
-                    while ((entry = zis.getNextEntry()) != null) {
-                        String n = entry.getName();
-                        if (n != null && n.contains(marker)) {
-                            return true;
-                        }
-                        zis.closeEntry();
+        if (dialog != null && asyncWarningSlot != null) {
+            final LinearLayout slotRef = asyncWarningSlot;
+            sMetaWorker.execute(() -> {
+                boolean found = false;
+                for (File f : allZips) {
+                    if (!dialog.isShowing() || activity.isFinishing() || activity.isDestroyed()) {
+                        return;
+                    }
+                    BackupMeta meta = loadAndCacheMeta(f, secretFp);
+                    if (meta.uins.contains(currentUin)) {
+                        found = true;
+                        break;
                     }
                 }
-            } catch (Throwable ignored) {}
+                if (!found) {
+                    AppContext.runOnUIThread(() -> {
+                        if (!dialog.isShowing() || activity.isFinishing() || activity.isDestroyed()) {
+                            return;
+                        }
+                        View banner = dlg.createNoticeBannerView(
+                                "当前账号尚未备份",
+                                "账号 " + currentUin + " 无本地备份，继续恢复将覆盖登录状态",
+                                "立即备份",
+                                v -> {
+                                    if (confirmDlgRef[0] != null) confirmDlgRef[0].dismiss();
+                                    showBackupDialog(activity, onRefresh);
+                                }
+                        );
+                        slotRef.removeAllViews();
+                        slotRef.addView(banner);
+                        slotRef.setVisibility(View.VISIBLE);
+                    });
+                }
+            });
         }
-        return false;
     }
 
-    private static String inspectBackupUinsSummary(File f) {
+    private static Boolean checkHasBackupFromCache(List<File> allZips, String targetUin, String secretFp) {
+        if (allZips == null || targetUin == null || targetUin.isEmpty()) return Boolean.TRUE;
+        boolean hasMiss = false;
+        for (File f : allZips) {
+            BackupMeta meta = getCachedMeta(f, secretFp);
+            if (meta == null) {
+                hasMiss = true;
+                continue;
+            }
+            if (meta.uins.contains(targetUin)) {
+                return Boolean.TRUE;
+            }
+        }
+        return hasMiss ? null : Boolean.FALSE;
+    }
+
+    private static BackupMeta inspectBackupMeta(File f) {
         try {
             byte[] zipBytes = decodePackageToPlainZip(f);
             if (zipBytes == null) {
-                return "密钥不匹配";
+                return new BackupMeta(Collections.emptySet(), "密钥不匹配");
             }
             Set<String> uins = new LinkedHashSet<>();
             try (ZipInputStream zis = new ZipInputStream(new ByteArrayInputStream(zipBytes))) {
@@ -470,15 +603,17 @@ public class AccountBackupModule implements IPatchModule {
                     zis.closeEntry();
                 }
             }
-            if (uins.isEmpty()) return "";
+            if (uins.isEmpty()) {
+                return new BackupMeta(Collections.emptySet(), "");
+            }
             StringBuilder sb = new StringBuilder();
             for (String u : uins) {
                 if (sb.length() > 0) sb.append(",");
                 sb.append(u);
             }
-            return sb.toString();
+            return new BackupMeta(Collections.unmodifiableSet(uins), sb.toString());
         } catch (Throwable ignored) {
-            return "";
+            return new BackupMeta(Collections.emptySet(), "");
         }
     }
 
@@ -503,6 +638,7 @@ public class AccountBackupModule implements IPatchModule {
         List<File> targets = collectBackupTargets(filesDir, includeRisk);
         if (targets.isEmpty()) return "未找到登录凭证";
 
+        String oldKey = outZip.exists() ? buildMetaCacheKey(outZip, getActiveSecretFingerprint()) : null;
         File tmpFile = new File(outZip.getParentFile(), outZip.getName() + ".tmp");
         try {
             ByteArrayOutputStream zipBaos = new ByteArrayOutputStream();
@@ -517,9 +653,22 @@ public class AccountBackupModule implements IPatchModule {
             if (tmpFile.exists()) tmpFile.delete();
             try (FileOutputStream fos = new FileOutputStream(tmpFile)) {
                 fos.write(outputBytes);
+                fos.flush();
+                fos.getFD().sync();
             }
-            if (outZip.exists()) outZip.delete();
-            if (!tmpFile.renameTo(outZip)) return "保存失败";
+            if (!tmpFile.renameTo(outZip)) {
+                if (outZip.exists() && !outZip.delete()) {
+                    tmpFile.delete();
+                    return "无法覆盖旧备份文件";
+                }
+                if (!tmpFile.renameTo(outZip)) {
+                    tmpFile.delete();
+                    return "保存失败";
+                }
+            }
+            if (oldKey != null) {
+                sMetaCache.remove(oldKey);
+            }
             PLog.i(TAG, "备份成功(encrypted=" + isObfuscateEnabled() + "): " + outZip.getAbsolutePath());
             return null;
         } catch (Throwable t) {
