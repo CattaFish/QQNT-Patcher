@@ -4,7 +4,6 @@ import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 
-import com.tencent.qqnt.patch.uiengine.theme.ThemeBackdropCache;
 import com.tencent.qqnt.patch.util.PLog;
 
 import java.io.File;
@@ -15,7 +14,7 @@ import java.util.Arrays;
 import java.util.Comparator;
 
 /**
- * 背景图与模糊底图私有磁盘缓存（写临时文件后原子重命名，按时间自动淘汰）。
+ * 背景模糊底图私有磁盘缓存（仅缓存轻量模糊图 b_*.jpg，原图直读避免二次有损压缩与 RGB_565 降色深）。
  */
 public final class BackdropDiskCache {
 
@@ -25,45 +24,37 @@ public final class BackdropDiskCache {
 
     private BackdropDiskCache() {}
 
-    public static ThemeBackdropCache.BackdropPair loadPair(Context ctx, String diskKey) {
+    public static Bitmap loadBlur(Context ctx, String diskKey) {
         try {
             File dir = getCacheDir(ctx, false);
             if (dir == null || !dir.isDirectory()) return null;
             String hash = hashKey(diskKey);
-            File fullFile = new File(dir, "f_" + hash + ".jpg");
             File blurFile = new File(dir, "b_" + hash + ".jpg");
-            if (!fullFile.isFile() || fullFile.length() == 0 || !blurFile.isFile() || blurFile.length() == 0) {
+            if (!blurFile.isFile() || blurFile.length() == 0) {
                 return null;
             }
-
-            BitmapFactory.Options fullOpts = new BitmapFactory.Options();
-            fullOpts.inPreferredConfig = Bitmap.Config.RGB_565;
-            Bitmap fullBmp = BitmapFactory.decodeFile(fullFile.getAbsolutePath(), fullOpts);
 
             BitmapFactory.Options blurOpts = new BitmapFactory.Options();
             blurOpts.inPreferredConfig = Bitmap.Config.ARGB_8888;
             Bitmap blurBmp = BitmapFactory.decodeFile(blurFile.getAbsolutePath(), blurOpts);
-
-            if (fullBmp != null && !fullBmp.isRecycled() && blurBmp != null && !blurBmp.isRecycled()) {
-                return new ThemeBackdropCache.BackdropPair(fullBmp, blurBmp);
+            if (blurBmp != null && !blurBmp.isRecycled()) {
+                return blurBmp;
             }
-            fullFile.delete();
             blurFile.delete();
         } catch (Throwable ignored) {}
         return null;
     }
 
-    public static void savePair(Context ctx, String diskKey, Bitmap fullBmp, Bitmap blurBmp) {
+    public static void saveBlur(Context ctx, String diskKey, Bitmap blurBmp) {
         try {
-            if (fullBmp == null || fullBmp.isRecycled() || blurBmp == null || blurBmp.isRecycled()) return;
+            if (blurBmp == null || blurBmp.isRecycled()) return;
             File dir = getCacheDir(ctx, true);
             if (dir == null || !dir.isDirectory()) return;
             String hash = hashKey(diskKey);
-            writeJpegAtomic(fullBmp, new File(dir, "f_" + hash + ".jpg"), 92);
             writeJpegAtomic(blurBmp, new File(dir, "b_" + hash + ".jpg"), 90);
             prune(dir);
         } catch (Throwable t) {
-            PLog.w(TAG, "写入背景磁盘缓存异常: " + t.getMessage());
+            PLog.w(TAG, "写入背景模糊磁盘缓存异常: " + t.getMessage());
         }
     }
 
@@ -113,6 +104,14 @@ public final class BackdropDiskCache {
 
     private static void prune(File dir) {
         File[] files = dir.listFiles();
+        if (files == null) return;
+        // 顺手清理旧版遗留的原图有损缓存 f_*.jpg
+        for (File f : files) {
+            if (f != null && f.isFile() && f.getName().startsWith("f_")) {
+                f.delete();
+            }
+        }
+        files = dir.listFiles();
         if (files == null || files.length <= MAX_DISK_CACHE_FILES) return;
         Arrays.sort(files, Comparator.comparingLong(File::lastModified));
         int toDelete = files.length - MAX_DISK_CACHE_FILES;

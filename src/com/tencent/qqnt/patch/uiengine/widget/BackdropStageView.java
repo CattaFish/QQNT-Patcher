@@ -37,14 +37,15 @@ import java.util.concurrent.Executors;
 
 /**
  * 通用场景背景舞台 + 内存/磁盘双层缓存液态玻璃模糊引擎：
- * - 首帧无任何内存兜底图时，同步秒读预缩放/预模糊磁盘缓存（首次未命中则同步生成并异步落盘），消除冷启动黑/纯色闪烁帧
- * - 已有画面切换方向/参数时维持异步线程刷新，避免阻塞 UI
+ * - 背景原图按目标舞台尺寸覆盖解码（ARGB_8888），杜绝 1920 阈值误降采样与 JPEG 二次压缩发糊
+ * - 磁盘仅缓存轻量模糊底图；切主题时立即丢弃旧底图并校验版本号，杜绝跨主题残影与缓存串台
  */
 public class BackdropStageView extends FrameLayout {
 
     private static final String TAG = "BackdropStage";
     private static final int BLUR_BUFFER_MAX_SIDE = 240;
-    private static final int FULL_MAX_SIDE = 1920;
+    private static final int HARD_MAX_FULL_DIM = 3200;
+    private static final long HARD_MAX_DECODE_PIXELS = 4096L * 3072L;
 
     private static final ExecutorService sImgPool = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "ZzzUi-Backdrop");
@@ -230,14 +231,14 @@ public class BackdropStageView extends FrameLayout {
                 : ("grad:" + theme.bgTopColor + ":" + theme.bgMidColor + ":" + theme.bgBottomColor);
 
         final String cacheKey = "v" + curVer
-                + "|" + mSceneKey
+                + "|q2|" + mSceneKey
                 + "|" + srcKey
                 + "|r" + theme.glassBlurRadius
                 + "|s" + Math.round(theme.glassSaturation * 100f)
                 + "|" + targetStageW + "x" + targetStageH;
 
         final String diskKey = (theme.isExternal ? "ext:" : "builtin:")
-                + mSceneKey
+                + "q2|" + mSceneKey
                 + "|" + srcKey
                 + "|r" + theme.glassBlurRadius
                 + "|s" + Math.round(theme.glassSaturation * 100f)
@@ -280,26 +281,22 @@ public class BackdropStageView extends FrameLayout {
 
         // 冷启动或切换主题且无兜底图时同步准备首帧，杜绝前几帧旧壁纸残留或空白闪烁
         if (!hasFallback) {
-            ThemeBackdropCache.BackdropPair diskHit = (src != null)
-                    ? BackdropDiskCache.loadPair(appCtx, diskKey)
+            Bitmap fullBmp = decodeSource(appCtx, src, targetStageW, targetStageH);
+            Bitmap blurBmp = (src != null && fullBmp != null)
+                    ? BackdropDiskCache.loadBlur(appCtx, diskKey)
                     : null;
-            if (diskHit != null) {
-                ThemeBackdropCache.put(cacheKey, mSceneKey, isLand, diskHit.fullBitmap, diskHit.blurredBitmap);
-                applyLoadedPair(diskHit.fullBitmap, diskHit.blurredBitmap);
-                return;
+            boolean blurFromDisk = (blurBmp != null);
+            if (blurBmp == null) {
+                blurBmp = buildBlurredBackdrop(fullBmp, snapTheme, targetStageW, targetStageH);
             }
-
-            Bitmap fullBmp = decodeSource(appCtx, src);
-            Bitmap blurBmp = buildBlurredBackdrop(fullBmp, snapTheme, targetStageW, targetStageH);
             if (blurBmp != null) {
                 ThemeBackdropCache.put(cacheKey, mSceneKey, isLand, fullBmp, blurBmp);
                 applyLoadedPair(fullBmp, blurBmp);
-                if (src != null && fullBmp != null && !fullBmp.isRecycled()) {
-                    final Bitmap saveFull = fullBmp;
+                if (!blurFromDisk && src != null && fullBmp != null && !fullBmp.isRecycled()) {
                     final Bitmap saveBlur = blurBmp;
                     sImgPool.execute(() -> {
                         if (curVer != ThemeManager.getVersion()) return;
-                        BackdropDiskCache.savePair(appCtx, diskKey, saveFull, saveBlur);
+                        BackdropDiskCache.saveBlur(appCtx, diskKey, saveBlur);
                     });
                 }
                 return;
@@ -313,26 +310,20 @@ public class BackdropStageView extends FrameLayout {
 
         sImgPool.execute(() -> {
             if (curVer != ThemeManager.getVersion()) return;
-            if (src != null) {
-                ThemeBackdropCache.BackdropPair diskHit = BackdropDiskCache.loadPair(appCtx, diskKey);
-                if (curVer != ThemeManager.getVersion()) return;
-                if (diskHit != null) {
-                    ThemeBackdropCache.put(cacheKey, mSceneKey, isLand, diskHit.fullBitmap, diskHit.blurredBitmap);
-                    AppContext.runOnUIThread(() -> {
-                        if (curVer != ThemeManager.getVersion() || !cacheKey.equals(mLoadedKey)) return;
-                        applyLoadedPair(diskHit.fullBitmap, diskHit.blurredBitmap);
-                    });
-                    return;
-                }
+            Bitmap fullBmp = decodeSource(appCtx, src, targetStageW, targetStageH);
+            if (curVer != ThemeManager.getVersion()) return;
+            Bitmap blurBmp = (src != null && fullBmp != null)
+                    ? BackdropDiskCache.loadBlur(appCtx, diskKey)
+                    : null;
+            boolean blurFromDisk = (blurBmp != null);
+            if (blurBmp == null) {
+                blurBmp = buildBlurredBackdrop(fullBmp, snapTheme, targetStageW, targetStageH);
             }
-
-            Bitmap fullBmp = decodeSource(appCtx, src);
-            Bitmap blurBmp = buildBlurredBackdrop(fullBmp, snapTheme, targetStageW, targetStageH);
             if (curVer != ThemeManager.getVersion()) return;
             if (blurBmp != null) {
                 ThemeBackdropCache.put(cacheKey, mSceneKey, isLand, fullBmp, blurBmp);
-                if (src != null && fullBmp != null && !fullBmp.isRecycled()) {
-                    BackdropDiskCache.savePair(appCtx, diskKey, fullBmp, blurBmp);
+                if (!blurFromDisk && src != null && fullBmp != null && !fullBmp.isRecycled()) {
+                    BackdropDiskCache.saveBlur(appCtx, diskKey, blurBmp);
                 }
             }
 
@@ -345,13 +336,13 @@ public class BackdropStageView extends FrameLayout {
         });
     }
 
-    private static Bitmap decodeSource(Context appCtx, ThemeAssetResolver.BgSource src) {
+    private static Bitmap decodeSource(Context appCtx, ThemeAssetResolver.BgSource src, int targetW, int targetH) {
         if (src == null) return null;
         if (src.isFile()) {
-            return decodeSampledFile(src.file, FULL_MAX_SIDE);
+            return decodeSampledFile(src.file, targetW, targetH);
         }
         if (src.isAsset()) {
-            return decodeSampledAsset(appCtx, src.assetPath, FULL_MAX_SIDE);
+            return decodeSampledAsset(appCtx, src.assetPath, targetW, targetH);
         }
         return null;
     }
@@ -453,7 +444,7 @@ public class BackdropStageView extends FrameLayout {
         }
     }
 
-    private static Bitmap decodeSampledFile(File file, int maxSide) {
+    private static Bitmap decodeSampledFile(File file, int targetW, int targetH) {
         try {
             BitmapFactory.Options opts = new BitmapFactory.Options();
             opts.inJustDecodeBounds = true;
@@ -461,16 +452,18 @@ public class BackdropStageView extends FrameLayout {
             if (opts.outWidth <= 0 || opts.outHeight <= 0) return null;
 
             BitmapFactory.Options decodeOpts = new BitmapFactory.Options();
-            decodeOpts.inSampleSize = calcInSampleSize(opts.outWidth, opts.outHeight, maxSide);
-            decodeOpts.inPreferredConfig = Bitmap.Config.RGB_565;
-            return BitmapFactory.decodeFile(file.getAbsolutePath(), decodeOpts);
+            decodeOpts.inSampleSize = calcCoverInSampleSize(opts.outWidth, opts.outHeight, targetW, targetH);
+            decodeOpts.inPreferredConfig = Bitmap.Config.ARGB_8888;
+            decodeOpts.inScaled = false;
+            Bitmap raw = BitmapFactory.decodeFile(file.getAbsolutePath(), decodeOpts);
+            return scaleCoverIfNeeded(raw, targetW, targetH);
         } catch (Throwable t) {
             PLog.w(TAG, "解码外部背景图失败: " + t.getMessage());
             return null;
         }
     }
 
-    private static Bitmap decodeSampledAsset(Context ctx, String assetPath, int maxSide) {
+    private static Bitmap decodeSampledAsset(Context ctx, String assetPath, int targetW, int targetH) {
         if (ctx == null || assetPath == null || assetPath.isEmpty()) return null;
         try (InputStream is = PatchAssetHelper.openStream(ctx, assetPath)) {
             if (is == null) return null;
@@ -478,26 +471,79 @@ public class BackdropStageView extends FrameLayout {
             byte[] buf = new byte[16384];
             int n;
             while ((n = is.read(buf)) != -1) bos.write(buf, 0, n);
-            byte[] raw = bos.toByteArray();
+            byte[] rawBytes = bos.toByteArray();
 
             BitmapFactory.Options opts = new BitmapFactory.Options();
             opts.inJustDecodeBounds = true;
-            BitmapFactory.decodeByteArray(raw, 0, raw.length, opts);
+            BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.length, opts);
             if (opts.outWidth <= 0 || opts.outHeight <= 0) return null;
 
             BitmapFactory.Options decodeOpts = new BitmapFactory.Options();
-            decodeOpts.inSampleSize = calcInSampleSize(opts.outWidth, opts.outHeight, maxSide);
-            decodeOpts.inPreferredConfig = Bitmap.Config.RGB_565;
-            return BitmapFactory.decodeByteArray(raw, 0, raw.length, decodeOpts);
+            decodeOpts.inSampleSize = calcCoverInSampleSize(opts.outWidth, opts.outHeight, targetW, targetH);
+            decodeOpts.inPreferredConfig = Bitmap.Config.ARGB_8888;
+            decodeOpts.inScaled = false;
+            Bitmap raw = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.length, decodeOpts);
+            return scaleCoverIfNeeded(raw, targetW, targetH);
         } catch (Throwable t) {
             PLog.w(TAG, "解码内置背景图失败 [" + assetPath + "]: " + t.getMessage());
             return null;
         }
     }
 
-    private static int calcInSampleSize(int w, int h, int maxSide) {
-        int inSample = 1;
-        while ((w / inSample) > maxSide || (h / inSample) > maxSide) inSample *= 2;
-        return inSample;
+    private static int calcCoverInSampleSize(int srcW, int srcH, int targetW, int targetH) {
+        int sample = 1;
+        if (targetW > 0 && targetH > 0) {
+            while ((srcW / (sample * 2)) >= targetW && (srcH / (sample * 2)) >= targetH) {
+                sample *= 2;
+            }
+        }
+        // 安全上限：防止超高像素原图或极端长宽比触发 OOM
+        while (((long) (srcW / sample) * (long) (srcH / sample)) > HARD_MAX_DECODE_PIXELS
+                || Math.max(srcW / sample, srcH / sample) > HARD_MAX_FULL_DIM * 2) {
+            sample *= 2;
+        }
+        return Math.max(1, sample);
+    }
+
+    private static Bitmap scaleCoverIfNeeded(Bitmap raw, int targetW, int targetH) {
+        if (raw == null || raw.isRecycled() || targetW <= 0 || targetH <= 0) return raw;
+        int rw = raw.getWidth();
+        int rh = raw.getHeight();
+        float coverScale = Math.max(targetW / (float) rw, targetH / (float) rh);
+        if (coverScale >= 0.999f) {
+            return raw;
+        }
+        try {
+            int dstW = Math.max(1, Math.round(rw * coverScale));
+            int dstH = Math.max(1, Math.round(rh * coverScale));
+            int maxAllowedW = Math.round(targetW * 1.35f);
+            int maxAllowedH = Math.round(targetH * 1.35f);
+            if (dstW <= maxAllowedW && dstH <= maxAllowedH) {
+                Bitmap scaled = Bitmap.createScaledBitmap(raw, dstW, dstH, true);
+                if (scaled != raw) raw.recycle();
+                return scaled;
+            }
+
+            // 宽高比差异较大时按居中裁剪保留 15% 边缘冗余，避免宽图在竖屏占用过多内存
+            int outW = Math.min(dstW, Math.round(targetW * 1.15f));
+            int outH = Math.min(dstH, Math.round(targetH * 1.15f));
+            int srcCropW = Math.min(rw, Math.max(1, Math.round(outW / coverScale)));
+            int srcCropH = Math.min(rh, Math.max(1, Math.round(outH / coverScale)));
+            int srcLeft = Math.max(0, (rw - srcCropW) / 2);
+            int srcTop = Math.max(0, (rh - srcCropH) / 2);
+
+            Bitmap out = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888);
+            Canvas c = new Canvas(out);
+            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+            c.drawBitmap(raw,
+                    new Rect(srcLeft, srcTop, srcLeft + srcCropW, srcTop + srcCropH),
+                    new Rect(0, 0, outW, outH),
+                    p);
+            raw.recycle();
+            return out;
+        } catch (Throwable t) {
+            PLog.w(TAG, "缩放背景图异常，保留解码原图: " + t.getMessage());
+            return raw;
+        }
     }
 }
