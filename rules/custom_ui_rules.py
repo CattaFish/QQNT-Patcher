@@ -61,6 +61,16 @@ _SIG_UPSMS_ATTACH = "R1(Landroid/view/View;)V"
 _SIG_UPSMS_RESUME = "doOnResume()V"
 _CUSTOM_DIALOG_CLS = "Lcom/tencent/mobileqq/utils/QQCustomDialog;"
 
+_PAYLOAD_BLOCK_RE = (
+    r"(?:\s*:[\w$]+\s+"
+    r"(?:\.packed-switch\b[\s\S]*?\.end\s+packed-switch"
+    r"|\.sparse-switch\b[\s\S]*?\.end\s+sparse-switch"
+    r"|\.array-data\b[\s\S]*?\.end\s+array-data))"
+)
+_TAIL_RETURN_VOID_REGEX = (
+    r"return-void(?=" + _PAYLOAD_BLOCK_RE + r"*\s*(?:\.end\s+method|$))"
+)
+
 _CREATE_VIEW_REGEX = (
     r"(invoke-static \{([vp]\d+), ([vp]\d+)\}, "
     r"Lcom/tencent/qqlive/module/videoreport/inject/fragment/AndroidXFragmentCollector;"
@@ -113,6 +123,7 @@ def _find_avatar_dialog_class(parser):
             return cls_name, sigs
     return None, set()
 
+
 def _find_select_account_dialog_class(parser):
     for cls_name, idx in parser.find_classes_referencing_string_strictly("key_unbind_account_list", exclude=()):
         if "$" in cls_name or "/util/" in cls_name or "/part/" in cls_name:
@@ -123,7 +134,8 @@ def _find_select_account_dialog_class(parser):
         if any(s.startswith("<init>(Landroid/content/Context;Ljava/util/Map;L") for s in sigs):
             return cls_name, sigs
     return None, set()
-    
+
+
 def build_custom_ui_rules(dex_data_dict):
     base_cls = None
     base_sigs = set()
@@ -194,7 +206,7 @@ def build_custom_ui_rules(dex_data_dict):
         need_custom_dlg = (not found_custom_dlg) and (b"QQCustomDialog" in dex_bytes)
         need_login_help = (not found_login_help) and (b"LoginHelpFragment" in dex_bytes)
         need_action_sheet = (not found_action_sheet) and (b"ActionSheet" in dex_bytes)
-        
+
         if not (need_base or need_reg_base or need_reg_phone or need_gateway_reg
                 or need_reg_nick_pwd or need_reg_failed or need_sms_first or need_sms_second
                 or need_up_sms or need_half_dialog or need_avatar_dialog or need_login_act
@@ -334,7 +346,7 @@ def build_custom_ui_rules(dex_data_dict):
                         frag_mgr_jump_sig = f"{jump_info[0]}{jump_info[1]}"
                     found_frag_mgr = True
                     break
-                    
+
         if need_select_acc_dlg:
             s_cls, s_sigs = _find_select_account_dialog_class(p)
             if s_cls:
@@ -347,18 +359,18 @@ def build_custom_ui_rules(dex_data_dict):
             if c_idx != -1:
                 custom_dlg_sigs = _collect_methods(p, c_idx)
                 found_custom_dlg = True
-                
+
         if need_login_help:
             c_idx = p.find_class_index(_LOGIN_HELP_CLS)
             if c_idx != -1:
                 login_help_sigs = _collect_methods(p, c_idx)
                 found_login_help = True
-              
+
         if need_action_sheet:
-           c_idx = p.find_class_index(_ACTION_SHEET_CLS)
-           if c_idx != -1:
-               action_sheet_sigs = _collect_methods(p, c_idx)
-               found_action_sheet = True
+            c_idx = p.find_class_index(_ACTION_SHEET_CLS)
+            if c_idx != -1:
+                action_sheet_sigs = _collect_methods(p, c_idx)
+                found_action_sheet = True
 
         if (found_base and found_reg_base and found_reg_phone and found_gateway_reg
                 and found_reg_nick_pwd and found_reg_failed and found_sms_first
@@ -387,7 +399,7 @@ def build_custom_ui_rules(dex_data_dict):
             "target_class": base_cls,
             "target_method": _SIG_ON_VIEW_CREATED,
             "type": "REGEX_REPLACE",
-            "regex": r"return-void(?=\s*(?:\.end\s+method|$))",
+            "regex": _TAIL_RETURN_VOID_REGEX,
             "smali": (
                 f"    invoke-static/range {{p0 .. p0}}, {_MODULE_CLS}->onLoginFragmentViewCreated(Ljava/lang/Object;)V\n"
                 "    return-void"
@@ -400,7 +412,7 @@ def build_custom_ui_rules(dex_data_dict):
             "target_class": base_cls,
             "target_method": _SIG_ON_RESUME,
             "type": "REGEX_REPLACE",
-            "regex": r"return-void(?=\s*(?:\.end\s+method|$))",
+            "regex": _TAIL_RETURN_VOID_REGEX,
             "smali": (
                 f"    invoke-static/range {{p0 .. p0}}, {_MODULE_CLS}->onLoginFragmentResume(Ljava/lang/Object;)V\n"
                 "    return-void"
@@ -435,7 +447,7 @@ def build_custom_ui_rules(dex_data_dict):
             "target_class": base_cls,
             "target_method": _SIG_ON_POST_THEME,
             "type": "REGEX_REPLACE",
-            "regex": r"return-void(?=\s*(?:\.end\s+method|$))",
+            "regex": _TAIL_RETURN_VOID_REGEX,
             "smali": (
                 f"    invoke-static/range {{p0 .. p0}}, {_MODULE_CLS}->onLoginFragmentThemeChanged(Ljava/lang/Object;)V\n"
                 "    return-void"
@@ -471,7 +483,7 @@ def build_custom_ui_rules(dex_data_dict):
             "target_class": _REG_PHONE_CLS,
             "target_method": _SIG_ON_RESUME,
             "type": "REGEX_REPLACE",
-            "regex": r"return-void(?=\s*(?:\.end\s+method|$))",
+            "regex": _TAIL_RETURN_VOID_REGEX,
             "smali": (
                 f"    invoke-static/range {{p0 .. p0}}, {_MODULE_CLS}->onLoginFragmentResume(Ljava/lang/Object;)V\n"
                 "    return-void"
@@ -528,7 +540,7 @@ def build_custom_ui_rules(dex_data_dict):
             "target_class": _REG_NICK_PWD_CLS,
             "target_method": _SIG_ON_RESUME,
             "type": "REGEX_REPLACE",
-            "regex": r"return-void(?=\s*(?:\.end\s+method|$))",
+            "regex": _TAIL_RETURN_VOID_REGEX,
             "smali": (
                 f"    invoke-static/range {{p0 .. p0}}, {_MODULE_CLS}->onLoginFragmentResume(Ljava/lang/Object;)V\n"
                 "    return-void"
@@ -607,7 +619,7 @@ def build_custom_ui_rules(dex_data_dict):
             "target_class": _SMS_SECOND_CLS,
             "target_method": _SIG_ON_RESUME,
             "type": "REGEX_REPLACE",
-            "regex": r"return-void(?=\s*(?:\.end\s+method|$))",
+            "regex": _TAIL_RETURN_VOID_REGEX,
             "smali": (
                 f"    invoke-static/range {{p0 .. p0}}, {_MODULE_CLS}->onLoginFragmentResume(Ljava/lang/Object;)V\n"
                 "    return-void"
@@ -631,7 +643,7 @@ def build_custom_ui_rules(dex_data_dict):
             "target_class": _SMS_SECOND_CLS,
             "target_method": _SIG_ON_POST_THEME,
             "type": "REGEX_REPLACE",
-            "regex": r"return-void(?=\s*(?:\.end\s+method|$))",
+            "regex": _TAIL_RETURN_VOID_REGEX,
             "smali": (
                 f"    invoke-static/range {{p0 .. p0}}, {_MODULE_CLS}->onLoginFragmentThemeChanged(Ljava/lang/Object;)V\n"
                 "    return-void"
@@ -645,7 +657,7 @@ def build_custom_ui_rules(dex_data_dict):
             "target_class": _REG_UP_SMS_ACT_CLS,
             "target_method": up_sms_attach_sig,
             "type": "REGEX_REPLACE",
-            "regex": r"return-void(?=\s*(?:\.end\s+method|$))",
+            "regex": _TAIL_RETURN_VOID_REGEX,
             "smali": (
                 f"    invoke-static/range {{p0 .. p0}}, {_MODULE_CLS}->onRegisterSendUpSmsCreated(Landroid/app/Activity;)V\n"
                 "    return-void"
@@ -658,13 +670,13 @@ def build_custom_ui_rules(dex_data_dict):
             "target_class": _REG_UP_SMS_ACT_CLS,
             "target_method": _SIG_UPSMS_RESUME,
             "type": "REGEX_REPLACE",
-            "regex": r"return-void(?=\s*(?:\.end\s+method|$))",
+            "regex": _TAIL_RETURN_VOID_REGEX,
             "smali": (
                 f"    invoke-static/range {{p0 .. p0}}, {_MODULE_CLS}->onRegisterSendUpSmsCreated(Landroid/app/Activity;)V\n"
                 "    return-void"
             ),
         })
-        
+
     # 3.6 LoginHelpFragment (账号问题帮助页，仅 9.3.85+ 存在)
     if _SIG_ON_CREATE_VIEW in login_help_sigs:
         rules.append({
@@ -682,7 +694,7 @@ def build_custom_ui_rules(dex_data_dict):
             "target_class": _LOGIN_HELP_CLS,
             "target_method": _SIG_ON_RESUME,
             "type": "REGEX_REPLACE",
-            "regex": r"return-void(?=\s*(?:\.end\s+method|$))",
+            "regex": _TAIL_RETURN_VOID_REGEX,
             "smali": (
                 f"    invoke-static/range {{p0 .. p0}}, {_MODULE_CLS}->onLoginFragmentResume(Ljava/lang/Object;)V\n"
                 "    return-void"
@@ -707,7 +719,7 @@ def build_custom_ui_rules(dex_data_dict):
             "target_class": _HALF_DIALOG_CLS,
             "target_method": _SIG_ON_CREATE_DIALOG,
             "type": "REGEX_REPLACE",
-            "regex": r"return-void(?=\s*(?:\.end\s+method|$))",
+            "regex": _TAIL_RETURN_VOID_REGEX,
             "smali": (
                 f"    invoke-static/range {{p0 .. p0}}, {_MODULE_CLS}->onDialogCreated(Ljava/lang/Object;)V\n"
                 "    return-void"
@@ -721,21 +733,21 @@ def build_custom_ui_rules(dex_data_dict):
             "target_class": avatar_dialog_cls,
             "target_method": _SIG_SHOW_DIALOG,
             "type": "REGEX_REPLACE",
-            "regex": r"return-void(?=\s*(?:\.end\s+method|$))",
+            "regex": _TAIL_RETURN_VOID_REGEX,
             "smali": (
                 f"    invoke-static/range {{p0 .. p0}}, {_MODULE_CLS}->onRegisterAvatarDialogShown(Ljava/lang/Object;)V\n"
                 "    return-void"
             ),
         })
-        
-        # 4.2 多账号选择半屏弹窗 (widget/cu)
+
+    # 4.2 多账号选择半屏弹窗 (widget/cu)
     if select_acc_dlg_cls and _SIG_ON_CREATE_DIALOG in select_acc_dlg_sigs:
         rules.append({
             "name": f"自定义多账号选择弹窗 ({select_acc_dlg_cls}->onCreate)",
             "target_class": select_acc_dlg_cls,
             "target_method": _SIG_ON_CREATE_DIALOG,
             "type": "REGEX_REPLACE",
-            "regex": r"return-void(?=\s*(?:\.end\s+method|$))",
+            "regex": _TAIL_RETURN_VOID_REGEX,
             "smali": (
                 f"    invoke-static/range {{p0 .. p0}}, {_MODULE_CLS}->onSelectAccountDialogCreated(Ljava/lang/Object;)V\n"
                 "    return-void"
@@ -755,33 +767,33 @@ def build_custom_ui_rules(dex_data_dict):
                 r"    \1"
             ),
         })
-        
+
     # 4.4 全局 ActionSheet (含注册头像相册/拍照弹窗)
     if _SIG_ACTION_SHEET_PREPARE in action_sheet_sigs:
-         rules.append({
-             "name": f"自定义 ActionSheet 内容构建 ({_ACTION_SHEET_CLS}->prepareContentViews)",
-             "target_class": _ACTION_SHEET_CLS,
-             "target_method": _SIG_ACTION_SHEET_PREPARE,
-             "type": "REGEX_REPLACE",
-             "regex": r"return-void(?=\s*(?:\.end\s+method|$))",
-             "smali": (
-                 f"    invoke-static/range {{p0 .. p0}}, {_MODULE_CLS}->onActionSheetPrepared(Ljava/lang/Object;)V\n"
-                 "    return-void"
-             ),
-         })
+        rules.append({
+            "name": f"自定义 ActionSheet 内容构建 ({_ACTION_SHEET_CLS}->prepareContentViews)",
+            "target_class": _ACTION_SHEET_CLS,
+            "target_method": _SIG_ACTION_SHEET_PREPARE,
+            "type": "REGEX_REPLACE",
+            "regex": _TAIL_RETURN_VOID_REGEX,
+            "smali": (
+                f"    invoke-static/range {{p0 .. p0}}, {_MODULE_CLS}->onActionSheetPrepared(Ljava/lang/Object;)V\n"
+                "    return-void"
+            ),
+        })
 
     if _SIG_ACTION_SHEET_SHOW in action_sheet_sigs:
-         rules.append({
-             "name": f"自定义 ActionSheet 显示同步 ({_ACTION_SHEET_CLS}->show)",
-             "target_class": _ACTION_SHEET_CLS,
-             "target_method": _SIG_ACTION_SHEET_SHOW,
-             "type": "REGEX_REPLACE",
-             "regex": r"return-void(?=\s*(?:\.end\s+method|$))",
-             "smali": (
-                 f"    invoke-static/range {{p0 .. p0}}, {_MODULE_CLS}->onActionSheetPrepared(Ljava/lang/Object;)V\n"
-                 "    return-void"
-             ),
-         })
+        rules.append({
+            "name": f"自定义 ActionSheet 显示同步 ({_ACTION_SHEET_CLS}->show)",
+            "target_class": _ACTION_SHEET_CLS,
+            "target_method": _SIG_ACTION_SHEET_SHOW,
+            "type": "REGEX_REPLACE",
+            "regex": _TAIL_RETURN_VOID_REGEX,
+            "smali": (
+                f"    invoke-static/range {{p0 .. p0}}, {_MODULE_CLS}->onActionSheetPrepared(Ljava/lang/Object;)V\n"
+                "    return-void"
+            ),
+        })
 
     # 5. LoginActivity 原位返回栈拦截与外部新意图复位
     if _SIG_LOGIN_ACT_BACK in login_act_sigs:
@@ -863,7 +875,7 @@ def build_custom_ui_rules(dex_data_dict):
             "target_class": _QBASE_ACT_CLS,
             "target_method": _SIG_OPEN_ANIM,
             "type": "REGEX_REPLACE",
-            "regex": r"return-void(?=\s*(?:\.end\s+method|$))",
+            "regex": _TAIL_RETURN_VOID_REGEX,
             "smali": (
                 f"    invoke-static {{p0}}, {_MODULE_CLS}->onActivityOpenAnimation(Landroid/app/Activity;)V\n"
                 "    return-void"
@@ -876,7 +888,7 @@ def build_custom_ui_rules(dex_data_dict):
             "target_class": _QBASE_ACT_CLS,
             "target_method": _SIG_CLOSE_ANIM,
             "type": "REGEX_REPLACE",
-            "regex": r"return-void(?=\s*(?:\.end\s+method|$))",
+            "regex": _TAIL_RETURN_VOID_REGEX,
             "smali": (
                 f"    invoke-static {{p0}}, {_MODULE_CLS}->onActivityCloseAnimation(Landroid/app/Activity;)V\n"
                 "    return-void"
