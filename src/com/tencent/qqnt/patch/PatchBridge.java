@@ -21,7 +21,7 @@ public class PatchBridge {
     private static final ThreadLocal<WeakReference<Object>> sCurrentFileItem = new ThreadLocal<>();
 
     public static void setCurrentFileItem(Object fileItem) {
-        if (fileItem == null) {
+        if (fileItem == null || !isEnabled("group_file")) {
             sCurrentFileItem.remove();
         } else {
             sCurrentFileItem.set(new WeakReference<>(fileItem));
@@ -68,6 +68,8 @@ public class PatchBridge {
 
     public static String appendDownloadCountToStatusText(String originalStatus) {
         WeakReference<Object> ref = sCurrentFileItem.get();
+        sCurrentFileItem.remove();
+        if (!isEnabled("group_file")) return originalStatus;
         Object item = (ref != null) ? ref.get() : null;
         return ShowDownloadTimesModule.appendDownloadCountToStatusText(originalStatus, item);
     }
