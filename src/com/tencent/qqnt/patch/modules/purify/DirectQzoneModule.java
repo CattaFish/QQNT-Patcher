@@ -66,6 +66,12 @@ public class DirectQzoneModule implements IPatchModule {
     private static final int QUI_THEME_NIGHT = 1002;
     private static final int FALLBACK_NIGHT_LINK_COLOR = 0xFF8CAEFF;
 
+    private static final String[] SKIN_BG_DRAWABLE_TOKENS = new String[]{
+            "skin_header_bar_bg",
+            "skin_background",
+            "skin_tabbar_bg"
+    };
+
     private static final String[] TITLE_BG_COLOR_TOKENS = new String[]{
             "qui_common_bg_nav_secondary",
             "qui_common_bg_nav_primary",
@@ -602,28 +608,9 @@ public class DirectQzoneModule implements IPatchModule {
         Resources.Theme theme = (ctx != null) ? ctx.getTheme() : null;
         String pkg = (ctx != null) ? ctx.getPackageName() : null;
 
-        // 1. 优先从宿主当前主题的 QUI 导航与底部背景 Token 中取值
-        Integer firstOpaqueToken = null;
-        if (res != null && pkg != null) {
-            for (String token : TITLE_BG_COLOR_TOKENS) {
-                Integer val = readNamedColor(res, theme, pkg, token);
-                if (val == null) {
-                    continue;
-                }
-                int c = val.intValue();
-                if (Color.alpha(c) >= 245) {
-                    int opaque = c | 0xFF000000;
-                    if (firstOpaqueToken == null) {
-                        firstOpaqueToken = Integer.valueOf(opaque);
-                    }
-                    if (!isPureBlack(opaque)) {
-                        return opaque;
-                    }
-                }
-            }
-        }
-
-        // 2. 次选沿窗口内父容器及底层皮肤视图采样非纯黑背景（避开 DecorView 的纯黑兜底底色）
+        // 1. 优先沿窗口内父容器及底层皮肤视图采样非纯黑背景
+        //    官方个性主题在 QZoneQUIProfileResources 下 qui_common_bg_nav_secondary
+        //    可能仍返回默认夜间灰（如 #ff1a1c1e），而容器与皮肤层已持有真实主题色
         ViewParent parent = titleView.getParent();
         while (parent instanceof View) {
             View pv = (View) parent;
@@ -650,6 +637,37 @@ public class DirectQzoneModule implements IPatchModule {
             parent = grandParent;
         }
 
+        // 2. 次选采样当前主题的皮肤背景 Drawable（默认夜间模式中这些资源为纯黑占位图，会被跳过）
+        if (res != null && pkg != null) {
+            for (String name : SKIN_BG_DRAWABLE_TOKENS) {
+                Integer skinColor = readNamedDrawableTopColor(res, theme, pkg, name);
+                if (skinColor != null && !isPureBlack(skinColor.intValue())) {
+                    return skinColor.intValue();
+                }
+            }
+        }
+
+        // 3. 回退到宿主当前主题的 QUI 导航与底部背景 Token
+        Integer firstOpaqueToken = null;
+        if (res != null && pkg != null) {
+            for (String token : TITLE_BG_COLOR_TOKENS) {
+                Integer val = readNamedColor(res, theme, pkg, token);
+                if (val == null) {
+                    continue;
+                }
+                int c = val.intValue();
+                if (Color.alpha(c) >= 245) {
+                    int opaque = c | 0xFF000000;
+                    if (firstOpaqueToken == null) {
+                        firstOpaqueToken = Integer.valueOf(opaque);
+                    }
+                    if (!isPureBlack(opaque)) {
+                        return opaque;
+                    }
+                }
+            }
+        }
+
         if (firstOpaqueToken != null) {
             return firstOpaqueToken.intValue();
         }
@@ -663,7 +681,9 @@ public class DirectQzoneModule implements IPatchModule {
                     }
                 } else if (tv.resourceId != 0 && res != null) {
                     try {
-                        Drawable winBg = res.getDrawable(tv.resourceId, theme);
+                        Drawable winBg = (Build.VERSION.SDK_INT >= 21)
+                                ? res.getDrawable(tv.resourceId, theme)
+                                : res.getDrawable(tv.resourceId);
                         Integer color = extractTopOpaqueColorFromDrawable(winBg, res);
                         if (color != null && !isPureBlack(color.intValue())) {
                             return color.intValue();
@@ -676,6 +696,22 @@ public class DirectQzoneModule implements IPatchModule {
         boolean isNight = invokeQQThemeBool("isNowThemeIsNight")
                 || (res != null && (res.getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES);
         return isNight ? Color.parseColor("#141416") : Color.WHITE;
+    }
+
+    private static Integer readNamedDrawableTopColor(Resources res, Resources.Theme theme, String pkg, String entryName) {
+        if (res == null || pkg == null || entryName == null) {
+            return null;
+        }
+        try {
+            int id = res.getIdentifier(entryName, "drawable", pkg);
+            if (id == 0) {
+                return null;
+            }
+            Drawable d = (Build.VERSION.SDK_INT >= 21) ? res.getDrawable(id, theme) : res.getDrawable(id);
+            return extractTopOpaqueColorFromDrawable(d, res);
+        } catch (Throwable ignored) {
+            return null;
+        }
     }
 
     private static boolean isAncestorOf(View candidate, View target) {
