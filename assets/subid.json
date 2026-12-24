@@ -7030,6 +7030,22 @@
       "应用汇"
     ]
   },
+  "537413089": {
+    "summary": "QQ 9.5.0.44475",
+    "platform": "Android",
+    "version": "9.5.0.44475",
+    "arch": "Phone",
+    "date": "2026-12-23",
+    "channel": "vivo"
+  },
+  "537413090": {
+    "summary": "QQ 9.5.0.44475",
+    "platform": "Android",
+    "version": "9.5.0.44475",
+    "arch": "Phone",
+    "date": "2026-12-18",
+    "channel": "华为"
+  },
   "537413091": {
     "summary": "QQ 9.5.0.44475",
     "platform": "Android",
@@ -7037,6 +7053,14 @@
     "arch": "Phone",
     "date": "2026-12-21",
     "channel": "荣耀"
+  },
+  "537413093": {
+    "summary": "QQ 9.5.0.44475",
+    "platform": "Android",
+    "version": "9.5.0.44475",
+    "arch": "Phone",
+    "date": "2026-12-24",
+    "channel": "OPPO"
   },
   "537413127": {
     "summary": "QQ(Pad) 9.5.0.44475",
@@ -7056,6 +7080,22 @@
       "应用汇"
     ]
   },
+  "537413128": {
+    "summary": "QQ(Pad) 9.5.0.44475",
+    "platform": "Android",
+    "version": "9.5.0.44475",
+    "arch": "Pad",
+    "date": "2026-12-23",
+    "channel": "vivo"
+  },
+  "537413129": {
+    "summary": "QQ(Pad) 9.5.0.44475",
+    "platform": "Android",
+    "version": "9.5.0.44475",
+    "arch": "Pad",
+    "date": "2026-12-18",
+    "channel": "华为"
+  },
   "537413130": {
     "summary": "QQ(Pad) 9.5.0.44475",
     "platform": "Android",
@@ -7063,5 +7103,31 @@
     "arch": "Pad",
     "date": "2026-12-21",
     "channel": "荣耀"
+  },
+  "537413132": {
+    "summary": "QQ(Pad) 9.5.0.44475",
+    "platform": "Android",
+    "version": "9.5.0.44475",
+    "arch": "Pad",
+    "date": "2026-12-24",
+    "channel": "OPPO"
+  },
+  "537415280": {
+    "summary": "QQ 9.5.5.44795-Beta",
+    "platform": "Android",
+    "version": "9.5.5.44795-Beta",
+    "is_beta": true,
+    "arch": "Phone",
+    "date": "2026-12-24",
+    "channel": "官方"
+  },
+  "537415291": {
+    "summary": "QQ(Pad) 9.5.5.44795-Beta",
+    "platform": "Android",
+    "version": "9.5.5.44795-Beta",
+    "is_beta": true,
+    "arch": "Pad",
+    "date": "2026-12-24",
+    "channel": "官方"
   }
 }
