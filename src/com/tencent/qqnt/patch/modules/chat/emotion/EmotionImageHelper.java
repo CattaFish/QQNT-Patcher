@@ -146,7 +146,8 @@ public final class EmotionImageHelper {
                 cleanupExpiredCache(activity);
                 File srcFile = fileExtractor.call();
                 if (!isNonEmptyFile(srcFile)) {
-                    AppContext.runOnUIThread(() -> ToastHelper.show(activity, "表情文件尚未加载完成，请稍后重试"));
+                    AppContext.runOnUIThread(() ->
+                            ToastHelper.showError(activity, "表情文件尚未加载完成，请稍后重试"));
                     return;
                 }
                 srcFile = maybeConvertSingleFrameGifFile(activity, srcFile);
@@ -157,11 +158,16 @@ public final class EmotionImageHelper {
                         + ", ext=" + ext
                         + ", size=" + srcFile.length());
                 boolean ok = saveViaMediaStore(activity, srcFile);
-                AppContext.runOnUIThread(() ->
-                        ToastHelper.show(activity, ok ? "已保存到手机相册" : "保存表情失败"));
+                AppContext.runOnUIThread(() -> {
+                    if (ok) {
+                        ToastHelper.showSuccess(activity, "已保存到手机相册");
+                    } else {
+                        ToastHelper.showError(activity, "保存表情失败");
+                    }
+                });
             } catch (Throwable t) {
                 PLog.e(TAG, errLogPrefix, t);
-                AppContext.runOnUIThread(() -> ToastHelper.show(activity, "保存表情失败"));
+                AppContext.runOnUIThread(() -> ToastHelper.showError(activity, "保存表情失败"));
             }
         });
     }

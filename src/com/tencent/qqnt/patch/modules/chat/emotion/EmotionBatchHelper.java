@@ -110,10 +110,13 @@ public final class EmotionBatchHelper {
             PLog.i(TAG, "收藏表情批量保存完成: 成功=" + ok + ", 失败=" + fail);
             AppContext.runOnUIThread(() -> {
                 resetFavSelectionUI(saveManager, itemsCopy);
-                String msg = (ok > 0 && fail == 0) ? ("已保存 " + ok + " 个表情到手机相册")
-                        : (ok > 0) ? ("已保存 " + ok + " 个表情，失败 " + fail + " 个")
-                        : "保存失败，请确认表情已加载完成";
-                ToastHelper.show(ctx, msg);
+                if (ok > 0 && fail == 0) {
+                    ToastHelper.showSuccess(ctx, "已保存 " + ok + " 个表情到手机相册");
+                } else if (ok > 0) {
+                    ToastHelper.show(ctx, "已保存 " + ok + " 个表情，失败 " + fail + " 个");
+                } else {
+                    ToastHelper.showError(ctx, "保存失败，请确认表情已加载完成");
+                }
             });
         });
         return true;
@@ -171,7 +174,7 @@ public final class EmotionBatchHelper {
 
         final List<Object> saveTargets = collectEsFavBatchTargets(paths, onUnselected);
         if (saveTargets.isEmpty()) {
-            ToastHelper.show(appCtx, "未获取到可保存的表情文件");
+            ToastHelper.showError(appCtx, "未获取到可保存的表情文件");
             EmotionReflect.invokeKotlinFunction0OnMain(onUnselected);
             return true;
         }
@@ -199,10 +202,13 @@ public final class EmotionBatchHelper {
             EmotionImageHelper.cleanupExpiredCache(workerCtx);
             EmotionReflect.invokeKotlinFunction0OnMain(unselectedCb);
 
-            String msg = (ok > 0 && fail == 0) ? ("已保存 " + ok + " 个表情到相册")
-                    : (ok > 0) ? ("保存完成：成功 " + ok + " 个，失败 " + fail + " 个")
-                    : "保存失败：无法提取选中的表情文件";
-            ToastHelper.show(workerCtx, msg);
+            if (ok > 0 && fail == 0) {
+                ToastHelper.showSuccess(workerCtx, "已保存 " + ok + " 个表情到相册");
+            } else if (ok > 0) {
+                ToastHelper.show(workerCtx, "保存完成：成功 " + ok + " 个，失败 " + fail + " 个");
+            } else {
+                ToastHelper.showError(workerCtx, "保存失败：无法提取选中的表情文件");
+            }
         });
         return true;
     }
@@ -514,10 +520,15 @@ public final class EmotionBatchHelper {
             final int ok = successCount;
             final int fail = failCount;
             PLog.i(TAG, "聊天记录表情批量保存完成: 成功=" + ok + ", 失败=" + fail);
-            String msg = (ok > 0 && fail == 0) ? ("已保存 " + ok + " 个表情到手机相册")
-                    : (ok > 0) ? ("已保存 " + ok + " 个表情，失败 " + fail + " 个")
-                    : "保存失败，请确认表情已加载完成";
-            AppContext.runOnUIThread(() -> ToastHelper.show(ctx, msg));
+            AppContext.runOnUIThread(() -> {
+                if (ok > 0 && fail == 0) {
+                    ToastHelper.showSuccess(ctx, "已保存 " + ok + " 个表情到手机相册");
+                } else if (ok > 0) {
+                    ToastHelper.show(ctx, "已保存 " + ok + " 个表情，失败 " + fail + " 个");
+                } else {
+                    ToastHelper.showError(ctx, "保存失败，请确认表情已加载完成");
+                }
+            });
         });
         return true;
     }

@@ -6827,6 +6827,14 @@
     "date": "2026-12-14",
     "channel": "OPPO"
   },
+  "537409648": {
+    "summary": "QQ 9.3.95.44050",
+    "platform": "Android",
+    "version": "9.3.95.44050",
+    "arch": "Phone",
+    "date": "2026-12-25",
+    "channel": "百度"
+  },
   "537409675": {
     "summary": "QQ(Pad) 9.3.95.44050",
     "platform": "Android",
@@ -6890,6 +6898,14 @@
     "arch": "Pad",
     "date": "2026-12-14",
     "channel": "OPPO"
+  },
+  "537409687": {
+    "summary": "QQ(Pad) 9.3.95.44050",
+    "platform": "Android",
+    "version": "9.3.95.44050",
+    "arch": "Pad",
+    "date": "2026-12-25",
+    "channel": "百度"
   },
   "537410756": {
     "summary": "QQ(Win-X86) 9.9.38.55648",
@@ -7012,6 +7028,14 @@
     "date": "2026-12-15",
     "channel": "官方"
   },
+  "537413087": {
+    "summary": "QQ 9.5.0.44475",
+    "platform": "Android",
+    "version": "9.5.0.44475",
+    "arch": "Phone",
+    "date": "2026-12-18",
+    "channel": "官方"
+  },
   "537413088": {
     "summary": "QQ 9.5.0.44475",
     "platform": "Android",
@@ -7054,6 +7078,14 @@
     "date": "2026-12-21",
     "channel": "荣耀"
   },
+  "537413092": {
+    "summary": "QQ 9.5.0.44475",
+    "platform": "Android",
+    "version": "9.5.0.44475",
+    "arch": "Phone",
+    "date": "2026-12-23",
+    "channel": "小米"
+  },
   "537413093": {
     "summary": "QQ 9.5.0.44475",
     "platform": "Android",
@@ -7061,6 +7093,22 @@
     "arch": "Phone",
     "date": "2026-12-24",
     "channel": "OPPO"
+  },
+  "537413098": {
+    "summary": "QQ 9.5.0.44475",
+    "platform": "Android",
+    "version": "9.5.0.44475",
+    "arch": "Phone",
+    "date": "2026-12-24",
+    "channel": "豌豆荚"
+  },
+  "537413126": {
+    "summary": "QQ(Pad) 9.5.0.44475",
+    "platform": "Android",
+    "version": "9.5.0.44475",
+    "arch": "Pad",
+    "date": "2026-12-18",
+    "channel": "官方"
   },
   "537413127": {
     "summary": "QQ(Pad) 9.5.0.44475",
@@ -7104,6 +7152,14 @@
     "date": "2026-12-21",
     "channel": "荣耀"
   },
+  "537413131": {
+    "summary": "QQ(Pad) 9.5.0.44475",
+    "platform": "Android",
+    "version": "9.5.0.44475",
+    "arch": "Pad",
+    "date": "2026-12-23",
+    "channel": "小米"
+  },
   "537413132": {
     "summary": "QQ(Pad) 9.5.0.44475",
     "platform": "Android",
@@ -7111,6 +7167,14 @@
     "arch": "Pad",
     "date": "2026-12-24",
     "channel": "OPPO"
+  },
+  "537413137": {
+    "summary": "QQ(Pad) 9.5.0.44475",
+    "platform": "Android",
+    "version": "9.5.0.44475",
+    "arch": "Pad",
+    "date": "2026-12-24",
+    "channel": "豌豆荚"
   },
   "537415280": {
     "summary": "QQ 9.5.5.44795-Beta",

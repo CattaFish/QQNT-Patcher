@@ -443,7 +443,8 @@ public final class EmotionPanelHelper {
 
         Activity activity = EmotionReflect.resolveActivity(host);
         if (activity != null && !activity.isFinishing()) {
-            AppContext.runOnUIThread(() -> ToastHelper.show(activity, "表情文件尚未加载完成，请稍后重试"));
+            AppContext.runOnUIThread(() ->
+                    ToastHelper.showError(activity, "表情文件尚未加载完成，请稍后重试"));
         }
         PLog.w(TAG, "handlePreviewMenuSave 未解析到目标表情数据: host=" + host.getClass().getName());
         return true;
@@ -904,7 +905,11 @@ public final class EmotionPanelHelper {
                                         } finally {
                                             EmotionImageHelper.cleanupExpiredCache(workerCtx);
                                         }
-                                        ToastHelper.show(workerCtx, ok ? "已保存到手机相册" : failToast);
+                                        if (ok) {
+                                            ToastHelper.showSuccess(workerCtx, "已保存到手机相册");
+                                        } else {
+                                            ToastHelper.showError(workerCtx, failToast);
+                                        }
                                     });
                                 }
                                 return true;
