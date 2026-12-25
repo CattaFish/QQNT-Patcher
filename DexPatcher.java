@@ -128,7 +128,7 @@ public class DexPatcher {
         }
 
         BaksmaliOptions baksmaliOptions = new BaksmaliOptions();
-        baksmaliOptions.localsDirective = true; // ★ 统一强制使用 .locals 规范输出，实现形参与局部变量在语法层面的彻底隔离
+        baksmaliOptions.localsDirective = true; // 统一强制使用 .locals 规范输出，实现形参与局部变量在语法层面的彻底隔离
         Map<String, ClassDef> replacedClasses = new HashMap<>();
 
         for (ClassDef classDef : dexFile.getClasses()) {
@@ -279,6 +279,53 @@ public class DexPatcher {
         return paramRegs;
     }
 
+    /**
+     * 安全展开 REGEX_REPLACE 模板中的 \0..\N 捕获组，保留其余字面量 $ 与 \（兼容历史 \$ 写法）
+     */
+    private static String expandRegexReplacement(String template, Matcher rm) {
+        StringBuilder out = new StringBuilder(template.length() + 32);
+        int len = template.length();
+        int groupCount = rm.groupCount();
+        int i = 0;
+        while (i < len) {
+            char c = template.charAt(i);
+            if (c == '\\' && i + 1 < len) {
+                char next = template.charAt(i + 1);
+                if (next >= '0' && next <= '9') {
+                    int j = i + 1;
+                    int idx = 0;
+                    int bestIdx = -1;
+                    int bestEnd = j;
+                    while (j < len) {
+                        char d = template.charAt(j);
+                        if (d < '0' || d > '9') break;
+                        idx = idx * 10 + (d - '0');
+                        j++;
+                        if (idx <= groupCount) {
+                            bestIdx = idx;
+                            bestEnd = j;
+                        } else {
+                            break;
+                        }
+                    }
+                    if (bestIdx >= 0) {
+                        String g = rm.group(bestIdx);
+                        if (g != null) out.append(g);
+                        i = bestEnd;
+                        continue;
+                    }
+                } else if (next == '$') {
+                    out.append('$');
+                    i += 2;
+                    continue;
+                }
+            }
+            out.append(c);
+            i++;
+        }
+        return out.toString();
+    }
+
     private static String applyRule(String code, PatchRule rule, DexTask task) {
         if ("SUPER_REPLACE".equals(rule.type)) {
             String oldSuper = rule.regex;
@@ -383,22 +430,26 @@ public class DexPatcher {
             methodMatcher.appendTail(sb);
             return sb.toString();
         } else if ("REGEX_REPLACE".equals(rule.type)) {
+            String tpl = (rule.smali == null) ? "" : rule.smali;
+            Pattern rp = Pattern.compile(rule.regex);
             StringBuffer sb = new StringBuffer();
             while (methodMatcher.find()) {
                 String mBody = methodMatcher.group(1);
-                String javaReplacement = rule.smali.replaceAll("\\\\(\\d+)", "\\$$1");
-
-                Pattern rp = Pattern.compile(rule.regex);
                 Matcher rm = rp.matcher(mBody);
+                StringBuffer replacedSb = new StringBuffer();
                 int hitCount = 0;
-                while (rm.find()) hitCount++;
+                while (rm.find()) {
+                    hitCount++;
+                    String expanded = expandRegexReplacement(tpl, rm);
+                    rm.appendReplacement(replacedSb, Matcher.quoteReplacement(expanded));
+                }
+                rm.appendTail(replacedSb);
 
                 if (hitCount == 0) {
                     task.warnings.add("规则 [" + rule.targetMethod.split("\\(")[0] + "] 正则命中 0 处: " + rule.regex);
                 }
 
-                String replacedBody = rp.matcher(mBody).replaceAll(javaReplacement);
-                methodMatcher.appendReplacement(sb, Matcher.quoteReplacement(replacedBody));
+                methodMatcher.appendReplacement(sb, Matcher.quoteReplacement(replacedSb.toString()));
             }
             methodMatcher.appendTail(sb);
             return sb.toString();
