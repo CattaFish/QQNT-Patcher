@@ -1,1093 +1,10 @@
 {
-  "537065138": {
-    "summary": "QQ(Watch) 2.0.8",
-    "version": "QQ 2.0.8",
-    "platform": "Watch"
-  },
-  "537068060": {
-    "summary": "QQ 8.7.0",
-    "version": "QQ 8.7.0"
-  },
-  "537092389": {
-    "summary": "QQ 8.8.23",
-    "version": "QQ 8.8.23"
-  },
-  "537096240": {
-    "summary": "QQ 8.8.33",
-    "version": "QQ 8.8.33"
-  },
-  "537112548": {
-    "summary": "QQ 8.8.68",
-    "version": "QQ 8.8.68"
-  },
-  "537112903": {
-    "summary": "QQ 8.8.80",
-    "version": "QQ 8.8.80"
-  },
-  "537115945": {
-    "summary": "TIM 3.4.6",
-    "version": "TIM 3.4.6"
-  },
-  "537121190": {
-    "summary": "QQ 8.8.93",
-    "version": "QQ 8.8.93"
-  },
-  "537127831": {
-    "summary": "TIM 3.4.7",
-    "version": "TIM 3.4.7"
-  },
-  "537128100": {
-    "summary": "QQ 8.9.3",
-    "version": "QQ 8.9.3"
-  },
-  "537128930": {
-    "platform": "macOS",
-    "summary": "QQ(Mac) 6.8.2.21241",
-    "version": "6.8.2.21241"
-  },
-  "537129494": {
-    "summary": "TIM 3.4.8",
-    "version": "TIM 3.4.8"
-  },
-  "537129527": {
-    "summary": "TIM 3.4.8",
-    "version": "TIM 3.4.8"
-  },
-  "537129682": {
-    "summary": "QQ 8.9.5",
-    "version": "QQ 8.9.5"
-  },
-  "537135947": {
-    "summary": "QQ 8.9.10",
-    "version": "QQ 8.9.10"
-  },
-  "537136085": {
-    "summary": "QQ 8.9.10",
-    "version": "QQ 8.9.10"
-  },
-  "537138341": {
-    "summary": "TIM 3.4.9",
-    "version": "TIM 3.4.9"
-  },
-  "537138345": {
-    "summary": "TIM 3.4.9",
-    "version": "TIM 3.4.9"
-  },
-  "537138872": {
-    "summary": "QQ 8.9.15",
-    "version": "QQ 8.9.15"
-  },
-  "537139128": {
-    "summary": "QQ 8.9.15",
-    "version": "QQ 8.9.15"
-  },
-  "537140582": {
-    "summary": "QQ 8.9.19",
-    "version": "QQ 8.9.19"
-  },
-  "537140720": {
-    "summary": "QQ 8.9.19",
-    "version": "QQ 8.9.19"
-  },
-  "537140974": {
-    "summary": "QQ(Watch) 2.1.7",
-    "version": "QQ 2.1.7",
-    "platform": "Watch"
-  },
-  "537142492": {
-    "summary": "QQ(Watch) 3.5.0.3138",
-    "version": "QQ 3.5.0.3138",
-    "platform": "Watch"
-  },
-  "537143521": {
-    "summary": "QQ 8.9.23",
-    "version": "QQ 8.9.23"
-  },
-  "537143659": {
-    "summary": "QQ 8.9.23",
-    "version": "QQ 8.9.23"
-  },
-  "537143920": {
-    "summary": "QQ(Watch) 3.5.0.3148",
-    "version": "QQ 3.5.0.3148",
-    "platform": "Watch"
-  },
-  "537145635": {
-    "summary": "QQ 8.9.25",
-    "version": "QQ 8.9.25"
-  },
-  "537145891": {
-    "summary": "QQ 8.9.25",
-    "version": "QQ 8.9.25"
-  },
-  "537147658": {
-    "summary": "QQ 8.9.28",
-    "version": "QQ 8.9.28"
-  },
-  "537147796": {
-    "summary": "QQ 8.9.28",
-    "version": "QQ 8.9.28"
-  },
-  "537150355": {
-    "platform": "TIM",
-    "summary": "TIM 3.5.1.3168",
-    "version": "3.5.1.3168"
-  },
-  "537150624": {
-    "summary": "QQ 8.9.30",
-    "version": "QQ 8.9.30"
-  },
-  "537150672": {
-    "summary": "QQ 8.9.30",
-    "version": "QQ 8.9.30"
-  },
-  "537151692": {
-    "summary": "QQ 8.9.33",
-    "version": "QQ 8.9.33"
-  },
-  "537151740": {
-    "summary": "QQ 8.9.33",
-    "version": "QQ 8.9.33"
-  },
-  "537153304": {
-    "summary": "QQ 8.9.35",
-    "version": "QQ 8.9.35"
-  },
-  "537153352": {
-    "summary": "QQ 8.9.35",
-    "version": "QQ 8.9.35"
-  },
-  "537154744": {
-    "summary": "QQ 8.9.38",
-    "version": "QQ 8.9.38"
-  },
-  "537154792": {
-    "summary": "QQ 8.9.38",
-    "version": "QQ 8.9.38"
-  },
-  "537155557": {
-    "summary": "QQ 8.9.50",
-    "version": "QQ 8.9.50"
-  },
-  "537155605": {
-    "summary": "QQ 8.9.50",
-    "version": "QQ 8.9.50"
-  },
-  "537158645": {
-    "summary": "QQ 8.9.53",
-    "version": "QQ 8.9.53"
-  },
-  "537158693": {
-    "summary": "QQ 8.9.53",
-    "version": "QQ 8.9.53"
-  },
-  "537160151": {
-    "summary": "QQ 8.9.55",
-    "version": "QQ 8.9.55"
-  },
-  "537160199": {
-    "summary": "QQ 8.9.55",
-    "version": "QQ 8.9.55"
-  },
-  "537162286": {
-    "platform": "TIM",
-    "summary": "TIM 3.5.2.3178",
-    "version": "3.5.2.3178"
-  },
-  "537163204": {
-    "summary": "QQ 8.9.58",
-    "version": "QQ 8.9.58"
-  },
-  "537163252": {
-    "summary": "QQ 8.9.58",
-    "version": "QQ 8.9.58"
-  },
-  "537164840": {
-    "summary": "QQ 8.9.63.11390",
-    "version": "QQ 8.9.63.11390"
-  },
-  "537164888": {
-    "summary": "QQ(Pad) 8.9.63.11390",
-    "version": "QQ(Pad) 8.9.63.11390"
-  },
-  "537168313": {
-    "summary": "QQ 8.9.68.11565",
-    "version": "QQ 8.9.68.11565"
-  },
-  "537168361": {
-    "summary": "QQ(Pad) 8.9.68.11565",
-    "version": "QQ(Pad) 8.9.68.11565"
-  },
-  "537169928": {
-    "summary": "QQ 8.9.70.11730",
-    "version": "QQ 8.9.70.11730"
-  },
-  "537169938": {
-    "summary": "QQ 8.9.70",
-    "version": "QQ 8.9.70"
-  },
-  "537169976": {
-    "summary": "QQ(Pad) 8.9.70.11730",
-    "version": "QQ(Pad) 8.9.70.11730"
-  },
-  "537169986": {
-    "summary": "QQ 8.9.70",
-    "version": "QQ 8.9.70"
-  },
-  "537170024": {
-    "summary": "QQ 8.9.71.11735",
-    "version": "QQ 8.9.71.11735"
-  },
-  "537170072": {
-    "summary": "QQ(Pad) 8.9.71.11735",
-    "version": "QQ(Pad) 8.9.71.11735"
-  },
-  "537171689": {
-    "summary": "QQ 8.9.73.11945",
-    "version": "QQ 8.9.73.11945"
-  },
-  "537171699": {
-    "summary": "QQ 8.9.73",
-    "version": "QQ 8.9.73"
-  },
-  "537171737": {
-    "summary": "QQ(Pad) 8.9.73.11945",
-    "version": "QQ(Pad) 8.9.73.11945"
-  },
-  "537171747": {
-    "summary": "QQ 8.9.73",
-    "version": "QQ 8.9.73"
-  },
-  "537171785": {
-    "summary": "QQ 8.9.73.11950",
-    "version": "QQ 8.9.73.11950"
-  },
-  "537171833": {
-    "summary": "QQ(Pad) 8.9.73.11950",
-    "version": "QQ(Pad) 8.9.73.11950"
-  },
-  "537173381": {
-    "summary": "QQ 8.9.75.12110",
-    "version": "QQ 8.9.75.12110"
-  },
-  "537173429": {
-    "summary": "QQ(Pad) 8.9.75.12110",
-    "version": "QQ(Pad) 8.9.75.12110"
-  },
-  "537173477": {
-    "summary": "QQ 8.9.76.12115",
-    "version": "QQ 8.9.76.12115"
-  },
-  "537173525": {
-    "summary": "QQ(Pad) 8.9.76.12115",
-    "version": "QQ(Pad) 8.9.76.12115"
-  },
-  "537173573": {
-    "summary": "QQ 8.9.76.12115",
-    "version": "QQ 8.9.76.12115"
-  },
-  "537173583": {
-    "summary": "QQ 8.9.76",
-    "version": "QQ 8.9.76"
-  },
-  "537173621": {
-    "summary": "QQ(Pad) 8.9.76.12115",
-    "version": "QQ(Pad) 8.9.76.12115"
-  },
-  "537173631": {
-    "summary": "QQ 8.9.76",
-    "version": "QQ 8.9.76"
-  },
-  "537175315": {
-    "summary": "QQ 8.9.78.12275",
-    "version": "QQ 8.9.78.12275"
-  },
-  "537175325": {
-    "summary": "QQ 8.9.78",
-    "version": "QQ 8.9.78"
-  },
-  "537175354": {
-    "summary": "QQ(Pad) 8.9.78.12275",
-    "version": "QQ(Pad) 8.9.78.12275"
-  },
-  "537175364": {
-    "summary": "QQ 8.9.78",
-    "version": "QQ 8.9.78"
-  },
-  "537176863": {
-    "summary": "QQ 8.9.80.12440",
-    "version": "QQ 8.9.80.12440"
-  },
-  "537176874": {
-    "summary": "QQ 8.9.80",
-    "version": "QQ 8.9.80"
-  },
-  "537176902": {
-    "summary": "QQ(Pad) 8.9.80.12440",
-    "version": "QQ(Pad) 8.9.80.12440"
-  },
-  "537176913": {
-    "summary": "QQ 8.9.80",
-    "version": "QQ 8.9.80"
-  },
-  "537177451": {
-    "platform": "TIM",
-    "summary": "TIM 3.5.5.3198",
-    "version": "3.5.5.3198"
-  },
-  "537178646": {
-    "summary": "QQ 8.9.83.12605",
-    "version": "QQ 8.9.83.12605"
-  },
-  "537178657": {
-    "summary": "QQ 8.9.83",
-    "version": "QQ 8.9.83"
-  },
-  "537178685": {
-    "summary": "QQ(Pad) 8.9.83.12605",
-    "version": "QQ(Pad) 8.9.83.12605"
-  },
-  "537178696": {
-    "summary": "QQ 8.9.83",
-    "version": "QQ 8.9.83"
-  },
-  "537180568": {
-    "summary": "QQ 8.9.85.12820",
-    "version": "QQ 8.9.85.12820"
-  },
-  "537180579": {
-    "summary": "QQ 8.9.85",
-    "version": "QQ 8.9.85"
-  },
-  "537180607": {
-    "summary": "QQ(Pad) 8.9.85.12820",
-    "version": "QQ(Pad) 8.9.85.12820"
-  },
-  "537180618": {
-    "summary": "QQ 8.9.85",
-    "version": "QQ 8.9.85"
-  },
-  "537181169": {
-    "platform": "TIM",
-    "summary": "TIM 3.5.6.3208",
-    "version": "3.5.6.3208"
-  },
-  "537182769": {
-    "summary": "QQ 8.9.88.13035",
-    "version": "QQ 8.9.88.13035"
-  },
-  "537182808": {
-    "summary": "QQ(Pad) 8.9.88.13035",
-    "version": "QQ(Pad) 8.9.88.13035"
-  },
-  "537185007": {
-    "summary": "QQ 8.9.90.13250",
-    "version": "QQ 8.9.90.13250"
-  },
-  "537185018": {
-    "summary": "QQ 8.9.90",
-    "version": "QQ 8.9.90"
-  },
-  "537185046": {
-    "summary": "QQ(Pad) 8.9.90.13250",
-    "version": "QQ(Pad) 8.9.90.13250"
-  },
-  "537185057": {
-    "summary": "QQ 8.9.90",
-    "version": "QQ 8.9.90"
-  },
-  "537187398": {
-    "summary": "QQ 8.9.93.13475",
-    "version": "QQ 8.9.93.13475"
-  },
-  "537187409": {
-    "summary": "QQ 8.9.93",
-    "version": "QQ 8.9.93"
-  },
-  "537187437": {
-    "summary": "QQ(Pad) 8.9.93.13475",
-    "version": "QQ(Pad) 8.9.93.13475"
-  },
-  "537187448": {
-    "summary": "QQ 8.9.93",
-    "version": "QQ 8.9.93"
-  },
-  "537194351": {
-    "summary": "QQ 9.0.0.14110",
-    "version": "QQ 9.0.0.14110"
-  },
-  "537194362": {
-    "summary": "QQ 9.0.0",
-    "version": "QQ 9.0.0"
-  },
-  "537194390": {
-    "summary": "QQ(Pad) 9.0.0.14110",
-    "version": "QQ(Pad) 9.0.0.14110"
-  },
-  "537194401": {
-    "summary": "QQ 9.0.0",
-    "version": "QQ 9.0.0"
-  },
-  "537200218": {
-    "summary": "QQ 9.0.8.14755",
-    "version": "QQ 9.0.8.14755"
-  },
-  "537200229": {
-    "summary": "QQ 9.0.8",
-    "version": "QQ 9.0.8"
-  },
-  "537200257": {
-    "summary": "QQ(Pad) 9.0.8.14755",
-    "version": "QQ(Pad) 9.0.8.14755"
-  },
-  "537200268": {
-    "summary": "QQ 9.0.8",
-    "version": "QQ 9.0.8"
-  },
-  "537200381": {
-    "summary": "QQ 9.0.9",
-    "version": "QQ 9.0.9"
-  },
-  "537200420": {
-    "summary": "QQ 9.0.9",
-    "version": "QQ 9.0.9"
-  },
-  "537202216": {
-    "summary": "QQ 9.0.15.14970",
-    "version": "QQ 9.0.15.14970"
-  },
-  "537202227": {
-    "summary": "QQ 9.0.15",
-    "version": "QQ 9.0.15"
-  },
-  "537202255": {
-    "summary": "QQ(Pad) 9.0.15.14970",
-    "version": "QQ(Pad) 9.0.15.14970"
-  },
-  "537202266": {
-    "summary": "QQ 9.0.15",
-    "version": "QQ 9.0.15"
-  },
-  "537204056": {
-    "summary": "QQ 9.0.17.15185",
-    "version": "QQ 9.0.17.15185"
-  },
-  "537204095": {
-    "summary": "QQ(Pad) 9.0.17.15185",
-    "version": "QQ(Pad) 9.0.17.15185"
-  },
-  "537204134": {
-    "summary": "QQ 9.0.17.15190",
-    "version": "QQ 9.0.17.15190"
-  },
-  "537204145": {
-    "summary": "QQ 9.0.17",
-    "version": "QQ 9.0.17"
-  },
-  "537204173": {
-    "summary": "QQ(Pad) 9.0.17.15190",
-    "version": "QQ(Pad) 9.0.17.15190"
-  },
-  "537204184": {
-    "summary": "QQ 9.0.17",
-    "version": "QQ 9.0.17"
-  },
-  "537206436": {
-    "summary": "QQ 9.0.20.15515",
-    "version": "QQ 9.0.20.15515"
-  },
-  "537206447": {
-    "summary": "QQ 9.0.20",
-    "version": "QQ 9.0.20"
-  },
-  "537206475": {
-    "summary": "QQ(Pad) 9.0.20.15515",
-    "version": "QQ(Pad) 9.0.20.15515"
-  },
-  "537206486": {
-    "summary": "QQ 9.0.20",
-    "version": "QQ 9.0.20"
-  },
-  "537210006": {
-    "summary": "QQ 9.0.25.15735",
-    "version": "QQ 9.0.25.15735"
-  },
-  "537210045": {
-    "summary": "QQ(Pad) 9.0.25.15735",
-    "version": "QQ(Pad) 9.0.25.15735"
-  },
-  "537210084": {
-    "summary": "QQ 9.0.25.15760",
-    "version": "QQ 9.0.25.15760"
-  },
-  "537210095": {
-    "summary": "QQ 9.0.25",
-    "version": "QQ 9.0.25"
-  },
-  "537210123": {
-    "summary": "QQ(Pad) 9.0.25.15760",
-    "version": "QQ(Pad) 9.0.25.15760"
-  },
-  "537210134": {
-    "summary": "QQ 9.0.25",
-    "version": "QQ 9.0.25"
-  },
-  "537211926": {
-    "summary": "QQ 9.0.30.15995",
-    "version": "QQ 9.0.30.15995"
-  },
-  "537211937": {
-    "summary": "QQ 9.0.30",
-    "version": "QQ 9.0.30"
-  },
-  "537211965": {
-    "summary": "QQ(Pad) 9.0.30.15995",
-    "version": "QQ(Pad) 9.0.30.15995"
-  },
-  "537211976": {
-    "summary": "QQ 9.0.30",
-    "version": "QQ 9.0.30"
-  },
-  "537214131": {
-    "summary": "QQ 9.0.1.2451",
-    "version": "QQ 9.0.1.2451"
-  },
-  "537215397": {
-    "summary": "QQ 9.0.35.16270",
-    "version": "QQ 9.0.35.16270"
-  },
-  "537215436": {
-    "summary": "QQ(Pad) 9.0.35.16270",
-    "version": "QQ(Pad) 9.0.35.16270"
-  },
-  "537215475": {
-    "summary": "QQ 9.0.35.16275",
-    "version": "QQ 9.0.35.16275"
-  },
-  "537215486": {
-    "summary": "QQ 9.0.35",
-    "version": "QQ 9.0.35"
-  },
-  "537215514": {
-    "summary": "QQ(Pad) 9.0.35.16275",
-    "version": "QQ(Pad) 9.0.35.16275"
-  },
-  "537215525": {
-    "summary": "QQ 9.0.35",
-    "version": "QQ 9.0.35"
-  },
-  "537217916": {
-    "summary": "QQ 9.0.50.16545",
-    "version": "QQ 9.0.50.16545"
-  },
-  "537217927": {
-    "summary": "QQ 9.0.50",
-    "version": "QQ 9.0.50"
-  },
-  "537217955": {
-    "summary": "QQ(Pad) 9.0.50.16545",
-    "version": "QQ(Pad) 9.0.50.16545"
-  },
-  "537217966": {
-    "summary": "QQ 9.0.50",
-    "version": "QQ 9.0.50"
-  },
-  "537220167": {
-    "summary": "QQ 9.0.55.16820",
-    "version": "QQ 9.0.55.16820"
-  },
-  "537220206": {
-    "summary": "QQ(Pad) 9.0.55.16820",
-    "version": "QQ(Pad) 9.0.55.16820"
-  },
-  "537220323": {
-    "summary": "QQ 9.0.56.16830",
-    "version": "QQ 9.0.56.16830"
-  },
-  "537220334": {
-    "summary": "QQ 9.0.56",
-    "version": "QQ 9.0.56"
-  },
-  "537220362": {
-    "summary": "QQ(Pad) 9.0.56.16830",
-    "version": "QQ(Pad) 9.0.56.16830"
-  },
-  "537220373": {
-    "summary": "QQ 9.0.56",
-    "version": "QQ 9.0.56"
-  },
-  "537222797": {
-    "summary": "QQ 9.0.60.17095",
-    "version": "QQ 9.0.60.17095"
-  },
-  "537222808": {
-    "summary": "QQ 9.0.60",
-    "version": "QQ 9.0.60"
-  },
-  "537222836": {
-    "summary": "QQ(Pad) 9.0.60.17095",
-    "version": "QQ(Pad) 9.0.60.17095"
-  },
-  "537222847": {
-    "summary": "QQ 9.0.60",
-    "version": "QQ 9.0.60"
-  },
-  "537223825": {
-    "platform": "TIM",
-    "summary": "TIM 3.5.7.3218",
-    "version": "3.5.7.3218"
-  },
-  "537225139": {
-    "summary": "QQ 9.0.65.17370",
-    "version": "QQ 9.0.65.17370"
-  },
-  "537225150": {
-    "summary": "QQ 9.0.65",
-    "version": "QQ 9.0.65"
-  },
-  "537225178": {
-    "summary": "QQ(Pad) 9.0.65.17370",
-    "version": "QQ(Pad) 9.0.65.17370"
-  },
-  "537225189": {
-    "summary": "QQ 9.0.65",
-    "version": "QQ 9.0.65"
-  },
-  "537228267": {
-    "summary": "QQ 9.0.70",
-    "version": "QQ 9.0.70"
-  },
-  "537228278": {
-    "summary": "QQ 9.0.70",
-    "version": "QQ 9.0.70"
-  },
-  "537228487": {
-    "summary": "QQ 9.0.70.17645",
-    "version": "QQ 9.0.70.17645"
-  },
-  "537228526": {
-    "summary": "QQ(Pad) 9.0.70.17645",
-    "version": "QQ(Pad) 9.0.70.17645"
-  },
-  "537228627": {
-    "summary": "QQ 9.0.70",
-    "version": "QQ 9.0.70"
-  },
-  "537228643": {
-    "summary": "QQ 9.0.71.17655",
-    "version": "QQ 9.0.71.17655"
-  },
-  "537228658": {
-    "summary": "QQ 9.0.71",
-    "version": "QQ 9.0.71"
-  },
-  "537228682": {
-    "summary": "QQ(Pad) 9.0.71.17655",
-    "version": "QQ(Pad) 9.0.71.17655"
-  },
-  "537228697": {
-    "summary": "QQ 9.0.71",
-    "version": "QQ 9.0.71"
-  },
-  "537230737": {
-    "summary": "QQ 9.0.75.17920",
-    "version": "QQ 9.0.75.17920"
-  },
-  "537230748": {
-    "summary": "QQ 9.0.75",
-    "version": "QQ 9.0.75"
-  },
-  "537230776": {
-    "summary": "QQ(Pad) 9.0.75.17920",
-    "version": "QQ(Pad) 9.0.75.17920"
-  },
-  "537230787": {
-    "summary": "QQ 9.0.75",
-    "version": "QQ 9.0.75"
-  },
-  "537233371": {
-    "summary": "QQ 9.0.80.18195",
-    "version": "QQ 9.0.80.18195"
-  },
-  "537233410": {
-    "summary": "QQ(Pad) 9.0.80.18195",
-    "version": "QQ(Pad) 9.0.80.18195"
-  },
-  "537233527": {
-    "summary": "QQ 9.0.81.18205",
-    "version": "QQ 9.0.81.18205"
-  },
-  "537233538": {
-    "summary": "QQ 9.0.81",
-    "version": "QQ 9.0.81"
-  },
-  "537233566": {
-    "summary": "QQ(Pad) 9.0.81.18205",
-    "version": "QQ(Pad) 9.0.81.18205"
-  },
-  "537233577": {
-    "summary": "QQ 9.0.81",
-    "version": "QQ 9.0.81"
-  },
-  "537236316": {
-    "summary": "QQ 9.0.85.18570",
-    "version": "QQ 9.0.85.18570"
-  },
-  "537236327": {
-    "summary": "QQ 9.0.85",
-    "version": "QQ 9.0.85"
-  },
-  "537236355": {
-    "summary": "QQ(Pad) 9.0.85.18570",
-    "version": "QQ(Pad) 9.0.85.18570"
-  },
-  "537236366": {
-    "summary": "QQ 9.0.85",
-    "version": "QQ 9.0.85"
-  },
-  "537237656": {
-    "platform": "TIM",
-    "summary": "TIM 3.5.8.3228",
-    "version": "3.5.8.3228"
-  },
-  "537239255": {
-    "summary": "QQ 9.0.90.18945",
-    "version": "QQ 9.0.90.18945"
-  },
-  "537239266": {
-    "summary": "QQ 9.0.90",
-    "version": "QQ 9.0.90"
-  },
-  "537239294": {
-    "summary": "QQ(Pad) 9.0.90.18945",
-    "version": "QQ(Pad) 9.0.90.18945"
-  },
-  "537239305": {
-    "summary": "QQ 9.0.90",
-    "version": "QQ 9.0.90"
-  },
-  "537242075": {
-    "summary": "QQ 9.0.95.19320",
-    "version": "QQ 9.0.95.19320"
-  },
-  "537242086": {
-    "summary": "QQ 9.0.95",
-    "version": "QQ 9.0.95"
-  },
-  "537242114": {
-    "summary": "QQ(Pad) 9.0.95.19320",
-    "version": "QQ(Pad) 9.0.95.19320"
-  },
-  "537242125": {
-    "summary": "QQ 9.0.95",
-    "version": "QQ 9.0.95"
-  },
-  "537243416": {
-    "summary": "QQ 9.0.3.2508",
-    "version": "QQ 9.0.3.2508"
-  },
-  "537244893": {
-    "summary": "QQ 9.1.0.19695",
-    "version": "QQ 9.1.0.19695"
-  },
-  "537244904": {
-    "summary": "QQ 9.1.0",
-    "version": "QQ 9.1.0"
-  },
-  "537244932": {
-    "summary": "QQ(Pad) 9.1.0.19695",
-    "version": "QQ(Pad) 9.1.0.19695"
-  },
-  "537244943": {
-    "summary": "QQ 9.1.0",
-    "version": "QQ 9.1.0"
-  },
-  "537246092": {
-    "summary": "QQ(Win) 9.9.15-28131",
-    "version": "QQ(Win) 9.9.15-28131"
-  },
-  "537246115": {
-    "summary": "QQ(Mac) 6.9.55-28131",
-    "version": "QQ(Mac) 6.9.55-28131"
-  },
-  "537246140": {
-    "summary": "QQ(HD) 3.2.12-28060",
-    "version": "QQ(HD) 3.2.12-28060"
-  },
-  "537247779": {
-    "summary": "QQ 9.1.5.20120",
-    "version": "QQ 9.1.5.20120"
-  },
-  "537247790": {
-    "summary": "QQ 9.1.5",
-    "version": "QQ 9.1.5"
-  },
-  "537247818": {
-    "summary": "QQ(Pad) 9.1.5.20120",
-    "version": "QQ(Pad) 9.1.5.20120"
-  },
-  "537247829": {
-    "summary": "QQ 9.1.5",
-    "version": "QQ 9.1.5"
-  },
-  "537249147": {
-    "summary": "QQ(Pad) 4.0.95.4008",
-    "version": "QQ(Pad) 4.0.95.4008"
-  },
-  "537249218": {
-    "platform": "TIM",
-    "summary": "TIM 4.0.95.4008",
-    "version": "4.0.95.4008"
-  },
-  "537249285": {
-    "summary": "TIM 4.0.95",
-    "version": "TIM 4.0.95"
-  },
-  "537249296": {
-    "summary": "TIM 4.0.95",
-    "version": "TIM 4.0.95"
-  },
-  "537249321": {
-    "summary": "QQ(Win) 9.9.15-28498",
-    "version": "QQ(Win) 9.9.15-28498"
-  },
-  "537249367": {
-    "summary": "QQ(Mac) 6.9.56-28418",
-    "version": "QQ(Mac) 6.9.56-28418"
-  },
-  "537249393": {
-    "summary": "QQ(Linux) 3.2.12-28418",
-    "version": "QQ(Linux) 3.2.12-28418"
-  },
-  "537249739": {
-    "summary": "QQ(Win) 9.9.16-28788",
-    "version": "QQ(Win) 9.9.16-28788"
-  },
-  "537249775": {
-    "summary": "QQ(Win) 9.9.16-28971",
-    "version": "QQ(Win) 9.9.16-28971"
-  },
-  "537249787": {
-    "summary": "QQ(Linux) 3.2.13-28788",
-    "version": "QQ(Linux) 3.2.13-28788"
-  },
-  "537249813": {
-    "summary": "QQ(Win) 9.9.16-29271",
-    "version": "QQ(Win) 9.9.16-29271"
-  },
-  "537249826": {
-    "summary": "QQ(Mac) 6.9.58-28971",
-    "version": "QQ(Mac) 6.9.58-28971"
-  },
-  "537249848": {
-    "summary": "QQ(Linux) 3.2.13-28971",
-    "version": "QQ(Linux) 3.2.13-28971"
-  },
-  "537249863": {
-    "summary": "QQ(Mac) 6.9.59-29271",
-    "version": "QQ(Mac) 6.9.59-29271"
-  },
-  "537249875": {
-    "summary": "QQ(Win) 9.9.16-29456",
-    "version": "QQ(Win) 9.9.16-29456"
-  },
-  "537249913": {
-    "summary": "QQ(Linux) 3.2.13-29271",
-    "version": "QQ(Linux) 3.2.13-29271"
-  },
-  "537249961": {
-    "summary": "QQ(Mac) 6.9.59-29456",
-    "version": "QQ(Mac) 6.9.59-29456"
-  },
-  "537249996": {
-    "summary": "QQ(Linux) 3.2.13-29456",
-    "version": "QQ(Linux) 3.2.13-29456"
-  },
-  "537251380": {
-    "summary": "QQ 9.1.10.20545",
-    "version": "QQ 9.1.10.20545"
-  },
-  "537251391": {
-    "summary": "QQ 9.1.10",
-    "version": "QQ 9.1.10"
-  },
-  "537251419": {
-    "summary": "QQ(Pad) 9.1.10.20545",
-    "version": "QQ(Pad) 9.1.10.20545"
-  },
-  "537251430": {
-    "summary": "QQ 9.1.10",
-    "version": "QQ 9.1.10"
-  },
-  "537254149": {
-    "summary": "QQ 9.1.15.20970",
-    "version": "QQ 9.1.15.20970"
-  },
-  "537254188": {
-    "summary": "QQ(Pad) 9.1.15.20970",
-    "version": "QQ(Pad) 9.1.15.20970"
-  },
-  "537254305": {
-    "summary": "QQ 9.1.16.20980",
-    "version": "QQ 9.1.16.20980"
-  },
-  "537254316": {
-    "summary": "QQ 9.1.16",
-    "version": "QQ 9.1.16"
-  },
-  "537254344": {
-    "summary": "QQ(Pad) 9.1.16.20980",
-    "version": "QQ(Pad) 9.1.16.20980"
-  },
-  "537254355": {
-    "summary": "QQ 9.1.16",
-    "version": "QQ 9.1.16"
-  },
-  "537255812": {
-    "summary": "QQ(Win) 9.9.16-29927",
-    "version": "QQ(Win) 9.9.16-29927"
-  },
-  "537255836": {
-    "summary": "QQ(Mac) 6.9.61-29927",
-    "version": "QQ(Mac) 6.9.61-29927"
-  },
-  "537255847": {
-    "summary": "QQ(Linux) 3.2.13-29927",
-    "version": "QQ(Linux) 3.2.13-29927"
-  },
-  "537257414": {
-    "summary": "QQ 9.1.20.21395",
-    "version": "QQ 9.1.20.21395"
-  },
-  "537257425": {
-    "summary": "QQ 9.1.20",
-    "version": "QQ 9.1.20"
-  },
-  "537257453": {
-    "summary": "QQ(Pad) 9.1.20.21395",
-    "version": "QQ(Pad) 9.1.20.21395"
-  },
-  "537257464": {
-    "summary": "QQ 9.1.20",
-    "version": "QQ 9.1.20"
-  },
-  "537258389": {
-    "summary": "QQ(Win) 9.9.17-30366",
-    "version": "QQ(Win) 9.9.17-30366"
-  },
-  "537258401": {
-    "summary": "QQ(Mac) 6.9.62-30366",
-    "version": "QQ(Mac) 6.9.62-30366"
-  },
-  "537258413": {
-    "summary": "QQ(Linux) 3.2.15-30366",
-    "version": "QQ(Linux) 3.2.15-30366"
-  },
-  "537258439": {
-    "summary": "QQ(Win) 9.9.17-30594",
-    "version": "QQ(Win) 9.9.17-30594"
-  },
-  "537258463": {
-    "summary": "QQ(Mac) 6.9.62-30594",
-    "version": "QQ(Mac) 6.9.62-30594"
-  },
-  "537258474": {
-    "summary": "QQ(Linux) 3.2.15-30594",
-    "version": "QQ(Linux) 3.2.15-30594"
-  },
-  "537260030": {
-    "summary": "QQ 9.1.25.21820",
-    "version": "QQ 9.1.25.21820"
-  },
-  "537260041": {
-    "summary": "QQ 9.1.25.21820",
-    "version": "QQ 9.1.25.21820"
-  },
-  "537260069": {
-    "summary": "QQ(Pad) 9.1.25.21820",
-    "version": "QQ(Pad) 9.1.25.21820"
-  },
-  "537260080": {
-    "summary": "QQ 9.1.25",
-    "version": "QQ 9.1.25"
-  },
-  "537261121": {
-    "summary": "TIM 4.0.96",
-    "version": "TIM 4.0.96"
-  },
-  "537261131": {
-    "platform": "TIM",
-    "summary": "TIM 4.0.96.4010",
-    "version": "4.0.96.4010"
-  },
-  "537261188": {
-    "summary": "QQ(Pad) 4.0.96.4010",
-    "version": "QQ(Pad) 4.0.96.4010"
-  },
-  "537262559": {
-    "summary": "QQ 9.1.30.22245",
-    "version": "QQ 9.1.30.22245"
-  },
-  "537262598": {
-    "summary": "QQ(Pad) 9.1.30.22245",
-    "version": "QQ(Pad) 9.1.30.22245"
-  },
-  "537262715": {
-    "summary": "QQ 9.1.31.22255",
-    "version": "QQ 9.1.31.22255"
-  },
-  "537262726": {
-    "summary": "QQ 9.1.31.22255",
-    "version": "QQ 9.1.31.22255"
-  },
-  "537262754": {
-    "summary": "QQ(Pad) 9.1.31.22255",
-    "version": "QQ(Pad) 9.1.31.22255"
-  },
-  "537262765": {
-    "summary": "QQ 9.1.31",
-    "version": "QQ 9.1.31"
-  },
-  "537263469": {
-    "platform": "TIM",
-    "summary": "TIM 4.0.97.4011",
-    "version": "4.0.97.4011"
-  },
-  "537263596": {
-    "summary": "QQ(Pad) 4.0.97.4011",
-    "version": "QQ(Pad) 4.0.97.4011"
-  },
-  "537263796": {
-    "summary": "QQ(Win) 9.9.17-30899",
-    "version": "QQ(Win) 9.9.17-30899"
-  },
-  "537263820": {
-    "summary": "QQ(Mac) 6.9.63-30899",
-    "version": "QQ(Mac) 6.9.63-30899"
-  },
-  "537263831": {
-    "summary": "QQ(Linux) 3.2.15-30899",
-    "version": "QQ(Linux) 3.2.15-30899"
-  },
-  "537264175": {
-    "platform": "TIM",
-    "summary": "TIM 4.0.98.4012",
-    "version": "4.0.98.4012"
-  },
-  "537264222": {
-    "summary": "QQ(Pad) 4.0.98.4012",
-    "version": "QQ(Pad) 4.0.98.4012"
-  },
   "537265576": {
     "summary": "QQ 9.1.35",
     "platform": "Android",
     "version": "9.1.35",
-    "date": "2025-01-10",
-    "arch": "Phone"
-  },
-  "537265587": {
-    "summary": "QQ 9.1.35.22670",
-    "version": "QQ 9.1.35.22670"
+    "arch": "Phone",
+    "date": "2025-01-10"
   },
   "537265615": {
     "summary": "QQ(Pad) 9.1.35",
@@ -1095,10 +12,6 @@
     "version": "9.1.35",
     "arch": "Pad",
     "date": "2025-01-10"
-  },
-  "537265626": {
-    "summary": "QQ 9.1.35",
-    "version": "QQ 9.1.35"
   },
   "537266449": {
     "summary": "QQ(Win-X86) 9.9.17.31245 / 9.9.17.31219",
@@ -1248,12 +161,8 @@
     "summary": "QQ 9.1.50",
     "platform": "Android",
     "version": "9.1.50",
-    "date": "2025-02-19",
-    "arch": "Phone"
-  },
-  "537270042": {
-    "summary": "QQ 9.1.50.23520",
-    "version": "QQ 9.1.50.23520"
+    "arch": "Phone",
+    "date": "2025-02-19"
   },
   "537270070": {
     "summary": "QQ(Pad) 9.1.50",
@@ -1262,16 +171,12 @@
     "arch": "Pad",
     "date": "2025-02-19"
   },
-  "537270081": {
-    "summary": "QQ 9.1.50",
-    "version": "QQ 9.1.50"
-  },
   "537270265": {
     "summary": "QQ 9.1.52",
     "platform": "Android",
     "version": "9.1.52",
-    "date": "2025-02-23",
-    "arch": "Phone"
+    "arch": "Phone",
+    "date": "2025-02-23"
   },
   "537270304": {
     "summary": "QQ(Pad) 9.1.52",
@@ -1428,12 +333,8 @@
     "summary": "QQ 9.1.55",
     "platform": "Android",
     "version": "9.1.55",
-    "date": "2025-03-11",
-    "arch": "Phone"
-  },
-  "537272846": {
-    "summary": "QQ 9.1.55.23945",
-    "version": "QQ 9.1.55.23945"
+    "arch": "Phone",
+    "date": "2025-03-11"
   },
   "537272874": {
     "summary": "QQ(Pad) 9.1.55",
@@ -1542,16 +443,8 @@
     "summary": "QQ 9.1.60",
     "platform": "Android",
     "version": "9.1.60",
-    "date": "2025-03-19",
-    "arch": "Phone"
-  },
-  "537275637": {
-    "summary": "QQ 9.1.60",
-    "version": "QQ 9.1.60"
-  },
-  "537275647": {
-    "summary": "QQ 9.1.60.24370",
-    "version": "QQ 9.1.60.24370"
+    "arch": "Phone",
+    "date": "2025-03-19"
   },
   "537275675": {
     "summary": "QQ(Pad) 9.1.60",
@@ -1560,20 +453,12 @@
     "arch": "Pad",
     "date": "2025-03-19"
   },
-  "537275686": {
-    "summary": "QQ 9.1.60",
-    "version": "QQ 9.1.60"
-  },
   "537278302": {
     "summary": "QQ 9.1.65",
     "platform": "Android",
     "version": "9.1.65",
-    "date": "2025-04-14",
-    "arch": "Phone"
-  },
-  "537278313": {
-    "summary": "QQ 9.1.65.24795",
-    "version": "QQ 9.1.65.24795"
+    "arch": "Phone",
+    "date": "2025-04-14"
   },
   "537278341": {
     "summary": "QQ(Pad) 9.1.65",
@@ -1581,10 +466,6 @@
     "version": "9.1.65",
     "arch": "Pad",
     "date": "2025-04-14"
-  },
-  "537278352": {
-    "summary": "QQ 9.1.65",
-    "version": "QQ 9.1.65"
   },
   "537279208": {
     "summary": "QQ(Win-X86) 9.9.19.34231",
@@ -1700,8 +581,8 @@
     "summary": "QQ 4.0.99",
     "platform": "Android",
     "version": "4.0.99",
-    "date": "2025-04-08",
-    "arch": "Phone"
+    "arch": "Phone",
+    "date": "2025-04-08"
   },
   "537282194": {
     "summary": "QQ(Pad) 4.0.99",
@@ -1709,11 +590,6 @@
     "version": "4.0.99",
     "arch": "Pad",
     "date": "2025-04-08"
-  },
-  "537282233": {
-    "summary": "QQ(Watch) 9.0.7.2561",
-    "version": "QQ 9.0.7.2561",
-    "platform": "Watch"
   },
   "537282255": {
     "summary": "QQ(Win-X86) 9.9.19.34467",
@@ -1887,12 +763,8 @@
     "summary": "QQ 9.1.67",
     "platform": "Android",
     "version": "9.1.67",
-    "date": "2025-04-25",
-    "arch": "Phone"
-  },
-  "537284112": {
-    "summary": "QQ 9.1.67.25220",
-    "version": "QQ 9.1.67.25220"
+    "arch": "Phone",
+    "date": "2025-04-25"
   },
   "537284140": {
     "summary": "QQ(Pad) 9.1.67",
@@ -1901,20 +773,12 @@
     "arch": "Pad",
     "date": "2025-04-25"
   },
-  "537284151": {
-    "summary": "QQ 9.1.67",
-    "version": "QQ 9.1.67"
-  },
   "537285947": {
     "summary": "QQ 9.1.70",
     "platform": "Android",
     "version": "9.1.70",
-    "date": "2025-04-28",
-    "arch": "Phone"
-  },
-  "537285958": {
-    "summary": "QQ 9.1.70.25645",
-    "version": "QQ 9.1.70.25645"
+    "arch": "Phone",
+    "date": "2025-04-28"
   },
   "537285986": {
     "summary": "QQ(Pad) 9.1.70",
@@ -1923,16 +787,12 @@
     "arch": "Pad",
     "date": "2025-04-28"
   },
-  "537285997": {
-    "summary": "QQ 9.1.70",
-    "version": "QQ 9.1.70"
-  },
   "537286259": {
     "summary": "QQ 9.1.71",
     "platform": "Android",
     "version": "9.1.71",
-    "date": "2025-05-12",
-    "arch": "Phone"
+    "arch": "Phone",
+    "date": "2025-05-12"
   },
   "537286298": {
     "summary": "QQ(Pad) 9.1.71",
@@ -1945,12 +805,8 @@
     "summary": "QQ 9.1.75",
     "platform": "Android",
     "version": "9.1.75",
-    "date": "2025-05-13",
-    "arch": "Phone"
-  },
-  "537288318": {
-    "summary": "QQ 9.1.75.26070",
-    "version": "QQ 9.1.75.26070"
+    "arch": "Phone",
+    "date": "2025-05-13"
   },
   "537288346": {
     "summary": "QQ(Pad) 9.1.75",
@@ -1959,16 +815,12 @@
     "arch": "Pad",
     "date": "2025-05-13"
   },
-  "537288357": {
-    "summary": "QQ 9.1.75",
-    "version": "QQ 9.1.75"
-  },
   "537288619": {
     "summary": "QQ 9.1.76",
     "platform": "Android",
     "version": "9.1.76",
-    "date": "2025-05-18",
-    "arch": "Phone"
+    "arch": "Phone",
+    "date": "2025-05-18"
   },
   "537288658": {
     "summary": "QQ(Pad) 9.1.76",
@@ -2206,12 +1058,8 @@
     "summary": "QQ 9.1.90",
     "platform": "Android",
     "version": "9.1.90",
-    "date": "2025-05-28",
-    "arch": "Phone"
-  },
-  "537294617": {
-    "summary": "QQ 9.1.90.26625",
-    "version": "QQ 9.1.90.26625"
+    "arch": "Phone",
+    "date": "2025-05-28"
   },
   "537294645": {
     "summary": "QQ(Pad) 9.1.90",
@@ -2220,20 +1068,12 @@
     "arch": "Pad",
     "date": "2025-05-28"
   },
-  "537294656": {
-    "summary": "QQ 9.1.90",
-    "version": "QQ 9.1.90"
-  },
   "537294918": {
     "summary": "QQ 9.1.91",
     "platform": "Android",
     "version": "9.1.91",
-    "date": "2025-06-05",
-    "arch": "Phone"
-  },
-  "537294929": {
-    "summary": "QQ 9.1.91.26645",
-    "version": "QQ 9.1.91.26645"
+    "arch": "Phone",
+    "date": "2025-06-05"
   },
   "537294957": {
     "summary": "QQ(Pad) 9.1.91",
@@ -2242,16 +1082,12 @@
     "arch": "Pad",
     "date": "2025-06-05"
   },
-  "537294968": {
-    "summary": "QQ 9.1.91",
-    "version": "QQ 9.1.91"
-  },
   "537294996": {
     "summary": "QQ 9.1.92",
     "platform": "Android",
     "version": "9.1.92",
-    "date": "2025-06-16",
-    "arch": "Phone"
+    "arch": "Phone",
+    "date": "2025-06-16"
   },
   "537295035": {
     "summary": "QQ(Pad) 9.1.92",
@@ -2360,16 +1196,8 @@
     "summary": "QQ 9.1.95",
     "platform": "Android",
     "version": "9.1.95",
-    "date": "2025-06-17",
-    "arch": "Phone"
-  },
-  "537297278": {
-    "summary": "QQ 9.1.95",
-    "version": "QQ 9.1.95"
-  },
-  "537297283": {
-    "summary": "QQ 9.1.95.27050",
-    "version": "QQ 9.1.95.27050"
+    "arch": "Phone",
+    "date": "2025-06-17"
   },
   "537297311": {
     "summary": "QQ(Pad) 9.1.95",
@@ -2378,16 +1206,12 @@
     "arch": "Pad",
     "date": "2025-06-17"
   },
-  "537297322": {
-    "summary": "QQ 9.1.95",
-    "version": "QQ 9.1.95"
-  },
   "537297350": {
     "summary": "QQ 9.1.95",
     "platform": "Android",
     "version": "9.1.95",
-    "date": "2025-06-17",
-    "arch": "Phone"
+    "arch": "Phone",
+    "date": "2025-06-17"
   },
   "537297389": {
     "summary": "QQ(Pad) 9.1.95",
@@ -2397,26 +1221,18 @@
     "date": "2025-06-17"
   },
   "537298353": {
-    "summary": "TIM 4.1.0",
+    "summary": "QQ 4.1.0",
     "platform": "Android",
     "version": "4.1.0",
-    "date": "2025-05-27",
-    "arch": "Phone"
+    "arch": "Phone",
+    "date": "2025-05-27"
   },
   "537298411": {
-    "summary": "TIM 4.1.0",
+    "summary": "QQ(Pad) 4.1.0",
     "platform": "Android",
     "version": "4.1.0",
     "arch": "Pad",
     "date": "2025-05-27"
-  },
-  "537298414": {
-    "summary": "TIM 4.1.0",
-    "version": "TIM 4.1.0"
-  },
-  "537298415": {
-    "summary": "TIM 4.1.0",
-    "version": "TIM 4.1.0"
   },
   "537298472": {
     "summary": "QQ(Win-X86) 9.9.20.36580 / 9.9.20.36497",
@@ -2533,12 +1349,8 @@
     "summary": "QQ 9.1.97",
     "platform": "Android",
     "version": "9.1.97",
-    "date": "2025-07-01",
-    "arch": "Phone"
-  },
-  "537301761": {
-    "summary": "QQ 9.1.97.27900",
-    "version": "QQ 9.1.97.27900"
+    "arch": "Phone",
+    "date": "2025-07-01"
   },
   "537301789": {
     "summary": "QQ(Pad) 9.1.97",
@@ -2547,20 +1359,12 @@
     "arch": "Pad",
     "date": "2025-07-01"
   },
-  "537301800": {
-    "summary": "QQ 9.1.97",
-    "version": "QQ 9.1.97"
-  },
   "537303052": {
     "summary": "QQ 9.2.0",
     "platform": "Android",
     "version": "9.2.0",
-    "date": "2025-07-11",
-    "arch": "Phone"
-  },
-  "537303063": {
-    "summary": "QQ 9.2.0.28325",
-    "version": "QQ 9.2.0.28325"
+    "arch": "Phone",
+    "date": "2025-07-11"
   },
   "537303091": {
     "summary": "QQ(Pad) 9.2.0",
@@ -2568,10 +1372,6 @@
     "version": "9.2.0",
     "arch": "Pad",
     "date": "2025-07-11"
-  },
-  "537303102": {
-    "summary": "QQ 9.2.0",
-    "version": "QQ 9.2.0"
   },
   "537304070": {
     "summary": "QQ(Win-X86) 9.9.20.37012",
@@ -2772,10 +1572,6 @@
       "2025-07-19"
     ]
   },
-  "537304210": {
-    "summary": "QQ(Linux) 3.2.18-37475",
-    "version": "QQ(Linux) 3.2.18-37475"
-  },
   "537304211": {
     "summary": "QQ(Linux-LoongArch) 3.2.18.37503 / 3.2.18.37475",
     "platform": "Linux",
@@ -2847,10 +1643,6 @@
     ],
     "date": "2025-07-23"
   },
-  "537304261": {
-    "summary": "QQ(Linux) 3.2.18-37625",
-    "version": "QQ(Linux) 3.2.18-37625"
-  },
   "537304262": {
     "summary": "QQ(Linux-LoongArch) 3.2.18.37625",
     "platform": "Linux",
@@ -2869,8 +1661,8 @@
     "summary": "QQ 9.2.5",
     "platform": "Android",
     "version": "9.2.5",
-    "date": "2025-07-29",
-    "arch": "Phone"
+    "arch": "Phone",
+    "date": "2025-07-29"
   },
   "537306573": {
     "summary": "QQ(Pad) 9.2.5",
@@ -2878,26 +1670,6 @@
     "version": "9.2.5",
     "arch": "Pad",
     "date": "2025-07-29"
-  },
-  "537306612": {
-    "summary": "QQ 9.2.5.28755",
-    "version": "QQ 9.2.5.28755"
-  },
-  "537306614": {
-    "summary": "QQ 9.2.5",
-    "version": "QQ 9.2.5"
-  },
-  "537306623": {
-    "summary": "QQ 9.2.5.28755",
-    "version": "QQ 9.2.5.28755"
-  },
-  "537306651": {
-    "summary": "QQ(Pad) 9.2.5.28755",
-    "version": "QQ(Pad) 9.2.5.28755"
-  },
-  "537306662": {
-    "summary": "QQ 9.2.5",
-    "version": "QQ 9.2.5"
   },
   "537307603": {
     "summary": "QQ(Win-X86) 9.9.21.38503",
@@ -3037,12 +1809,8 @@
     "summary": "QQ 9.2.10",
     "platform": "Android",
     "version": "9.2.10",
-    "date": "2025-08-19",
-    "arch": "Phone"
-  },
-  "537309849": {
-    "summary": "QQ 9.2.10.29175",
-    "version": "QQ 9.2.10.29175"
+    "arch": "Phone",
+    "date": "2025-08-19"
   },
   "537309877": {
     "summary": "QQ(Pad) 9.2.10",
@@ -3051,20 +1819,12 @@
     "arch": "Pad",
     "date": "2025-08-19"
   },
-  "537309888": {
-    "summary": "QQ 9.2.10",
-    "version": "QQ 9.2.10"
-  },
   "537312176": {
     "summary": "QQ 9.2.15",
     "platform": "Android",
     "version": "9.2.15",
-    "date": "2025-09-10",
-    "arch": "Phone"
-  },
-  "537312187": {
-    "summary": "QQ 9.2.15.29600",
-    "version": "QQ 9.2.15.29600"
+    "arch": "Phone",
+    "date": "2025-09-10"
   },
   "537312215": {
     "summary": "QQ(Pad) 9.2.15",
@@ -3072,10 +1832,6 @@
     "version": "9.2.15",
     "arch": "Pad",
     "date": "2025-09-10"
-  },
-  "537312226": {
-    "summary": "QQ 9.2.15",
-    "version": "QQ 9.2.15"
   },
   "537313854": {
     "summary": "QQ(Win-X86) 9.9.21.38960",
@@ -3242,12 +1998,8 @@
     "summary": "QQ 9.2.20",
     "platform": "Android",
     "version": "9.2.20",
-    "date": "2025-09-24",
-    "arch": "Phone"
-  },
-  "537315797": {
-    "summary": "QQ 9.2.20.30025",
-    "version": "QQ 9.2.20.30025"
+    "arch": "Phone",
+    "date": "2025-09-24"
   },
   "537315825": {
     "summary": "QQ(Pad) 9.2.20",
@@ -3256,20 +2008,12 @@
     "arch": "Pad",
     "date": "2025-09-24"
   },
-  "537315836": {
-    "summary": "QQ 9.2.20",
-    "version": "QQ 9.2.20"
-  },
   "537318125": {
     "summary": "QQ 9.2.25.30450",
     "platform": "Android",
     "version": "9.2.25.30450",
-    "date": "2025-10-17",
-    "arch": "Phone"
-  },
-  "537318136": {
-    "summary": "QQ 9.2.25.30450",
-    "version": "QQ 9.2.25.30450"
+    "arch": "Phone",
+    "date": "2025-10-17"
   },
   "537318164": {
     "summary": "QQ(Pad) 9.2.25.30450",
@@ -3340,10 +2084,6 @@
       "2025-10-15"
     ]
   },
-  "537319829": {
-    "summary": "QQ(Mac) 6.9.82-40824",
-    "version": "QQ(Mac) 6.9.82-40824"
-  },
   "537319840": {
     "summary": "QQ(Linux) 3.2.20.40768",
     "platform": "Linux",
@@ -3398,10 +2138,6 @@
       "DMG"
     ],
     "date": "2025-10-20"
-  },
-  "537319880": {
-    "summary": "QQ(Mac) 6.9.82-40990",
-    "version": "QQ(Mac) 6.9.82-40990"
   },
   "537319891": {
     "summary": "QQ(Linux) 3.2.20.40990",
@@ -3490,10 +2226,6 @@
       "2025-11-01"
     ]
   },
-  "537320135": {
-    "summary": "QQ(Mac) 6.9.83-41785",
-    "version": "QQ(Mac) 6.9.83-41785"
-  },
   "537320160": {
     "summary": "QQ(Win-X86) 9.9.23.41857",
     "platform": "Windows",
@@ -3523,10 +2255,6 @@
       "DMG"
     ],
     "date": "2025-11-04"
-  },
-  "537320186": {
-    "summary": "QQ(Mac) 6.9.83-41857",
-    "version": "QQ(Mac) 6.9.83-41857"
   },
   "537320197": {
     "summary": "QQ(Linux) 3.2.21.41857",
@@ -3583,10 +2311,6 @@
     ],
     "date": "2025-11-12"
   },
-  "537320237": {
-    "summary": "QQ(Mac) 6.9.85-42086",
-    "version": "QQ(Mac) 6.9.85-42086"
-  },
   "537320248": {
     "summary": "QQ(Linux) 3.2.21.42086",
     "platform": "Linux",
@@ -3616,12 +2340,8 @@
     "summary": "QQ 9.2.27.31300",
     "platform": "Android",
     "version": "9.2.27.31300",
-    "date": "2025-10-22",
-    "arch": "Phone"
-  },
-  "537323314": {
-    "summary": "QQ 9.2.27.31300",
-    "version": "QQ 9.2.27.31300"
+    "arch": "Phone",
+    "date": "2025-10-22"
   },
   "537323342": {
     "summary": "QQ(Pad) 9.2.27.31300",
@@ -3630,20 +2350,12 @@
     "arch": "Pad",
     "date": "2025-10-22"
   },
-  "537323353": {
-    "summary": "QQ 9.2.27",
-    "version": "QQ 9.2.27"
-  },
   "537324431": {
     "summary": "QQ 9.2.30.31725",
     "platform": "Android",
     "version": "9.2.30.31725",
-    "date": "2025-11-11",
-    "arch": "Phone"
-  },
-  "537324442": {
-    "summary": "QQ 9.2.30.31725",
-    "version": "QQ 9.2.30.31725"
+    "arch": "Phone",
+    "date": "2025-11-11"
   },
   "537324470": {
     "summary": "QQ(Pad) 9.2.30.31725",
@@ -3652,20 +2364,12 @@
     "arch": "Pad",
     "date": "2025-11-11"
   },
-  "537324481": {
-    "summary": "QQ 9.2.30",
-    "version": "QQ 9.2.30"
-  },
   "537327451": {
     "summary": "QQ 9.2.35.32150",
     "platform": "Android",
     "version": "9.2.35.32150",
-    "date": "2025-11-25",
-    "arch": "Phone"
-  },
-  "537327462": {
-    "summary": "QQ 9.2.35.32150",
-    "version": "QQ 9.2.35.32150"
+    "arch": "Phone",
+    "date": "2025-11-25"
   },
   "537327490": {
     "summary": "QQ(Pad) 9.2.35.32150",
@@ -3673,10 +2377,6 @@
     "version": "9.2.35.32150",
     "arch": "Pad",
     "date": "2025-11-25"
-  },
-  "537327501": {
-    "summary": "QQ 9.2.35",
-    "version": "QQ 9.2.35"
   },
   "537328469": {
     "summary": "QQ(Win-X86) 9.9.25.42744",
@@ -3708,10 +2408,6 @@
     ],
     "date": "2025-11-26"
   },
-  "537328495": {
-    "summary": "QQ(Mac) 6.9.86-42744",
-    "version": "QQ(Mac) 6.9.86-42744"
-  },
   "537328520": {
     "summary": "QQ(Win-X86) 9.9.25.42905",
     "platform": "Windows",
@@ -3741,10 +2437,6 @@
       "DMG"
     ],
     "date": "2025-11-29"
-  },
-  "537328546": {
-    "summary": "QQ(Mac) 6.9.86-42905",
-    "version": "QQ(Mac) 6.9.86-42905"
   },
   "537328622": {
     "summary": "QQ(Win-X86) 9.9.25.42941",
@@ -3776,10 +2468,6 @@
     ],
     "date": "2025-12-02"
   },
-  "537328648": {
-    "summary": "QQ(Mac) 6.9.86-42941",
-    "version": "QQ(Mac) 6.9.86-42941"
-  },
   "537328659": {
     "summary": "QQ(Linux) 3.2.22.42941",
     "platform": "Linux",
@@ -3809,12 +2497,8 @@
     "summary": "QQ 9.2.50.32575",
     "platform": "Android",
     "version": "9.2.50.32575",
-    "date": "2025-12-10",
-    "arch": "Phone"
-  },
-  "537330106": {
-    "summary": "QQ 9.2.50.32575",
-    "version": "QQ 9.2.50.32575"
+    "arch": "Phone",
+    "date": "2025-12-10"
   },
   "537330134": {
     "summary": "QQ(Pad) 9.2.50.32575",
@@ -3823,28 +2507,12 @@
     "arch": "Pad",
     "date": "2025-12-10"
   },
-  "537330145": {
-    "summary": "QQ 9.2.50",
-    "version": "QQ 9.2.50"
-  },
   "537333093": {
     "summary": "QQ 9.2.55.33000",
     "platform": "Android",
     "version": "9.2.55.33000",
-    "date": "2025-12-24",
-    "arch": "Phone"
-  },
-  "537333094": {
-    "summary": "QQ 9.2.55",
-    "version": "QQ 9.2.55"
-  },
-  "537333095": {
-    "summary": "QQ(Pad) 9.2.55",
-    "version": "QQ(Pad) 9.2.55"
-  },
-  "537333104": {
-    "summary": "QQ 9.2.55.33000",
-    "version": "QQ 9.2.55.33000"
+    "arch": "Phone",
+    "date": "2025-12-24"
   },
   "537333132": {
     "summary": "QQ(Pad) 9.2.55.33000",
@@ -3853,20 +2521,12 @@
     "arch": "Pad",
     "date": "2025-12-24"
   },
-  "537333143": {
-    "summary": "QQ 9.2.55",
-    "version": "QQ 9.2.55"
-  },
   "537335431": {
     "summary": "QQ 9.2.60.33425",
     "platform": "Android",
     "version": "9.2.60.33425",
-    "date": "2026-01-14",
-    "arch": "Phone"
-  },
-  "537335442": {
-    "summary": "QQ 9.2.60.33425",
-    "version": "QQ 9.2.60.33425"
+    "arch": "Phone",
+    "date": "2026-01-14"
   },
   "537335470": {
     "summary": "QQ(Pad) 9.2.60.33425",
@@ -3874,10 +2534,6 @@
     "version": "9.2.60.33425",
     "arch": "Pad",
     "date": "2026-01-14"
-  },
-  "537335481": {
-    "summary": "QQ 9.2.60",
-    "version": "QQ 9.2.60"
   },
   "537336449": {
     "summary": "QQ(Win-X86) 9.9.26.44175",
@@ -4060,12 +2716,8 @@
     "summary": "QQ 9.2.65.33850",
     "platform": "Android",
     "version": "9.2.65.33850",
-    "date": "2026-01-30",
-    "arch": "Phone"
-  },
-  "537339052": {
-    "summary": "QQ 9.2.65.33850",
-    "version": "QQ 9.2.65.33850"
+    "arch": "Phone",
+    "date": "2026-01-30"
   },
   "537339080": {
     "summary": "QQ(Pad) 9.2.65.33850",
@@ -4074,20 +2726,12 @@
     "arch": "Pad",
     "date": "2026-01-30"
   },
-  "537339091": {
-    "summary": "QQ 9.2.65",
-    "version": "QQ 9.2.65"
-  },
   "537339353": {
     "summary": "QQ 9.2.66.33870",
     "platform": "Android",
     "version": "9.2.66.33870",
-    "date": "2026-02-06",
-    "arch": "Phone"
-  },
-  "537339364": {
-    "summary": "QQ 9.2.66.33870",
-    "version": "QQ 9.2.66.33870"
+    "arch": "Phone",
+    "date": "2026-02-06"
   },
   "537339392": {
     "summary": "QQ(Pad) 9.2.66.33870",
@@ -4095,10 +2739,6 @@
     "version": "9.2.66.33870",
     "arch": "Pad",
     "date": "2026-02-06"
-  },
-  "537339403": {
-    "summary": "QQ 9.2.66",
-    "version": "QQ 9.2.66"
   },
   "537340059": {
     "summary": "QQ(Win-X86) 9.9.27.45627",
@@ -4185,20 +2825,12 @@
     "arch": "Mips",
     "date": "2026-02-03"
   },
-  "537340717": {
-    "summary": "QQ 9.2.70",
-    "version": "QQ 9.2.70"
-  },
   "537341685": {
     "summary": "QQ 9.2.70.34275",
     "platform": "Android",
     "version": "9.2.70.34275",
-    "date": "2026-03-06",
-    "arch": "Phone"
-  },
-  "537341696": {
-    "summary": "QQ 9.2.70.34275",
-    "version": "QQ 9.2.70.34275"
+    "arch": "Phone",
+    "date": "2026-03-06"
   },
   "537341724": {
     "summary": "QQ(Pad) 9.2.70.34275",
@@ -4207,24 +2839,12 @@
     "arch": "Pad",
     "date": "2026-03-06"
   },
-  "537341735": {
-    "summary": "QQ 9.2.70",
-    "version": "QQ 9.2.70"
-  },
-  "537343715": {
-    "summary": "QQ 9.2.75",
-    "version": "QQ 9.2.75"
-  },
   "537344683": {
     "summary": "QQ 9.2.75.34700",
     "platform": "Android",
     "version": "9.2.75.34700",
-    "date": "2026-03-25",
-    "arch": "Phone"
-  },
-  "537344694": {
-    "summary": "QQ 9.2.75.34700",
-    "version": "QQ 9.2.75.34700"
+    "arch": "Phone",
+    "date": "2026-03-25"
   },
   "537344722": {
     "summary": "QQ(Pad) 9.2.75.34700",
@@ -4232,10 +2852,6 @@
     "version": "9.2.75.34700",
     "arch": "Pad",
     "date": "2026-03-25"
-  },
-  "537344733": {
-    "summary": "QQ 9.2.75",
-    "version": "QQ 9.2.75"
   },
   "537345701": {
     "summary": "QQ(Win-X86) 9.9.28.46345",
@@ -4529,12 +3145,8 @@
     "summary": "QQ 9.2.80.35125",
     "platform": "Android",
     "version": "9.2.80.35125",
-    "date": "2026-04-09",
-    "arch": "Phone"
-  },
-  "537348304": {
-    "summary": "QQ 9.2.80.35125",
-    "version": "QQ 9.2.80.35125"
+    "arch": "Phone",
+    "date": "2026-04-09"
   },
   "537348332": {
     "summary": "QQ(Pad) 9.2.80.35125",
@@ -4543,24 +3155,12 @@
     "arch": "Pad",
     "date": "2026-04-09"
   },
-  "537348343": {
-    "summary": "QQ 9.2.80",
-    "version": "QQ 9.2.80"
-  },
   "537351302": {
     "summary": "QQ 9.2.85.35550",
     "platform": "Android",
     "version": "9.2.85.35550",
-    "date": "2026-04-23",
-    "arch": "Phone"
-  },
-  "537351308": {
-    "summary": "QQ 9.2.85",
-    "version": "QQ 9.2.85"
-  },
-  "537351313": {
-    "summary": "QQ 9.2.85.35550",
-    "version": "QQ 9.2.85.35550"
+    "arch": "Phone",
+    "date": "2026-04-23"
   },
   "537351341": {
     "summary": "QQ(Pad) 9.2.85.35550",
@@ -4679,20 +3279,8 @@
     "summary": "QQ 9.2.90.35975",
     "platform": "Android",
     "version": "9.2.90.35975",
-    "date": "2026-05-15",
-    "arch": "Phone"
-  },
-  "537353952": {
-    "summary": "QQ 9.2.90.35975",
-    "version": "QQ 9.2.90.35975"
-  },
-  "537353957": {
-    "summary": "QQ 9.2.90.35975",
-    "version": "QQ 9.2.90.35975"
-  },
-  "537353962": {
-    "summary": "QQ 9.2.90",
-    "version": "QQ 9.2.90"
+    "arch": "Phone",
+    "date": "2026-05-15"
   },
   "537353985": {
     "summary": "QQ(Pad) 9.2.90.35975",
@@ -4700,10 +3288,6 @@
     "version": "9.2.90.35975",
     "arch": "Pad",
     "date": "2026-05-15"
-  },
-  "537353996": {
-    "summary": "QQ 9.2.90",
-    "version": "QQ 9.2.90"
   },
   "537355778": {
     "summary": "QQ(Win-X86) 9.9.31.49599",
@@ -4790,24 +3374,12 @@
     "arch": "Mips",
     "date": "2026-05-26"
   },
-  "537356503": {
-    "summary": "QQ 9.2.55",
-    "version": "QQ 9.2.55"
-  },
   "537357471": {
     "summary": "QQ 9.2.95.36400",
     "platform": "Android",
     "version": "9.2.95.36400",
-    "date": "2026-05-27",
-    "arch": "Phone"
-  },
-  "537357473": {
-    "summary": "QQ 9.2.95",
-    "version": "QQ 9.2.95"
-  },
-  "537357474": {
-    "summary": "QQ 9.2.95",
-    "version": "QQ 9.2.95"
+    "arch": "Phone",
+    "date": "2026-05-27"
   },
   "537357510": {
     "summary": "QQ(Pad) 9.2.95.36400",
@@ -4815,10 +3387,6 @@
     "version": "9.2.95.36400",
     "arch": "Pad",
     "date": "2026-05-27"
-  },
-  "537357515": {
-    "summary": "QQ 9.2.95",
-    "version": "QQ 9.2.95"
   },
   "537358585": {
     "summary": "QQ(Win-X86) 9.9.32.50776",
@@ -4909,12 +3477,8 @@
     "summary": "QQ 9.3.0.36825",
     "platform": "Android",
     "version": "9.3.0.36825",
-    "date": "2026-06-10",
-    "arch": "Phone"
-  },
-  "537360256": {
-    "summary": "QQ 9.3.0",
-    "version": "QQ 9.3.0"
+    "arch": "Phone",
+    "date": "2026-06-10"
   },
   "537360294": {
     "summary": "QQ(Pad) 9.3.0.36825",
@@ -4923,20 +3487,12 @@
     "arch": "Pad",
     "date": "2026-06-10"
   },
-  "537360295": {
-    "summary": "QQ 9.3.0",
-    "version": "QQ 9.3.0"
-  },
   "537360567": {
     "summary": "QQ 9.3.1.36845",
     "platform": "Android",
     "version": "9.3.1.36845",
-    "date": "2026-06-11",
-    "arch": "Phone"
-  },
-  "537360578": {
-    "summary": "QQ 9.3.1.36845",
-    "version": "QQ 9.3.1.36845"
+    "arch": "Phone",
+    "date": "2026-06-11"
   },
   "537360606": {
     "summary": "QQ(Pad) 9.3.1.36845",
@@ -4945,24 +3501,12 @@
     "arch": "Pad",
     "date": "2026-06-11"
   },
-  "537360617": {
-    "summary": "QQ 9.3.1",
-    "version": "QQ 9.3.1"
-  },
-  "537364694": {
-    "summary": "QQ 9.3.55",
-    "version": "QQ 9.3.55"
-  },
   "537365123": {
     "summary": "QQ 9.3.5.37250",
     "platform": "Android",
     "version": "9.3.5.37250",
-    "date": "2026-06-17",
-    "arch": "Phone"
-  },
-  "537365134": {
-    "summary": "QQ 9.3.5",
-    "version": "QQ 9.3.5"
+    "arch": "Phone",
+    "date": "2026-06-17"
   },
   "537365162": {
     "summary": "QQ(Pad) 9.3.5.37250",
@@ -4971,24 +3515,12 @@
     "arch": "Pad",
     "date": "2026-06-17"
   },
-  "537365173": {
-    "summary": "QQ 9.3.5",
-    "version": "QQ 9.3.5"
-  },
-  "537366999": {
-    "summary": "QQ 9.3.10",
-    "version": "QQ 9.3.10"
-  },
   "537367461": {
     "summary": "QQ 9.3.10.37675",
     "platform": "Android",
     "version": "9.3.10.37675",
-    "date": "2026-06-23",
-    "arch": "Phone"
-  },
-  "537367472": {
-    "summary": "QQ 9.3.5.37250",
-    "version": "QQ 9.3.5.37250"
+    "arch": "Phone",
+    "date": "2026-06-23"
   },
   "537367500": {
     "summary": "QQ(Pad) 9.3.10.37675",
@@ -4997,24 +3529,12 @@
     "arch": "Pad",
     "date": "2026-06-23"
   },
-  "537367511": {
-    "summary": "QQ 9.3.10",
-    "version": "QQ 9.3.10"
-  },
   "537369799": {
     "summary": "QQ 9.3.15.38100",
     "platform": "Android",
     "version": "9.3.15.38100",
-    "date": "2026-06-30",
-    "arch": "Phone"
-  },
-  "537369802": {
-    "summary": "QQ 9.3.15",
-    "version": "QQ 9.3.15"
-  },
-  "537369810": {
-    "summary": "QQ 9.3.15",
-    "version": "QQ 9.3.15"
+    "arch": "Phone",
+    "date": "2026-06-30"
   },
   "537369838": {
     "summary": "QQ(Pad) 9.3.15.38100",
@@ -5023,24 +3543,12 @@
     "arch": "Pad",
     "date": "2026-06-30"
   },
-  "537369849": {
-    "summary": "QQ 9.3.15",
-    "version": "QQ 9.3.15"
-  },
-  "537371675": {
-    "summary": "QQ 9.3.20",
-    "version": "QQ 9.3.20"
-  },
   "537372137": {
     "summary": "QQ 9.3.20.38525",
     "platform": "Android",
     "version": "9.3.20.38525",
-    "date": "2026-07-08",
-    "arch": "Phone"
-  },
-  "537372142": {
-    "summary": "QQ 9.3.20",
-    "version": "QQ 9.3.20"
+    "arch": "Phone",
+    "date": "2026-07-08"
   },
   "537372176": {
     "summary": "QQ(Pad) 9.3.20.38525",
@@ -5049,24 +3557,12 @@
     "arch": "Pad",
     "date": "2026-07-08"
   },
-  "537374827": {
-    "summary": "QQ 9.3.25",
-    "version": "QQ 9.3.25"
-  },
-  "537375249": {
-    "summary": "QQ 9.3.25",
-    "version": "QQ 9.3.25"
-  },
   "537375289": {
     "summary": "QQ 9.3.25.38950",
     "platform": "Android",
     "version": "9.3.25.38950",
-    "date": "2026-07-17",
-    "arch": "Phone"
-  },
-  "537375300": {
-    "summary": "QQ 9.3.25.38950",
-    "version": "QQ 9.3.25.38950"
+    "arch": "Phone",
+    "date": "2026-07-17"
   },
   "537375328": {
     "summary": "QQ(Pad) 9.3.25.38950",
@@ -5074,10 +3570,6 @@
     "version": "9.3.25.38950",
     "arch": "Pad",
     "date": "2026-07-17"
-  },
-  "537375339": {
-    "summary": "QQ 9.3.25",
-    "version": "QQ 9.3.25"
   },
   "537376307": {
     "summary": "QQ(Win-X86) 9.9.32.50969",
@@ -5133,10 +3625,6 @@
     "version": "3.2.30.50969",
     "arch": "Mips",
     "date": "2026-07-04"
-  },
-  "537376512": {
-    "summary": "QQ(Win) 9.9.32",
-    "version": "QQ(Win) 9.9.32"
   },
   "537376613": {
     "summary": "QQ(Win-X86) 9.9.33.51552",
@@ -5279,28 +3767,12 @@
     "arch": "Mips",
     "date": "2026-07-29"
   },
-  "537377777": {
-    "summary": "QQ 9.3.30",
-    "version": "QQ 9.3.30"
-  },
   "537378239": {
     "summary": "QQ 9.3.30.39375",
     "platform": "Android",
     "version": "9.3.30.39375",
-    "date": "2026-07-28",
-    "arch": "Phone"
-  },
-  "537378241": {
-    "summary": "QQ 9.3.30.39375",
-    "version": "QQ 9.3.30.39375"
-  },
-  "537378244": {
-    "summary": "QQ 9.3.30",
-    "version": "QQ 9.3.30"
-  },
-  "537378250": {
-    "summary": "QQ 9.3.30",
-    "version": "QQ 9.3.30"
+    "arch": "Phone",
+    "date": "2026-07-28"
   },
   "537378278": {
     "summary": "QQ(Pad) 9.3.30.39375",
@@ -5308,10 +3780,6 @@
     "version": "9.3.30.39375",
     "arch": "Pad",
     "date": "2026-07-28"
-  },
-  "537378289": {
-    "summary": "QQ 9.3.30",
-    "version": "QQ 9.3.30"
   },
   "537379257": {
     "summary": "QQ(Win-X86) 9.9.33.52074",
@@ -5423,20 +3891,12 @@
     "arch": "Mips",
     "date": "2026-08-11"
   },
-  "537380421": {
-    "summary": "QQ 9.3.35",
-    "version": "QQ 9.3.35"
-  },
   "537380883": {
     "summary": "QQ 9.3.35.39800",
     "platform": "Android",
     "version": "9.3.35.39800",
-    "date": "2026-08-07",
-    "arch": "Phone"
-  },
-  "537380894": {
-    "summary": "QQ 9.3.35",
-    "version": "QQ 9.3.35"
+    "arch": "Phone",
+    "date": "2026-08-07"
   },
   "537380922": {
     "summary": "QQ(Pad) 9.3.35.39800",
@@ -5444,10 +3904,6 @@
     "version": "9.3.35.39800",
     "arch": "Pad",
     "date": "2026-08-07"
-  },
-  "537380933": {
-    "summary": "QQ 9.3.35",
-    "version": "QQ 9.3.35"
   },
   "537382716": {
     "summary": "QQ(Win-X86) 9.9.35.52804",
@@ -5534,20 +3990,12 @@
     "arch": "Mips",
     "date": "2026-08-28"
   },
-  "537383527": {
-    "summary": "QQ 9.3.50.604",
-    "version": "QQ 9.3.50.604"
-  },
-  "537384055": {
-    "summary": "QQ 9.3.50",
-    "version": "QQ 9.3.50"
-  },
   "537384495": {
     "summary": "QQ 9.3.50.40225",
     "platform": "Android",
     "version": "9.3.50.40225",
-    "date": "2026-08-18",
-    "arch": "Phone"
+    "arch": "Phone",
+    "date": "2026-08-18"
   },
   "537384534": {
     "summary": "QQ(Pad) 9.3.50.40225",
@@ -5556,24 +4004,12 @@
     "arch": "Pad",
     "date": "2026-08-18"
   },
-  "537385876": {
-    "summary": "QQ 9.3.55",
-    "version": "QQ 9.3.55"
-  },
-  "537386382": {
-    "summary": "QQ 9.3.55.40545",
-    "version": "QQ 9.3.55.40545"
-  },
   "537386844": {
     "summary": "QQ 9.3.55.40650",
     "platform": "Android",
     "version": "9.3.55.40650",
-    "date": "2026-08-27",
-    "arch": "Phone"
-  },
-  "537386846": {
-    "summary": "QQ 9.3.55.40650",
-    "version": "QQ 9.3.55.40650"
+    "arch": "Phone",
+    "date": "2026-08-27"
   },
   "537386883": {
     "summary": "QQ(Pad) 9.3.55.40650",
@@ -5582,20 +4018,12 @@
     "arch": "Pad",
     "date": "2026-08-27"
   },
-  "537387973": {
-    "summary": "QQ 9.3.60",
-    "version": "QQ 9.3.60"
-  },
-  "537388743": {
-    "summary": "QQ 9.3.60.40975",
-    "version": "QQ 9.3.60.40975"
-  },
   "537389183": {
     "summary": "QQ 9.3.60.41075",
     "platform": "Android",
     "version": "9.3.60.41075",
-    "date": "2026-09-08",
-    "arch": "Phone"
+    "arch": "Phone",
+    "date": "2026-09-08"
   },
   "537389222": {
     "summary": "QQ(Pad) 9.3.60.41075",
@@ -5665,27 +4093,27 @@
     "date": "2026-09-23"
   },
   "537391664": {
-    "summary": "QQ(Linux) 3.2.34.53644",
+    "summary": "QQ(Linux-X64) 3.2.34.53644",
     "platform": "Linux",
     "version": "3.2.34.53644",
+    "is_beta": true,
+    "arch": "X64",
     "packages": [
       "RPM",
       "DEB",
       "APPIMAGE"
     ],
     "date": "2026-09-23",
-    "arch": "X64",
-    "channel": "官方",
-    "is_beta": true
+    "channel": "官方"
   },
   "537391665": {
     "summary": "QQ(Linux-Arm) 3.2.34.53644",
     "platform": "Linux",
     "version": "3.2.34.53644",
+    "is_beta": true,
     "arch": "Arm",
     "date": "2026-09-23",
-    "channel": "官方",
-    "is_beta": true
+    "channel": "官方"
   },
   "537391666": {
     "summary": "QQ(Linux-LoongArch) 3.2.34.53644",
@@ -5694,16 +4122,12 @@
     "arch": "LoongArch",
     "date": "2026-09-23"
   },
-  "537392638": {
-    "summary": "QQ 9.3.65.41395",
-    "version": "QQ 9.3.65.41395"
-  },
   "537393100": {
     "summary": "QQ 9.3.65.41500",
     "platform": "Android",
     "version": "9.3.65.41500",
-    "date": "2026-09-15",
-    "arch": "Phone"
+    "arch": "Phone",
+    "date": "2026-09-15"
   },
   "537393139": {
     "summary": "QQ(Pad) 9.3.65.41500",
@@ -5712,64 +4136,60 @@
     "arch": "Pad",
     "date": "2026-09-15"
   },
-  "537394976": {
-    "summary": "QQ 9.3.70.41820",
-    "version": "QQ 9.3.70.41820"
-  },
   "537395438": {
     "summary": "QQ 9.3.70.41925",
     "platform": "Android",
     "version": "9.3.70.41925",
-    "date": "2026-09-24",
-    "arch": "Phone"
+    "arch": "Phone",
+    "date": "2026-09-24"
   },
   "537395440": {
     "summary": "QQ 9.3.70.41925",
     "platform": "Android",
     "version": "9.3.70.41925",
+    "arch": "Phone",
     "date": "2026-09-28",
-    "channel": "vivo",
-    "arch": "Phone"
+    "channel": "vivo"
   },
   "537395441": {
     "summary": "QQ 9.3.70.41925",
     "platform": "Android",
     "version": "9.3.70.41925",
+    "arch": "Phone",
     "date": "2026-09-24",
-    "channel": "华为",
-    "arch": "Phone"
+    "channel": "华为"
   },
   "537395442": {
     "summary": "QQ 9.3.70.41925",
     "platform": "Android",
     "version": "9.3.70.41925",
+    "arch": "Phone",
     "date": "2026-10-15",
-    "channel": "荣耀",
-    "arch": "Phone"
+    "channel": "荣耀"
   },
   "537395443": {
     "summary": "QQ 9.3.70.41925",
     "platform": "Android",
     "version": "9.3.70.41925",
+    "arch": "Phone",
     "date": "2026-10-14",
-    "channel": "小米",
-    "arch": "Phone"
+    "channel": "小米"
   },
   "537395444": {
     "summary": "QQ 9.3.70.41925",
     "platform": "Android",
     "version": "9.3.70.41925",
+    "arch": "Phone",
     "date": "2026-10-17",
-    "channel": "OPPO",
-    "arch": "Phone"
+    "channel": "OPPO"
   },
   "537395449": {
     "summary": "QQ 9.3.70.41925",
     "platform": "Android",
     "version": "9.3.70.41925",
+    "arch": "Phone",
     "date": "2026-09-29",
-    "channel": "豌豆荚",
-    "arch": "Phone"
+    "channel": "豌豆荚"
   },
   "537395477": {
     "summary": "QQ(Pad) 9.3.70.41925",
@@ -5842,33 +4262,23 @@
     "date": "2026-10-23",
     "channel": "AppStore"
   },
-  "537397314": {
-    "summary": "QQ 9.3.75.42245-Beta",
-    "platform": "Android",
-    "version": "QQ 9.3.75.42245-Beta"
-  },
-  "537397325": {
-    "summary": "QQ(Pad) 9.3.75.42245-Beta",
-    "platform": "Android",
-    "version": "QQ(Pad) 9.3.75.42245-Beta",
-    "arch": "Pad"
-  },
   "537397776": {
     "summary": "QQ 9.3.75.42350",
     "platform": "Android",
     "version": "9.3.75.42350",
+    "arch": "Phone",
     "date": "2026-10-13",
-    "channel": "官方",
-    "arch": "Phone"
+    "channel": "官方"
   },
   "537397777": {
     "summary": "QQ 9.3.75.42350",
     "platform": "Android",
     "version": "9.3.75.42350",
-    "date": "2026-10-13 / 2026-10-18 / 2026-10-01",
+    "arch": "Phone",
+    "date": "2026-10-13 / 2026-10-23 / 2026-10-01",
     "dates": [
       "2026-10-13",
-      "2026-10-18",
+      "2026-10-23",
       "2026-10-01"
     ],
     "channel": "应用宝 / 三星 / 应用汇",
@@ -5876,72 +4286,71 @@
       "应用宝",
       "三星",
       "应用汇"
-    ],
-    "arch": "Phone"
+    ]
   },
   "537397778": {
     "summary": "QQ 9.3.75.42350",
     "platform": "Android",
     "version": "9.3.75.42350",
+    "arch": "Phone",
     "date": "2026-10-19",
-    "channel": "vivo",
-    "arch": "Phone"
+    "channel": "vivo"
   },
   "537397779": {
     "summary": "QQ 9.3.75.42350",
     "platform": "Android",
     "version": "9.3.75.42350",
+    "arch": "Phone",
     "date": "2026-10-14",
-    "channel": "华为",
-    "arch": "Phone"
+    "channel": "华为"
   },
   "537397780": {
     "summary": "QQ 9.3.75.42350",
     "platform": "Android",
     "version": "9.3.75.42350",
-    "date": "2026-10-15",
-    "channel": "荣耀",
-    "arch": "Phone"
+    "arch": "Phone",
+    "date": "2026-10-19",
+    "channel": "荣耀"
   },
   "537397781": {
     "summary": "QQ 9.3.75.42350",
     "platform": "Android",
     "version": "9.3.75.42350",
+    "arch": "Phone",
     "date": "2026-10-19",
-    "channel": "小米",
-    "arch": "Phone"
+    "channel": "小米"
   },
   "537397782": {
     "summary": "QQ 9.3.75.42350",
     "platform": "Android",
     "version": "9.3.75.42350",
+    "arch": "Phone",
     "date": "2026-10-20",
-    "channel": "OPPO",
-    "arch": "Phone"
+    "channel": "OPPO"
   },
   "537397787": {
     "summary": "QQ 9.3.75.42350",
     "platform": "Android",
     "version": "9.3.75.42350",
+    "arch": "Phone",
     "date": "2026-10-20",
-    "channel": "豌豆荚",
-    "arch": "Phone"
+    "channel": "豌豆荚"
   },
   "537397788": {
     "summary": "QQ 9.3.75.42350",
     "platform": "Android",
     "version": "9.3.75.42350",
+    "arch": "Phone",
     "date": "2026-10-24",
-    "channel": "百度",
-    "arch": "Phone"
+    "channel": "百度"
   },
   "537397792": {
     "summary": "QQ 9.3.75.42350",
     "platform": "Android",
     "version": "9.3.75.42350",
+    "arch": "Phone",
     "date": "2026-10-19",
-    "channel": "应用汇",
-    "arch": "Phone"
+    "channel": "应用汇"
   },
   "537397815": {
     "summary": "QQ(Pad) 9.3.75.42350",
@@ -5956,10 +4365,10 @@
     "platform": "Android",
     "version": "9.3.75.42350",
     "arch": "Pad",
-    "date": "2026-10-13 / 2026-10-18 / 2026-10-01",
+    "date": "2026-10-13 / 2026-10-23 / 2026-10-01",
     "dates": [
       "2026-10-13",
-      "2026-10-18",
+      "2026-10-23",
       "2026-10-01"
     ],
     "channel": "应用宝 / 三星 / 应用汇",
@@ -5990,7 +4399,7 @@
     "platform": "Android",
     "version": "9.3.75.42350",
     "arch": "Pad",
-    "date": "2026-10-15",
+    "date": "2026-10-19",
     "channel": "荣耀"
   },
   "537397820": {
@@ -6066,22 +4475,22 @@
     "channel": "AppStore"
   },
   "537399652": {
-    "summary": "QQ 9.3.80.42670",
+    "summary": "QQ 9.3.80.42670-Beta",
     "platform": "Android",
-    "version": "9.3.80.42670",
-    "date": "2026-10-23",
-    "channel": "官方",
+    "version": "9.3.80.42670-Beta",
     "is_beta": true,
-    "arch": "Phone"
+    "arch": "Phone",
+    "date": "2026-10-23",
+    "channel": "官方"
   },
   "537399663": {
-    "summary": "QQ(Pad) 9.3.80.42670",
+    "summary": "QQ(Pad) 9.3.80.42670-Beta",
     "platform": "Android",
-    "version": "9.3.80.42670",
+    "version": "9.3.80.42670-Beta",
+    "is_beta": true,
     "arch": "Pad",
     "date": "2026-10-23",
-    "channel": "官方",
-    "is_beta": true
+    "channel": "官方"
   },
   "537400114": {
     "summary": "QQ 9.3.80.42775",
@@ -6260,15 +4669,17 @@
     "platform": "Android",
     "version": "9.3.85.43200",
     "arch": "Phone",
-    "date": "2026-11-10 / 2026-11-11",
+    "date": "2026-11-10 / 2026-11-11 / 2026-11-20",
     "dates": [
       "2026-11-10",
-      "2026-11-11"
+      "2026-11-11",
+      "2026-11-20"
     ],
-    "channel": "应用宝 / 应用汇",
+    "channel": "应用宝 / 应用汇 / 三星",
     "channels": [
       "应用宝",
-      "应用汇"
+      "应用汇",
+      "三星"
     ]
   },
   "537402553": {
@@ -6340,15 +4751,17 @@
     "platform": "Android",
     "version": "9.3.85.43200",
     "arch": "Pad",
-    "date": "2026-11-10 / 2026-11-11",
+    "date": "2026-11-10 / 2026-11-11 / 2026-11-20",
     "dates": [
       "2026-11-10",
-      "2026-11-11"
+      "2026-11-11",
+      "2026-11-20"
     ],
-    "channel": "应用宝 / 应用汇",
+    "channel": "应用宝 / 应用汇 / 三星",
     "channels": [
       "应用宝",
-      "应用汇"
+      "应用汇",
+      "三星"
     ]
   },
   "537402592": {
@@ -6478,10 +4891,10 @@
     "channel": "官方"
   },
   "537403760": {
-    "summary": "QQ(Linux-LoongArch) 3.2.35.54395",
+    "summary": "QQ(Linux) 3.2.35.54395",
     "platform": "Linux",
     "version": "3.2.35.54395",
-    "arch": "LoongArch",
+    "arch": "LoongArch / Arm",
     "date": "2026-10-30",
     "channel": "官方"
   },
@@ -6768,7 +5181,7 @@
     "platform": "Android",
     "version": "9.3.95.44050",
     "arch": "Phone",
-    "date": "2026-12-10",
+    "date": "2026-12-18",
     "channel": "官方"
   },
   "537409637": {
@@ -6781,10 +5194,11 @@
       "2026-12-08",
       "2026-12-09"
     ],
-    "channel": "应用宝 / 三星",
+    "channel": "应用宝 / 三星 / 应用汇",
     "channels": [
       "应用宝",
-      "三星"
+      "三星",
+      "应用汇"
     ]
   },
   "537409638": {
@@ -6840,7 +5254,7 @@
     "platform": "Android",
     "version": "9.3.95.44050",
     "arch": "Pad",
-    "date": "2026-12-10",
+    "date": "2026-12-18",
     "channel": "官方"
   },
   "537409676": {
@@ -6853,10 +5267,11 @@
       "2026-12-08",
       "2026-12-09"
     ],
-    "channel": "应用宝 / 三星",
+    "channel": "应用宝 / 三星 / 应用汇",
     "channels": [
       "应用宝",
-      "三星"
+      "三星",
+      "应用汇"
     ]
   },
   "537409677": {
