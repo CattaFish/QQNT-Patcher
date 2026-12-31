@@ -77,11 +77,71 @@ SKELETON_INFRA_FILES = [
     "src/com/tencent/qqnt/patch/util/MiniProto.java",
     "src/com/tencent/qqnt/patch/util/PLog.java",
     "src/com/tencent/qqnt/patch/util/StorageHelper.java",
+    "src/com/tencent/qqnt/patch/util/ThemeHelper.java",
     "src/com/tencent/qqnt/patch/util/ToastHelper.java",
     "src/com/tencent/qqnt/patch/util/UiUtils.java",
     "src/com/tencent/qqnt/patch/util/PatchAssetHelper.java",
     "src/com/tencent/qqnt/patch/plugin/MsgSender.java",
 ]
+
+# BFS 扩散边界：命中这些中心节点时只补骨架（或显式直连时补全文），绝不继续往外展开
+NO_EXPAND_HUBS = {
+    "rules/base_rules.py",
+    "src/com/tencent/qqnt/patch/IPatchModule.java",
+    "src/com/tencent/qqnt/patch/PatchBridge.java",
+    "src/com/tencent/qqnt/patch/PatchBootstrap.java",
+    "src/com/tencent/qqnt/patch/ModuleManager.java",
+    "src/com/tencent/qqnt/patch/plugin/PluginManager.java",
+    "src/com/tencent/qqnt/patch/ui/ZzzSettingFragment.java",
+    "src/com/tencent/qqnt/patch/ui/SettingMenuRegistry.java",
+    "src/com/tencent/qqnt/patch/ui/SettingInjector.java",
+    "src/com/tencent/qqnt/patch/ui/SettingSearchInjector.java",
+}
+
+# 内置特性与反向依赖文件映射（以 "/" 结尾表示整目录；避免因别名重叠跳过兜底搜索而漏文件）
+FEATURE_EXTRA_FILES = {
+    "custom_icon": [
+        "src/com/tencent/qqnt/patch/util/CustomIconHelper.java",
+        "tools/IconManifestPatcher.java",
+        "pipeline/stage4_pack.py",
+        "src/com/tencent/qqnt/patch/ui/SettingMenuRegistry.java",
+    ],
+    "chat_history": [
+        "src/com/tencent/qqnt/patch/util/ChatHistoryHelper.java",
+        "src/com/tencent/qqnt/patch/ui/SettingMenuRegistry.java",
+    ],
+    "script": [
+        "src/com/tencent/qqnt/patch/plugin/",
+        "src/me/yxp/qfun/",
+        "src/de/robv/android/xposed/",
+        "rules/base_rules.py",
+    ],
+    "killer": [
+        "killer/",
+        "killer_native/",
+        "pipeline/providers/",
+        "pipeline/killer_config.py",
+        "pipeline/killer_payload.py",
+        "rules/tinker_rules.py",
+        "tools/NeoPacker.java",
+    ],
+    "setting": [
+        "rules/setting_rules.py",
+        "src/com/tencent/qqnt/patch/ui/ZzzSettingFragment.java",
+        "src/com/tencent/qqnt/patch/ui/SettingInjector.java",
+        "src/com/tencent/qqnt/patch/ui/SettingSearchInjector.java",
+        "src/com/tencent/qqnt/patch/ui/SettingItem.java",
+        "src/com/tencent/qqnt/patch/ui/QUIBadgeHelper.java",
+        "src/com/tencent/qqnt/patch/ui/SettingMenuRegistry.java",
+    ],
+    "qq_version": [
+        "src/com/tencent/qqnt/patch/ui/ProfileSettingInjector.java",
+        "pipeline/subid_sync.py",
+    ],
+    "custom_ui": [
+        "THEME_GUIDE.md",
+    ],
+}
 
 # 编译期 QQNT 桩类路径前缀（体积小且决定字段名正确性，完整保留）
 STUB_PATH_PREFIXES = (
@@ -243,6 +303,7 @@ def parse_java_modules_metadata(text_files):
         m_name = re.search(r'getName\s*\(\s*\)\s*\{\s*return\s+"([^"]+)"', code)
         m_cat = re.search(r'getCategory\s*\(\s*\)\s*\{\s*return\s+([A-Z0-9_]+)', code)
         m_def = re.search(r'defaultEnabled\s*\(\s*\)\s*\{\s*return\s+(true|false)\s*;', code)
+        m_show = re.search(r'showInSettings\s*\(\s*\)\s*\{\s*return\s+(true|false)\s*;', code)
 
         modules_meta.append({
             "file": rel_p,
@@ -251,6 +312,7 @@ def parse_java_modules_metadata(text_files):
             "name": m_name.group(1) if m_name else "",
             "category": m_cat.group(1) if m_cat else "CATEGORY_CHAT",
             "default_enabled": (m_def.group(1) == "true") if m_def else None,
+            "show_in_settings": (m_show.group(1) == "true") if m_show else True,
         })
     return modules_meta
 
@@ -615,19 +677,35 @@ def build_java_class_index(text_files):
     return fqcn_map, short_map
 
 
-def find_direct_dependencies(seed_files, text_files, bus_deps, rules_meta):
-    """根据种子文件分析其直接引用的项目内 Java 类和总线规则"""
+def _resolve_fqcn_path(ref, fqcn_map):
+    """逐级剥离内部类或静态成员后缀，匹配对应的外部类文件路径"""
+    parts = ref.strip(".").split(".")
+    while len(parts) >= 3:
+        cand = ".".join(parts)
+        if cand in fqcn_map:
+            return fqcn_map[cand]
+        parts.pop()
+    return None
+
+
+def _expand_path_entry(entry, text_files):
+    if entry.endswith("/"):
+        return [p for p in text_files if p.startswith(entry)]
+    return [entry] if entry in text_files else []
+
+
+def find_direct_dependencies(seed_files, text_files, bus_deps, rules_meta, max_depth=6):
+    """从种子文件出发执行受控 BFS，递归召回直接/传递依赖与同包辅佐类"""
     fqcn_map, short_map = build_java_class_index(text_files)
-    extra_full = set()
-
     skeleton_set = set(SKELETON_INFRA_FILES)
-    rule_id_set = set()
-    for rm in rules_meta:
-        if rm["file"] in seed_files:
-            rule_id_set.add(rm["id"])
+    seed_set = set(seed_files)
+    visited = set(seed_set)
+    extra_full = set()
+    extra_skeleton = set()
 
-    for rel_p in seed_files:
-        if rel_p.endswith("Module.java"):
+    rule_id_set = {rm["id"] for rm in rules_meta if rm["file"] in seed_set}
+    for rel_p in seed_set:
+        if rel_p.endswith("Module.java") and rel_p in text_files:
             code = read_text_safe(text_files[rel_p])
             m = re.search(r'getId\s*\(\s*\)\s*\{\s*return\s+"([^"]+)"', code)
             if m:
@@ -641,37 +719,69 @@ def find_direct_dependencies(seed_files, text_files, bus_deps, rules_meta):
             if "rules/base_rules.py" in text_files:
                 extra_full.add("rules/base_rules.py")
 
-    for rel_p in sorted(seed_files):
+    queue = [(p, 0) for p in sorted(seed_set) if p not in NO_EXPAND_HUBS]
+    q_idx = 0
+
+    def _enqueue(cand, cur_depth):
+        if cand not in text_files:
+            return
+        if cand in skeleton_set or cand in NO_EXPAND_HUBS:
+            extra_skeleton.add(cand)
+            return
+        if cand not in visited:
+            visited.add(cand)
+            extra_full.add(cand)
+            if cur_depth < max_depth:
+                queue.append((cand, cur_depth + 1))
+
+    while q_idx < len(queue):
+        rel_p, depth = queue[q_idx]
+        q_idx += 1
         if rel_p not in text_files:
             continue
         content = read_text_safe(text_files[rel_p])
 
         if rel_p.endswith(".java"):
-            for m in re.finditer(r"\b(com\.tencent\.[A-Za-z0-9_.]+|me\.yxp\.qfun\.[A-Za-z0-9_.]+|de\.robv\.android\.xposed\.[A-Za-z0-9_.]+)", content):
-                ref = m.group(1)
-                if ref in fqcn_map:
-                    cand = fqcn_map[ref]
-                    if cand not in skeleton_set:
-                        extra_full.add(cand)
+            # 1. FQCN 引用（兼容内部类、静态成员导入与调用）
+            for m in re.finditer(
+                r"\b(com\.tencent\.[A-Za-z0-9_.]+|me\.yxp\.qfun\.[A-Za-z0-9_.]+|de\.robv\.android\.xposed\.[A-Za-z0-9_.]+)",
+                content,
+            ):
+                cand = _resolve_fqcn_path(m.group(1), fqcn_map)
+                if cand:
+                    _enqueue(cand, depth)
 
+            # 2. 包通配导入（仅限本项目包）
+            for m in re.finditer(
+                r"^\s*import\s+(?:static\s+)?(com\.tencent\.qqnt\.patch\.[A-Za-z0-9_.]+)\.\*;",
+                content,
+                re.M,
+            ):
+                pkg_dir_rel = "src/" + m.group(1).replace(".", "/")
+                for fp in text_files:
+                    if os.path.dirname(fp) == pkg_dir_rel and fp.endswith(".java"):
+                        _enqueue(fp, depth)
+
+            # 3. 同包类与编译桩短名引用（过滤单字母名，防止局部变量 c / f 误匹配 node/c.java、menu/ui/f.java）
             pkg_dir = os.path.dirname(rel_p)
             for short, paths in short_map.items():
+                if len(short) < 2 or short not in content:
+                    continue
                 if re.search(r"\b" + re.escape(short) + r"\b", content):
                     for cand in paths:
-                        if cand not in skeleton_set and (os.path.dirname(cand) == pkg_dir or cand.startswith(STUB_PATH_PREFIXES)):
-                            extra_full.add(cand)
+                        if os.path.dirname(cand) == pkg_dir or cand.startswith(STUB_PATH_PREFIXES):
+                            _enqueue(cand, depth)
 
         elif rel_p.endswith(".py"):
             for m in re.finditer(r"L(com/tencent/qqnt/patch/[A-Za-z0-9_/$]+);", content):
                 cls_path = "src/" + m.group(1).split("$")[0] + ".java"
-                if cls_path in text_files and cls_path not in skeleton_set:
-                    extra_full.add(cls_path)
+                _enqueue(cls_path, depth)
             for m in re.finditer(r"\b(com\.tencent\.qqnt\.patch\.[A-Za-z0-9_.]+)", content):
-                ref = m.group(1)
-                if ref in fqcn_map and fqcn_map[ref] not in skeleton_set:
-                    extra_full.add(fqcn_map[ref])
+                cand = _resolve_fqcn_path(m.group(1), fqcn_map)
+                if cand:
+                    _enqueue(cand, depth)
 
-    return extra_full
+    return extra_full, extra_skeleton
 
 
 def find_emoji_issues(text_files):
@@ -805,7 +915,7 @@ def build_architecture_guardrails():
         "4. QQVersionModule 历史捕获记录：刻意不设单用户条数上限以保留完整设备变动轨迹，请勿添加截断上限。",
         "5. PatchBridge 老模块静态中转方法、SettingMenuRegistry 静态注册与 MeowModule 自定义弹窗：属于历史稳定代码；新功能不再往 PatchBridge 追加专属方法即可，老代码无需推倒重写。",
         "6. pipeline/stage2_rules.py 与 stage4_pack.py 的 Killer 编排：当前仅有 3 个 Provider，保持直观流程，无需过度抽象生命周期钩子。",
-        "7. 上述内容如有过时记得及时提醒。"
+        "7. 上述内容如有过时记得及时提醒。",
     ])
 
 
@@ -865,8 +975,9 @@ def select_for_target(keywords, text_files, rules_meta, modules_meta, builtin_id
         return [], [], "未提供有效关键词"
 
     matched_files = set()
-
     matched_rule_ids = set()
+    seed_extra_files = set()
+
     for rm in rules_meta:
         haystack = " ".join([rm["id"], rm["name"], rm["desc"], rm["file"]] + rm["aliases"]).lower()
         if any(k in haystack for k in kws):
@@ -890,18 +1001,21 @@ def select_for_target(keywords, text_files, rules_meta, modules_meta, builtin_id
             if any(k in hay for k in kws):
                 matched_rule_ids.add(fid)
 
-    # 1. 核心直连补充：输入包含“主题”/theme，或命中 custom_ui 时，将整个 uiengine 文件夹内文件全量加上
-    if any(k in ("主题", "theme", "custom_ui", "uiengine") for k in kws) or "custom_ui" in matched_rule_ids:
+    # 先注入已命中内置特性与反向依赖文件（避免 builtin 特性在无对应规则文件时触发全文兜底噪点）
+    for fid in matched_rule_ids:
+        for entry in FEATURE_EXTRA_FILES.get(fid, ()):
+            for p in _expand_path_entry(entry, text_files):
+                if p in NO_EXPAND_HUBS or p.endswith(".md"):
+                    seed_extra_files.add(p)
+                else:
+                    matched_files.add(p)
+
+    # 兼容仅搜 "主题" / "theme" / "uiengine"（custom_ui 别名未含英文 theme）
+    if any(k in ("主题", "theme", "uiengine") for k in kws):
         for rel_p in text_files:
             if rel_p.startswith("src/com/tencent/qqnt/patch/uiengine/"):
                 matched_files.add(rel_p)
             elif "theme" in rel_p.lower() and not rel_p.startswith(STUB_PATH_PREFIXES):
-                matched_files.add(rel_p)
-
-    # 2. 核心直连补充：同理支持表情保存专属子目录
-    if any(k in ("emotion_save", "保存表情", "表情保存") for k in kws) or "emotion_save" in matched_rule_ids:
-        for rel_p in text_files:
-            if rel_p.startswith("src/com/tencent/qqnt/patch/modules/chat/emotion/"):
                 matched_files.add(rel_p)
 
     if not matched_files:
@@ -916,23 +1030,41 @@ def select_for_target(keywords, text_files, rules_meta, modules_meta, builtin_id
             if any(k in content for k in kws):
                 matched_files.add(rel_p)
 
-    full_set = set(matched_files)
+    full_set = set(matched_files) | seed_extra_files
+    extra_skeleton = set()
     if matched_files:
-        deps = find_direct_dependencies(matched_files, text_files, bus_deps, rules_meta)
-        full_set.update(deps)
+        deps_full, deps_skel = find_direct_dependencies(matched_files, text_files, bus_deps, rules_meta)
+        full_set.update(deps_full)
+        extra_skeleton.update(deps_skel)
+
+    # showInSettings() == false 的模块靠 SettingMenuRegistry 静态代码块挂载，骨架会折叠掉，自动补充全文
+    if any(mm["file"] in matched_files and not mm.get("show_in_settings", True) for mm in modules_meta):
+        if "src/com/tencent/qqnt/patch/ui/SettingMenuRegistry.java" in text_files:
+            full_set.add("src/com/tencent/qqnt/patch/ui/SettingMenuRegistry.java")
+
+    # 自动关联同名离线单元测试
+    for rel_p in list(matched_files):
+        if rel_p.endswith("Module.java"):
+            stem = os.path.basename(rel_p)[:-len("Module.java")]
+            test_suffix = f"/{stem}Test.java"
+            for tp in text_files:
+                if tp.startswith("tests/") and tp.endswith(test_suffix):
+                    full_set.add(tp)
 
     for p in ["pipeline/features.py", "src/com/tencent/qqnt/patch/IPatchModule.java", "src/com/tencent/qqnt/patch/PatchBridge.java"]:
         if p in text_files:
             full_set.add(p)
 
-    skeleton_set = set()
-    for p in SKELETON_INFRA_FILES:
-        if p in text_files and p not in full_set:
-            skeleton_set.add(p)
+    skeleton_set = {
+        p for p in (set(SKELETON_INFRA_FILES) | extra_skeleton)
+        if p in text_files and p not in full_set
+    }
 
+    auto_deps = sorted(full_set - matched_files)
     header = "\n".join([
         f"模式: 定向修 Bug / 修改功能 (关键词: {', '.join(keywords)})",
         f"直接命中文件 ({len(matched_files)}): {', '.join(sorted(matched_files)) if matched_files else '无'}",
+        f"自动关联依赖 ({len(auto_deps)}): {', '.join(auto_deps) if auto_deps else '无'}",
         "",
         build_dev_cheatsheet(),
     ])
@@ -1019,14 +1151,20 @@ def select_for_git(base_dir, text_files, rules_meta, modules_meta, builtin_ids, 
         pass
 
     full_set = set(changed_rel)
+    extra_skeleton = set()
     if changed_rel:
-        full_set.update(find_direct_dependencies(changed_rel, text_files, bus_deps, rules_meta))
+        deps_full, deps_skel = find_direct_dependencies(changed_rel, text_files, bus_deps, rules_meta)
+        full_set.update(deps_full)
+        extra_skeleton.update(deps_skel)
 
     for p in CORE_FULL_FILES:
         if p in text_files:
             full_set.add(p)
 
-    skeleton_set = {p for p in SKELETON_INFRA_FILES if p in text_files and p not in full_set}
+    skeleton_set = {
+        p for p in (set(SKELETON_INFRA_FILES) | extra_skeleton)
+        if p in text_files and p not in full_set
+    }
 
     header = "\n".join([
         f"模式: Git 工作区增量上下文 (改动文件 {len(changed_rel)} 个)",
