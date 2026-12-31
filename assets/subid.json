@@ -5591,6 +5591,92 @@
     "date": "2026-12-24",
     "channel": "豌豆荚"
   },
+  "537414105": {
+    "summary": "QQ(Win-X86) 9.9.39.56063",
+    "platform": "Windows",
+    "version": "9.9.39.56063",
+    "arch": "X86",
+    "date": "2026-12-26",
+    "channel": "官方"
+  },
+  "537414106": {
+    "summary": "QQ(Win-X64) 9.9.39.56063",
+    "platform": "Windows",
+    "version": "9.9.39.56063",
+    "arch": "X64",
+    "date": "2026-12-26",
+    "channel": "官方"
+  },
+  "537414118": {
+    "summary": "QQ(Win-Arm) 9.9.39.56063",
+    "platform": "Windows",
+    "version": "9.9.39.56063",
+    "arch": "Arm",
+    "date": "2026-12-26",
+    "channel": "官方"
+  },
+  "537414130": {
+    "summary": "QQ(Mac) 7.0.7.56063",
+    "platform": "macOS",
+    "version": "7.0.7.56063",
+    "date": "2026-12-26",
+    "channel": "官方"
+  },
+  "537414258": {
+    "summary": "QQ(Win-X86) 9.9.39.56224",
+    "platform": "Windows",
+    "version": "9.9.39.56224",
+    "arch": "X86",
+    "date": "2026-12-29",
+    "channel": "官方"
+  },
+  "537414259": {
+    "summary": "QQ(Win-X64) 9.9.39.56224",
+    "platform": "Windows",
+    "version": "9.9.39.56224",
+    "arch": "X64",
+    "date": "2026-12-29",
+    "channel": "官方"
+  },
+  "537414271": {
+    "summary": "QQ(Win-Arm) 9.9.39.56224",
+    "platform": "Windows",
+    "version": "9.9.39.56224",
+    "arch": "Arm",
+    "date": "2026-12-29",
+    "channel": "官方"
+  },
+  "537414283": {
+    "summary": "QQ(Mac) 7.0.7.56224",
+    "platform": "macOS",
+    "version": "7.0.7.56224",
+    "date": "2026-12-29",
+    "channel": "官方"
+  },
+  "537414295": {
+    "summary": "QQ(Linux-X64) 3.2.38.56224",
+    "platform": "Linux",
+    "version": "3.2.38.56224",
+    "arch": "X64",
+    "date": "2026-12-29",
+    "channel": "官方"
+  },
+  "537414296": {
+    "summary": "QQ(Linux-Arm) 3.2.38.56224",
+    "platform": "Linux",
+    "version": "3.2.38.56224",
+    "arch": "Arm",
+    "date": "2026-12-29",
+    "channel": "官方"
+  },
+  "537414297": {
+    "summary": "QQ(Linux-LoongArch) 3.2.38.56224",
+    "platform": "Linux",
+    "version": "3.2.38.56224",
+    "arch": "LoongArch",
+    "date": "2026-12-29",
+    "channel": "官方"
+  },
   "537415280": {
     "summary": "QQ 9.5.5.44795-Beta",
     "platform": "Android",
@@ -5608,5 +5694,69 @@
     "arch": "Pad",
     "date": "2026-12-24",
     "channel": "官方"
+  },
+  "537415742": {
+    "summary": "QQ 9.5.5.44900",
+    "platform": "Android",
+    "version": "9.5.5.44900",
+    "arch": "Phone",
+    "date": "2026-12-29",
+    "channel": "官方"
+  },
+  "537415743": {
+    "summary": "QQ 9.5.5.44900",
+    "platform": "Android",
+    "version": "9.5.5.44900",
+    "arch": "Phone",
+    "date": "2026-12-29 / 2026-12-30",
+    "dates": [
+      "2026-12-29",
+      "2026-12-30"
+    ],
+    "channel": "应用宝 / 三星",
+    "channels": [
+      "应用宝",
+      "三星"
+    ]
+  },
+  "537415748": {
+    "summary": "QQ 9.5.5.44900",
+    "platform": "Android",
+    "version": "9.5.5.44900",
+    "arch": "Phone",
+    "date": "2026-12-30",
+    "channel": "OPPO"
+  },
+  "537415781": {
+    "summary": "QQ(Pad) 9.5.5.44900",
+    "platform": "Android",
+    "version": "9.5.5.44900",
+    "arch": "Pad",
+    "date": "2026-12-29",
+    "channel": "官方"
+  },
+  "537415782": {
+    "summary": "QQ(Pad) 9.5.5.44900",
+    "platform": "Android",
+    "version": "9.5.5.44900",
+    "arch": "Pad",
+    "date": "2026-12-29 / 2026-12-30",
+    "dates": [
+      "2026-12-29",
+      "2026-12-30"
+    ],
+    "channel": "应用宝 / 三星",
+    "channels": [
+      "应用宝",
+      "三星"
+    ]
+  },
+  "537415787": {
+    "summary": "QQ(Pad) 9.5.5.44900",
+    "platform": "Android",
+    "version": "9.5.5.44900",
+    "arch": "Pad",
+    "date": "2026-12-30",
+    "channel": "OPPO"
   }
 }
