@@ -3,7 +3,7 @@
 
 RULE_ID = "storage_analyzer"
 RULE_NAME = "存储空间分析"
-RULE_DESC = "只读分析 QQ 目录占用、官方白名单与重复文件"
+RULE_DESC = "查看空间占用、重复文件与清理"
 RULE_ALIASES = ["storage_analyzer", "storage", "storage_scan", "存储分析", "空间分析", "存储空间"]
 RULE_ENABLED = True
 

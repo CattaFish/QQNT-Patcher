@@ -3,9 +3,10 @@ package com.tencent.qqnt.patch.modules.misc;
 import android.app.Activity;
 
 import com.tencent.qqnt.patch.IPatchModule;
+import com.tencent.qqnt.patch.modules.misc.storage.StorageAnalyzerDialog;
 import com.tencent.qqnt.patch.ui.NativeSettingHelper;
 
-import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 public class StorageAnalyzerModule implements IPatchModule {
@@ -24,7 +25,7 @@ public class StorageAnalyzerModule implements IPatchModule {
 
     @Override
     public String getSubName() {
-        return "只读分析 QQ 目录占用、官方白名单与重复文件";
+        return "查看空间占用、重复文件与清理";
     }
 
     @Override
@@ -43,22 +44,24 @@ public class StorageAnalyzerModule implements IPatchModule {
     }
 
     @Override
-    public boolean hasConfig() {
-        return true;
+    public boolean showInSettings() {
+        return false;
     }
 
     @Override
-    public void onConfigClick(Activity activity, Runnable onSaved) {
-        StorageAnalyzerDialog.show(activity);
+    public boolean hasConfig() {
+        return false;
     }
 
     @Override
     public List<Object> getSubSettingItems(ClassLoader cl, Activity activity, Runnable onRefresh) {
-        List<Object> items = new ArrayList<>();
-        items.add(NativeSettingHelper.createClickable(
-                cl, "  ↳ 打开存储空间分析", "只读", true, false,
-                v -> onConfigClick(activity, onRefresh)
-        ));
-        return items;
+        return Collections.emptyList();
+    }
+
+    public static Object createSettingView(ClassLoader cl, Activity activity, Runnable onRefresh) {
+        return NativeSettingHelper.createClickable(
+                cl, "存储空间分析", "打开", true, false,
+                v -> StorageAnalyzerDialog.show(activity)
+        );
     }
 }
