@@ -7,6 +7,38 @@ RULE_DESC = "Telegram 外部表情包"
 RULE_ALIASES = ["sticker", "stickers", "表情包", "tg表情"]
 RULE_ENABLED = True
 
+
+def _find_es_aio_switch_method(dex_data_dict):
+    """
+    定位 AIO 入口处的新版 ES 表情面板分流判定方法 (AIOEmoPanelApiImpl->shouldUseEsAioPanel)。
+    只定向拦截主聊天面板提供器选择，不改动全局 ESEmoticonPanelSwitch，避免影响回应栏、空间、频道等场景。
+    老版本 QQ 不存在该类时返回 None，自动跳过新规则。
+    """
+    if not dex_data_dict:
+        return None
+    from rules.parser import FastDexParser
+
+    aio_emo_api_cls = "Lcom/tencent/qqnt/aio/adapter/api/impl/AIOEmoPanelApiImpl;"
+    for dex_bytes in dex_data_dict.values():
+        parser = FastDexParser(dex_bytes)
+        if not parser.valid:
+            continue
+        cls_idx = parser.find_class_index(aio_emo_api_cls)
+        if cls_idx < 0:
+            continue
+        # 通过固定日志字符串与签名定位实例判定方法，防后续小版本 R8 改名
+        target = parser.find_method_referencing_string(
+            cls_idx,
+            "[getPanelProvider] topic group sceneId=",
+            required_proto="(Landroid/content/Context;)Z",
+            skip_static=True,
+        )
+        if target:
+            return (aio_emo_api_cls, target)
+        break
+    return None
+
+
 def build_tg_sticker_rules(dex_data_dict):
     rules = []
     controller_cls = "Lcom/tencent/mobileqq/emoticonview/EmoticonPanelController;"
@@ -15,6 +47,28 @@ def build_tg_sticker_rules(dex_data_dict):
     fav_info_cls = "Lcom/tencent/mobileqq/emoticonview/FavoriteEmoticonInfo;"
     vas_dl_cls = "Lcom/tencent/mobileqq/transfile/VasExtensionDownloader;"
     job_queue_cls = "Lcom/tencent/image/JobQueue;"
+
+    # 9.5.0+ 云控开启 ES 新面板 (ESNTEmoticonPanelProvider) 时会绕开 EmoticonMainPanel，
+    # 开启 TG 表情集时定向回退旧版 NTEmoticonPanelProvider；关闭时走原生逻辑。
+    es_switch = _find_es_aio_switch_method(dex_data_dict)
+    if es_switch:
+        es_cls, es_method = es_switch
+        es_method_name = es_method.split("(", 1)[0]
+        rules.append({
+            "name": f"TG 表情集启用时禁用新版 ES 面板以回退旧版 (AIOEmoPanelApiImpl->{es_method_name})",
+            "target_class": es_cls,
+            "target_method": es_method,
+            "type": "INSERT_BEFORE",
+            "smali": """
+    const-string/jumbo v0, "tg_stickers"
+    invoke-static {v0}, Lcom/tencent/qqnt/patch/PatchBridge;->isEnabled(Ljava/lang/String;)Z
+    move-result v0
+    if-eqz v0, :cond_tg_es_aio_pass
+    const/4 v0, 0x0
+    return v0
+    :cond_tg_es_aio_pass
+"""
+        })
 
     rules.append({
         "name": "挂载 TG 贴纸 Tab (EmoticonPanelController->getPanelDataList)",
@@ -171,6 +225,7 @@ def build_tg_sticker_rules(dex_data_dict):
     })
 
     return rules
+
 
 def resolve_rules(dex_data_dict, meta=None):
     return build_tg_sticker_rules(dex_data_dict)
