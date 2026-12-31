@@ -304,7 +304,7 @@ final class StorageScanner {
                 || normPath.endsWith("/.configfs/pb_log/group");
     }
 
-    private static void buildTopDirs(ScanResult result) {
+    static void buildTopDirs(ScanResult result) {
         List<DirNode> bySelf = new ArrayList<>();
         List<DirNode> byTotal = new ArrayList<>();
         for (DirNode n : result.nodeByNormPath.values()) {

@@ -8,6 +8,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
@@ -67,6 +68,18 @@ public final class StorageAnalyzerDialog {
     private static final int[] CLEAN_AGE_DAYS = new int[]{0, 7, 30, 90};
     private static final String[] CLEAN_AGE_LABELS = new String[]{"全部", ">7天", ">30天", ">90天"};
 
+    // 进程内会话缓存：关闭弹窗再打开秒级恢复原状态与浏览位置
+    private static ScanResult sCachedResult;
+    private static ScanOptions sCachedOptions;
+    private static int sCachedThresholdIndex = 0;
+    private static int sCachedTab = TAB_OVERVIEW;
+    private static int sCachedDirMode = DIR_MODE_BROWSE;
+    private static String sCachedBrowsingNormPath;
+    private static List<CleanTarget> sCachedCleanTargets;
+    private static boolean sCachedCleanStatsLoaded = false;
+    private static int sCachedCleanAgeIdx = 0;
+    private static Set<String> sCachedExpandedDupHashes;
+
     private final Activity activity;
     private final boolean isNight;
     private final int bgColor, cardBgColor, subCardBgColor, textColor, subTextColor, strokeColor;
@@ -78,13 +91,15 @@ public final class StorageAnalyzerDialog {
     private final AtomicInteger taskGen = new AtomicInteger(0);
     private AtomicBoolean cancelFlag = null;
 
-    private final ScanOptions options = new ScanOptions();
-    private int thresholdIndex = 0;
-    private int currentTab = TAB_OVERVIEW;
-    private int dirMode = DIR_MODE_BROWSE;
-    private int cleanAgeIdx = 0;
+    private final ScanOptions options;
+    private int thresholdIndex;
+    private int currentTab;
+    private int dirMode;
+    private int cleanAgeIdx;
     private boolean busy = false;
-    private boolean cleanStatsLoaded = false;
+    private boolean cleanStatsLoaded;
+    private boolean optionsExpanded;
+    private long lastBackPressMs = 0L;
 
     private ScanResult lastResult = null;
     private DirNode browsingNode = null;
@@ -92,8 +107,9 @@ public final class StorageAnalyzerDialog {
     private final Set<String> expandedDupHashes = new HashSet<>();
 
     private Dialog dialog;
-    private TextView tvStatus, btnScan, btnExport, btnCopy;
-    private LinearLayout progressPanel, contentContainer;
+    private TextView tvStatus, btnToggleOpts, btnScan, btnExport, btnCopy, btnThreshold;
+    private TextView chkPublicBox, chkAnonBox, chkDupBox;
+    private LinearLayout optionsPanel, progressPanel, contentContainer;
     private TextView tvProgressPhase, tvProgressStats, tvProgressPath;
     private ScrollView contentScroll;
     private TextView[] tabViews;
@@ -109,6 +125,25 @@ public final class StorageAnalyzerDialog {
         this.strokeColor = isNight ? Color.parseColor("#2F333B") : Color.parseColor("#E3E6EC");
         this.orangeColor = isNight ? Color.parseColor("#E6A23C") : Color.parseColor("#D46B08");
         this.dangerColor = isNight ? Color.parseColor("#FF5C5C") : Color.parseColor("#D93025");
+
+        this.options = sCachedOptions != null ? sCachedOptions.copy() : new ScanOptions();
+        this.thresholdIndex = Math.max(0, Math.min(DUP_THRESHOLDS.length - 1, sCachedThresholdIndex));
+        this.options.minDupBytes = DUP_THRESHOLDS[this.thresholdIndex];
+        this.currentTab = sCachedTab;
+        this.dirMode = sCachedDirMode;
+        this.cleanTargets = sCachedCleanTargets;
+        this.cleanStatsLoaded = sCachedCleanStatsLoaded;
+        this.cleanAgeIdx = Math.max(0, Math.min(CLEAN_AGE_DAYS.length - 1, sCachedCleanAgeIdx));
+        if (sCachedExpandedDupHashes != null) {
+            this.expandedDupHashes.addAll(sCachedExpandedDupHashes);
+        }
+        if (sCachedResult != null) {
+            this.lastResult = sCachedResult;
+            this.browsingNode = resolveRestoredDir(this.lastResult, sCachedBrowsingNormPath);
+            this.optionsExpanded = false;
+        } else {
+            this.optionsExpanded = true;
+        }
     }
 
     public static void show(Activity activity) {
@@ -124,8 +159,15 @@ public final class StorageAnalyzerDialog {
     private void open() {
         int theme = isNight ? android.R.style.Theme_DeviceDefault_NoActionBar
                 : android.R.style.Theme_DeviceDefault_Light_NoActionBar;
-        dialog = new Dialog(activity, theme);
+        dialog = new Dialog(activity, theme) {
+            @Override
+            public void onBackPressed() {
+                handleBackPressed();
+            }
+        };
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        dialog.setCancelable(true);
+        dialog.setCanceledOnTouchOutside(false);
 
         LinearLayout root = new LinearLayout(activity);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -150,6 +192,7 @@ public final class StorageAnalyzerDialog {
         dialog.setContentView(root, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         dialog.setOnDismissListener(d -> {
+            saveSessionState();
             taskGen.incrementAndGet();
             if (cancelFlag != null) cancelFlag.set(true);
         });
@@ -164,9 +207,136 @@ public final class StorageAnalyzerDialog {
             }
         }
 
+        refreshOptionsPanelVisibility();
         refreshTabStyle();
-        renderCurrentTab();
+
+        if (lastResult != null) {
+            setSecondaryEnabled(true);
+            btnScan.setText("重新扫描");
+            tvStatus.setText(formatResultStatus(lastResult, true));
+        } else {
+            setSecondaryEnabled(false);
+            loadDiskCacheAsync();
+        }
+
+        if (currentTab == TAB_CLEAN && !cleanStatsLoaded && !busy) {
+            refreshCleanTargets();
+        } else {
+            renderCurrentTab();
+        }
         dialog.show();
+    }
+
+    private void handleBackPressed() {
+        if (currentTab == TAB_DIRS) {
+            if (dirMode != DIR_MODE_BROWSE) {
+                dirMode = DIR_MODE_BROWSE;
+                renderCurrentTab();
+                scrollTop();
+                return;
+            }
+            if (browsingNode != null && browsingNode.parent != null) {
+                browsingNode = browsingNode.parent;
+                renderCurrentTab();
+                scrollTop();
+                return;
+            }
+        }
+        if (currentTab != TAB_OVERVIEW) {
+            currentTab = TAB_OVERVIEW;
+            refreshTabStyle();
+            renderCurrentTab();
+            scrollTop();
+            return;
+        }
+        long now = SystemClock.uptimeMillis();
+        if (now - lastBackPressMs > 2000L) {
+            lastBackPressMs = now;
+            ToastHelper.show(activity, busy
+                    ? "正在执行任务，再按一次返回将取消并关闭"
+                    : "再按一次返回键关闭界面");
+            return;
+        }
+        if (dialog != null && dialog.isShowing()) {
+            dialog.dismiss();
+        }
+    }
+
+    private void saveSessionState() {
+        sCachedResult = lastResult;
+        sCachedOptions = options.copy();
+        sCachedThresholdIndex = thresholdIndex;
+        sCachedTab = currentTab;
+        sCachedDirMode = dirMode;
+        sCachedBrowsingNormPath = browsingNode != null ? browsingNode.normPath : null;
+        sCachedCleanTargets = cleanTargets;
+        sCachedCleanStatsLoaded = cleanStatsLoaded;
+        sCachedCleanAgeIdx = cleanAgeIdx;
+        sCachedExpandedDupHashes = new HashSet<>(expandedDupHashes);
+    }
+
+    private void loadDiskCacheAsync() {
+        final int gen = taskGen.get();
+        tvStatus.setText("正在检查历史扫描记录...");
+        runWorker("zzz-storage-cache-load", () -> {
+            ScanResult loaded = StorageCache.loadFromDisk(activity.getApplicationContext());
+            mainHandler.post(() -> {
+                if (!isUiAlive() || gen != taskGen.get() || lastResult != null || busy) return;
+                if (loaded == null) {
+                    tvStatus.setText("管理存储空间 (扫描结果自动保存)");
+                    return;
+                }
+                lastResult = loaded;
+                sCachedResult = loaded;
+                if (loaded.options != null) {
+                    options.includePublicTencent = loaded.options.includePublicTencent;
+                    options.detectDuplicates = loaded.options.detectDuplicates;
+                    options.minDupBytes = loaded.options.minDupBytes;
+                    options.anonymizeExport = loaded.options.anonymizeExport;
+                    thresholdIndex = findThresholdIndex(options.minDupBytes);
+                    syncControlWidgets();
+                }
+                browsingNode = resolveRestoredDir(loaded, sCachedBrowsingNormPath);
+                optionsExpanded = false;
+                refreshOptionsPanelVisibility();
+                setSecondaryEnabled(true);
+                btnScan.setText("重新扫描");
+                tvStatus.setText(formatResultStatus(loaded, true));
+                if (currentTab != TAB_CLEAN) {
+                    renderCurrentTab();
+                }
+            });
+        });
+    }
+
+    private static DirNode resolveRestoredDir(ScanResult res, String targetNormPath) {
+        if (res == null) return null;
+        if (targetNormPath != null && !targetNormPath.isEmpty()) {
+            DirNode hit = res.nodeByNormPath.get(targetNormPath);
+            if (hit != null) return hit;
+        }
+        return res.externalRoot != null ? res.externalRoot : res.internalRoot;
+    }
+
+    private static int findThresholdIndex(long bytes) {
+        for (int i = 0; i < DUP_THRESHOLDS.length; i++) {
+            if (DUP_THRESHOLDS[i] == bytes) return i;
+        }
+        return 0;
+    }
+
+    private static String formatResultStatus(ScanResult res, boolean fromCache) {
+        String prefix;
+        if (res.cancelled) {
+            prefix = "已取消";
+        } else if (fromCache) {
+            prefix = "上次(" + StorageModels.formatDate(res.startedAtMs) + ")";
+        } else {
+            prefix = "完成";
+        }
+        return prefix + ": " + StorageModels.formatBytes(res.totalLogicalBytes)
+                + " | " + res.totalFiles + " 文件 | "
+                + String.format(Locale.US, "%.2fs", res.durationMs / 1000.0);
     }
 
     private View buildHeader() {
@@ -174,29 +344,46 @@ public final class StorageAnalyzerDialog {
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setBackgroundColor(cardBgColor);
-        bar.setPadding(dp(14f), dp(12f), dp(12f), dp(10f));
+        bar.setPadding(dp(14f), dp(12f), dp(12f), dp(8f));
 
         LinearLayout col = new LinearLayout(activity);
         col.setOrientation(LinearLayout.VERTICAL);
         TextView tvTitle = new TextView(activity);
-        tvTitle.setText("存储空间清理");
+        tvTitle.setText("存储空间分析");
         tvTitle.setTextSize(17f);
         tvTitle.getPaint().setFakeBoldText(true);
         tvTitle.setTextColor(textColor);
         col.addView(tvTitle);
 
         tvStatus = new TextView(activity);
-        tvStatus.setText("管理存储空间");
+        tvStatus.setText("管理存储空间 (扫描结果自动保存)");
         tvStatus.setTextSize(11f);
         tvStatus.setTextColor(subTextColor);
+        tvStatus.setSingleLine(true);
+        tvStatus.setEllipsize(TextUtils.TruncateAt.END);
         col.addView(tvStatus);
         bar.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        btnToggleOpts = makeButton("选项", accentColor, subCardBgColor, strokeColor, v -> {
+            optionsExpanded = !optionsExpanded;
+            refreshOptionsPanelVisibility();
+        });
+        btnToggleOpts.setTextSize(11.5f);
+        btnToggleOpts.setPadding(dp(10f), dp(6f), dp(10f), dp(6f));
+        LinearLayout.LayoutParams optLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        optLp.leftMargin = dp(8f);
+        bar.addView(btnToggleOpts, optLp);
 
         TextView btnClose = makeButton("关闭", subTextColor, subCardBgColor, strokeColor, v -> {
             if (dialog != null && dialog.isShowing()) dialog.dismiss();
         });
-        btnClose.setPadding(dp(12f), dp(6f), dp(12f), dp(6f));
-        bar.addView(btnClose);
+        btnClose.setTextSize(11.5f);
+        btnClose.setPadding(dp(10f), dp(6f), dp(10f), dp(6f));
+        LinearLayout.LayoutParams closeLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        closeLp.leftMargin = dp(6f);
+        bar.addView(btnClose, closeLp);
         return bar;
     }
 
@@ -204,47 +391,58 @@ public final class StorageAnalyzerDialog {
         LinearLayout panel = new LinearLayout(activity);
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setBackgroundColor(cardBgColor);
-        panel.setPadding(dp(12f), dp(4f), dp(12f), dp(10f));
+        panel.setPadding(dp(12f), dp(2f), dp(12f), dp(10f));
+
+        optionsPanel = new LinearLayout(activity);
+        optionsPanel.setOrientation(LinearLayout.VERTICAL);
+        optionsPanel.setPadding(dp(10f), dp(8f), dp(10f), dp(8f));
+        applyBox(optionsPanel, subCardBgColor, strokeColor, 9f);
+        LinearLayout.LayoutParams opLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        opLp.bottomMargin = dp(8f);
 
         LinearLayout opt1 = new LinearLayout(activity);
         opt1.setOrientation(LinearLayout.HORIZONTAL);
         opt1.setGravity(Gravity.CENTER_VERTICAL);
+        TextView[] pubHolder = new TextView[1];
         opt1.addView(makeToggleOption("包含 /sdcard/Tencent", options.includePublicTencent,
-                checked -> options.includePublicTencent = checked),
+                checked -> options.includePublicTencent = checked, pubHolder),
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        chkPublicBox = pubHolder[0];
+        TextView[] anonHolder = new TextView[1];
         opt1.addView(makeToggleOption("导出时隐藏账号", options.anonymizeExport,
-                checked -> options.anonymizeExport = checked),
+                checked -> options.anonymizeExport = checked, anonHolder),
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        panel.addView(opt1);
+        chkAnonBox = anonHolder[0];
+        optionsPanel.addView(opt1);
 
         LinearLayout opt2 = new LinearLayout(activity);
         opt2.setOrientation(LinearLayout.HORIZONTAL);
         opt2.setGravity(Gravity.CENTER_VERTICAL);
         opt2.setPadding(0, dp(6f), 0, 0);
+        TextView[] dupHolder = new TextView[1];
         opt2.addView(makeToggleOption("检测重复文件", options.detectDuplicates,
-                checked -> options.detectDuplicates = checked),
+                checked -> options.detectDuplicates = checked, dupHolder),
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        chkDupBox = dupHolder[0];
 
-        TextView btnThreshold = new TextView(activity);
+        btnThreshold = new TextView(activity);
         btnThreshold.setText("大于 " + DUP_LABELS[thresholdIndex]);
         btnThreshold.setTextSize(11.5f);
         btnThreshold.setTextColor(accentColor);
         btnThreshold.setPadding(dp(10f), dp(4f), dp(10f), dp(4f));
-        applyBox(btnThreshold, subCardBgColor, strokeColor, 8f);
+        applyBox(btnThreshold, cardBgColor, strokeColor, 7f);
         btnThreshold.setOnClickListener(v -> {
             thresholdIndex = (thresholdIndex + 1) % DUP_THRESHOLDS.length;
             options.minDupBytes = DUP_THRESHOLDS[thresholdIndex];
             btnThreshold.setText("大于 " + DUP_LABELS[thresholdIndex]);
         });
         opt2.addView(btnThreshold);
-        panel.addView(opt2);
+        optionsPanel.addView(opt2);
+        panel.addView(optionsPanel, opLp);
 
         LinearLayout btnRow = new LinearLayout(activity);
         btnRow.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rowLp.topMargin = dp(8f);
-        btnRow.setLayoutParams(rowLp);
 
         btnScan = makeButton("开始扫描", Color.WHITE, accentColor, accentColor, v -> onScanOrCancelClick());
         btnScan.setPadding(0, dp(9f), 0, dp(9f));
@@ -273,12 +471,60 @@ public final class StorageAnalyzerDialog {
         return panel;
     }
 
+    private void refreshOptionsPanelVisibility() {
+        if (optionsPanel != null) {
+            optionsPanel.setVisibility(optionsExpanded ? View.VISIBLE : View.GONE);
+        }
+        if (btnToggleOpts != null) {
+            btnToggleOpts.setText(optionsExpanded ? "收起选项" : "扫描选项");
+        }
+    }
+
+    private void syncControlWidgets() {
+        if (chkPublicBox != null) styleCheckBoxVisual(chkPublicBox, options.includePublicTencent, accentColor);
+        if (chkAnonBox != null) styleCheckBoxVisual(chkAnonBox, options.anonymizeExport, accentColor);
+        if (chkDupBox != null) styleCheckBoxVisual(chkDupBox, options.detectDuplicates, accentColor);
+        if (btnThreshold != null) btnThreshold.setText("大于 " + DUP_LABELS[thresholdIndex]);
+    }
+
+
+    private View makeToggleOption(String label, boolean initial, BoolListener listener, TextView[] outBox) {
+        LinearLayout row = new LinearLayout(activity);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(2f), dp(6f), dp(2f));
+
+        final TextView box = makeCheckBoxVisual(initial, accentColor);
+        if (outBox != null && outBox.length > 0) outBox[0] = box;
+        row.addView(box);
+
+        TextView tv = new TextView(activity);
+        tv.setText(label);
+        tv.setTextSize(12f);
+        tv.setTextColor(textColor);
+        tv.setSingleLine(true);
+        tv.setPadding(dp(7f), 0, 0, 0);
+        row.addView(tv);
+
+        row.setOnClickListener(v -> {
+            boolean next = !"✓".equals(box.getText().toString());
+            styleCheckBoxVisual(box, next, accentColor);
+            if (listener != null) listener.onChanged(next);
+        });
+        return row;
+    }
+
     private View buildProgressPanel() {
         progressPanel = new LinearLayout(activity);
         progressPanel.setOrientation(LinearLayout.VERTICAL);
         progressPanel.setBackgroundColor(cardBgColor);
-        progressPanel.setPadding(dp(12f), dp(8f), dp(12f), dp(10f));
+        progressPanel.setPadding(dp(12f), dp(2f), dp(12f), dp(8f));
         progressPanel.setVisibility(View.GONE);
+
+        LinearLayout inner = new LinearLayout(activity);
+        inner.setOrientation(LinearLayout.VERTICAL);
+        inner.setPadding(dp(10f), dp(8f), dp(10f), dp(8f));
+        applyBox(inner, subCardBgColor, strokeColor, 9f);
 
         LinearLayout top = new LinearLayout(activity);
         top.setOrientation(LinearLayout.HORIZONTAL);
@@ -296,7 +542,7 @@ public final class StorageAnalyzerDialog {
         tvProgressStats.setTextSize(11.5f);
         tvProgressStats.setTextColor(accentColor);
         top.addView(tvProgressStats);
-        progressPanel.addView(top);
+        inner.addView(top);
 
         tvProgressPath = new TextView(activity);
         tvProgressPath.setTextSize(10.5f);
@@ -304,7 +550,9 @@ public final class StorageAnalyzerDialog {
         tvProgressPath.setSingleLine(true);
         tvProgressPath.setEllipsize(TextUtils.TruncateAt.MIDDLE);
         tvProgressPath.setPadding(0, dp(4f), 0, 0);
-        progressPanel.addView(tvProgressPath);
+        inner.addView(tvProgressPath);
+
+        progressPanel.addView(inner);
         return progressPanel;
     }
 
@@ -323,24 +571,26 @@ public final class StorageAnalyzerDialog {
             tv.setTextSize(11.5f);
             tv.setGravity(Gravity.CENTER);
             tv.setSingleLine(true);
-            tv.setPadding(0, dp(7f), 0, dp(7f));
+            tv.setPadding(dp(2f), dp(7f), dp(2f), dp(7f));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
             if (i > 0) lp.leftMargin = dp(4f);
-            tv.setOnClickListener(v -> {
-                if (currentTab == idx) return;
-                currentTab = idx;
-                refreshTabStyle();
-                if (idx == TAB_CLEAN && !cleanStatsLoaded && !busy) {
-                    refreshCleanTargets();
-                } else {
-                    renderCurrentTab();
-                }
-                scrollTop();
-            });
+            tv.setOnClickListener(v -> switchTab(idx));
             tabViews[i] = tv;
             bar.addView(tv, lp);
         }
         return bar;
+    }
+
+    private void switchTab(int idx) {
+        if (currentTab == idx) return;
+        currentTab = idx;
+        refreshTabStyle();
+        if (idx == TAB_CLEAN && !cleanStatsLoaded && !busy) {
+            refreshCleanTargets();
+        } else {
+            renderCurrentTab();
+        }
+        scrollTop();
     }
 
     private void refreshTabStyle() {
@@ -386,18 +636,24 @@ public final class StorageAnalyzerDialog {
                 });
                 return;
             }
+            if (!res.cancelled) {
+                StorageCache.saveToDisk(activity.getApplicationContext(), res);
+            }
             mainHandler.post(() -> {
                 if (!isUiAlive() || gen != taskGen.get()) return;
                 setBusy(false, "");
                 lastResult = res;
+                sCachedResult = res;
+                sCachedOptions = snap.copy();
+                sCachedThresholdIndex = thresholdIndex;
                 cleanStatsLoaded = false;
+                sCachedCleanStatsLoaded = false;
                 expandedDupHashes.clear();
                 browsingNode = res.externalRoot != null ? res.externalRoot : res.internalRoot;
+                optionsExpanded = false;
+                refreshOptionsPanelVisibility();
                 setSecondaryEnabled(true);
-                tvStatus.setText((res.cancelled ? "已取消: " : "完成: ")
-                        + StorageModels.formatBytes(res.totalLogicalBytes)
-                        + " | " + res.totalFiles + " 文件 | "
-                        + String.format(Locale.US, "%.2fs", res.durationMs / 1000.0));
+                tvStatus.setText(formatResultStatus(res, false));
                 renderCurrentTab();
                 scrollTop();
             });
@@ -420,6 +676,9 @@ public final class StorageAnalyzerDialog {
             mainHandler.post(() -> {
                 if (!isUiAlive() || gen != taskGen.get()) return;
                 cleanStatsLoaded = true;
+                sCachedCleanTargets = cleanTargets;
+                sCachedCleanStatsLoaded = true;
+                sCachedCleanAgeIdx = cleanAgeIdx;
                 setBusy(false, "");
                 renderCurrentTab();
             });
@@ -474,6 +733,8 @@ public final class StorageAnalyzerDialog {
                 if (!isUiAlive() || gen != taskGen.get()) return;
                 setBusy(false, "");
                 cleanStatsLoaded = true;
+                sCachedCleanTargets = cleanTargets;
+                sCachedCleanStatsLoaded = true;
                 String msg = (sum.cancelled ? "已取消清理" : "清理完成")
                         + ": 释放 " + StorageModels.formatBytes(sum.freedBytes)
                         + " (" + sum.deletedFiles + " 文件, " + sum.deletedDirs + " 空目录)";
@@ -553,10 +814,18 @@ public final class StorageAnalyzerDialog {
             LinearLayout card = makeCard();
             card.addView(makeTitle("使用说明"));
             card.addView(makeBody(
-                    "点“开始扫描”开始；删缓存进入“清理”页删除\n"
-                            + "进“目录”点“查看文件”能看开头 256 字节\n"
-                            + "数据库、配置、去签包、QQfile_recv、语音、聊天图片和短视频等自动保留"
+                    "1. 点击“开始扫描”分析占用分布与重复文件，扫描结果会自动保存\n"
+                            + "2. 需要释放空间可直接进入“清理”页；“目录”页支持查看文件头 256 字节\n"
+                            + "3. 数据库、配置、去签包、QQfile_recv、语音、聊天图片和短视频默认保留\n"
+                            + "4. 原生返回键将逐级回到上级目录或概览页，不会误触直接退出"
             ));
+            TextView btnGoClean = makeButton("直接前往空间清理", Color.WHITE, greenColor, greenColor,
+                    v -> switchTab(TAB_CLEAN));
+            btnGoClean.setPadding(0, dp(9f), 0, dp(9f));
+            LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            bLp.topMargin = dp(10f);
+            card.addView(btnGoClean, bLp);
             contentContainer.addView(card);
             return;
         }
@@ -571,6 +840,36 @@ public final class StorageAnalyzerDialog {
     }
 
     private void renderOverview(ScanResult res) {
+        if (res.cancelled) {
+            LinearLayout cWarn = makeCard();
+            TextView tvWarn = makeBody("本次扫描在中途取消，以下统计数据不完整，建议重新扫描以获取准确占用。");
+            tvWarn.setTextColor(orangeColor);
+            cWarn.addView(tvWarn);
+            contentContainer.addView(cWarn);
+        }
+
+        LinearLayout cQuick = makeCard();
+        cQuick.addView(makeTitle("快捷操作"));
+        LinearLayout qRow = new LinearLayout(activity);
+        qRow.setOrientation(LinearLayout.HORIZONTAL);
+        TextView btnCleanQuick = makeButton("前往空间清理", Color.WHITE, greenColor, greenColor,
+                v -> switchTab(TAB_CLEAN));
+        btnCleanQuick.setTextSize(12f);
+        btnCleanQuick.setPadding(0, dp(8f), 0, dp(8f));
+        qRow.addView(btnCleanQuick, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        if (res.options != null && res.options.detectDuplicates) {
+            TextView btnDupQuick = makeButton("重复可省 " + StorageModels.formatBytes(res.dupWastedBytes),
+                    accentColor, subCardBgColor, strokeColor, v -> switchTab(TAB_DUP));
+            btnDupQuick.setTextSize(12f);
+            btnDupQuick.setPadding(0, dp(8f), 0, dp(8f));
+            LinearLayout.LayoutParams qLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            qLp.leftMargin = dp(8f);
+            qRow.addView(btnDupQuick, qLp);
+        }
+        cQuick.addView(qRow);
+        contentContainer.addView(cQuick);
+
         LinearLayout cSys = makeCard();
         cSys.addView(makeTitle("手机与 QQ 占用"));
         OfficialStats off = res.official;
@@ -610,6 +909,7 @@ public final class StorageAnalyzerDialog {
 
         LinearLayout cScan = makeCard();
         cScan.addView(makeTitle("实际扫描结果"));
+        cScan.addView(makeKv("扫描时间", StorageModels.formatDate(res.startedAtMs)));
         cScan.addView(makeKv("逻辑大小 / 分配块", StorageModels.formatBytes(res.totalLogicalBytes)
                 + " / " + StorageModels.formatBytes(res.totalAllocBytes)));
         cScan.addView(makeKv("文件 / 目录数", res.totalFiles + " / " + res.totalDirs));
@@ -666,13 +966,11 @@ public final class StorageAnalyzerDialog {
         if (cleanTargets == null) {
             cleanTargets = StorageCleaner.buildTargets(activity.getApplicationContext());
         }
-        // 保护提示卡
         LinearLayout cProtect = makeCard();
         cProtect.addView(makeTitle("已跳过的内容"));
         cProtect.addView(makeBody("数据库、配置、so 库、zcraft、kme、k、QQfile_recv、语音、聊天图片和短视频默认不删"));
         contentContainer.addView(cProtect);
 
-        // 时间过滤与执行按钮卡
         LinearLayout cCtrl = makeCard();
         LinearLayout ageRow = new LinearLayout(activity);
         ageRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -727,13 +1025,24 @@ public final class StorageAnalyzerDialog {
     }
 
     private void renderCleanTierCard(String title, int tier) {
+        long tierTotal = 0L;
+        boolean allChecked = true;
+        for (CleanTarget t : cleanTargets) {
+            if (t.tier != tier) continue;
+            tierTotal += t.matchedBytes;
+            if (!t.selected) allChecked = false;
+        }
+
         LinearLayout card = makeCard();
         LinearLayout head = new LinearLayout(activity);
         head.setOrientation(LinearLayout.HORIZONTAL);
         head.setGravity(Gravity.CENTER_VERTICAL);
-        head.addView(makeTitle(title), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        String titleText = cleanStatsLoaded
+                ? title + " (" + StorageModels.formatBytes(tierTotal) + ")"
+                : title;
+        head.addView(makeTitle(titleText), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        TextView btnAll = makeButton("全选", accentColor, subCardBgColor, strokeColor, v -> {
+        TextView btnAll = makeButton(allChecked ? "取消全选" : "全选", accentColor, subCardBgColor, strokeColor, v -> {
             boolean anyUnchecked = false;
             for (CleanTarget t : cleanTargets) {
                 if (t.tier == tier && !t.selected) anyUnchecked = true;
@@ -885,7 +1194,15 @@ public final class StorageAnalyzerDialog {
         if (browsingNode == null) return;
 
         LinearLayout cur = makeCard();
-        cur.addView(makeTitle(StorageModels.toShortDisplayPath(browsingNode.path, res.internalPath, res.externalPath, res.publicPath)));
+        TextView tvCurPath = makeTitle(StorageModels.toShortDisplayPath(
+                browsingNode.path, res.internalPath, res.externalPath, res.publicPath));
+        tvCurPath.setOnLongClickListener(v -> {
+            UiUtils.copyToClipboard(activity, "qq_dir_path", browsingNode.path);
+            ToastHelper.show(activity, "已复制当前目录路径");
+            return true;
+        });
+        cur.addView(tvCurPath);
+
         long old90 = browsingNode.ageBytes[3] + browsingNode.ageBytes[4];
         cur.addView(makeBody("[" + browsingNode.tagLabel + "] 总计 " + StorageModels.formatBytes(browsingNode.totalBytes)
                 + " | 直接文件 " + StorageModels.formatBytes(browsingNode.selfBytes) + " (" + browsingNode.directFileCount + ")"
@@ -895,23 +1212,43 @@ public final class StorageAnalyzerDialog {
         navBtns.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams nLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        nLp.topMargin = dp(6f);
-        if (browsingNode.parent != null) {
+        nLp.topMargin = dp(8f);
+
+        boolean hasParent = browsingNode.parent != null;
+        boolean hasGrandParent = hasParent && browsingNode.parent.parent != null;
+        if (hasParent) {
             TextView up = makeButton("返回上级", accentColor, subCardBgColor, strokeColor, v -> {
                 browsingNode = browsingNode.parent;
                 renderCurrentTab();
                 scrollTop();
             });
             up.setTextSize(11.5f);
-            up.setPadding(dp(10f), dp(5f), dp(10f), dp(5f));
+            up.setPadding(dp(8f), dp(6f), dp(8f), dp(6f));
             navBtns.addView(up, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         }
-        TextView preview = makeButton("查看文件", orangeColor, subCardBgColor, strokeColor,
+        if (hasGrandParent) {
+            TextView rootBtn = makeButton("回根目录", subTextColor, subCardBgColor, strokeColor, v -> {
+                DirNode curNode = browsingNode;
+                while (curNode.parent != null) curNode = curNode.parent;
+                browsingNode = curNode;
+                renderCurrentTab();
+                scrollTop();
+            });
+            rootBtn.setTextSize(11.5f);
+            rootBtn.setPadding(dp(8f), dp(6f), dp(8f), dp(6f));
+            LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            rLp.leftMargin = dp(6f);
+            navBtns.addView(rootBtn, rLp);
+        }
+        String fileBtnLabel = browsingNode.directFileCount > 0
+                ? "查看文件 (" + browsingNode.directFileCount + ")"
+                : "查看文件";
+        TextView preview = makeButton(fileBtnLabel, orangeColor, subCardBgColor, strokeColor,
                 v -> showDirFilesDialog(browsingNode));
         preview.setTextSize(11.5f);
-        preview.setPadding(dp(10f), dp(5f), dp(10f), dp(5f));
-        LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        if (browsingNode.parent != null) pLp.leftMargin = dp(8f);
+        preview.setPadding(dp(8f), dp(6f), dp(8f), dp(6f));
+        LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.2f);
+        if (hasParent) pLp.leftMargin = dp(6f);
         navBtns.addView(preview, pLp);
         cur.addView(navBtns, nLp);
         contentContainer.addView(cur);
@@ -919,7 +1256,7 @@ public final class StorageAnalyzerDialog {
         LinearLayout listCard = makeCard();
         listCard.addView(makeTitle("子目录，长按复制路径"));
         if (browsingNode.children == null || browsingNode.children.isEmpty()) {
-            listCard.addView(makeBody("下面没有子目录了，点上面“查看文件”看里面有啥。"));
+            listCard.addView(makeBody("下面没有子目录了，可点击上方“查看文件”浏览目录内文件。"));
         } else {
             List<DirNode> kids = new ArrayList<>(browsingNode.children.values());
             kids.sort((a, b) -> Long.compare(b.totalBytes, a.totalBytes));
@@ -978,7 +1315,7 @@ public final class StorageAnalyzerDialog {
                         ViewGroup.LayoutParams.MATCH_PARENT, dp(360f));
                 sv.setLayoutParams(svLp);
                 SettingDialogBuilder.build(activity, "当前目录前 " + files.size() + " 个文件")
-                        .setSubTitle("点一下看文件开头 256 字节")
+                        .setSubTitle("点击查看文件开头 256 字节，长按复制路径")
                         .addCustomView(sv)
                         .setPositiveButton("关闭", null)
                         .show();
@@ -1059,7 +1396,7 @@ public final class StorageAnalyzerDialog {
         }
 
         LinearLayout grpCard = makeCard();
-        grpCard.addView(makeTitle("重复最多的文件，点击查看路径"));
+        grpCard.addView(makeTitle("重复最多的文件，展开后点击预览或长按复制"));
         for (int i = 0; i < Math.min(60, res.dupGroups.size()); i++) {
             DupGroup g = res.dupGroups.get(i);
             LinearLayout box = new LinearLayout(activity);
@@ -1073,7 +1410,7 @@ public final class StorageAnalyzerDialog {
             boolean expanded = expandedDupHashes.contains(g.hashHex);
             TextView tvHead = new TextView(activity);
             tvHead.setText((i + 1) + ". " + StorageModels.formatBytes(g.fileSize) + " x " + g.files.size()
-                    + " | 多出 " + StorageModels.formatBytes(g.getWastedBytes()) + (expanded ? " 收起" : " 展开"));
+                    + " | 多出 " + StorageModels.formatBytes(g.getWastedBytes()) + (expanded ? " [收起]" : " [展开]"));
             tvHead.setTextSize(12f);
             tvHead.getPaint().setFakeBoldText(true);
             tvHead.setTextColor(textColor);
@@ -1098,7 +1435,8 @@ public final class StorageAnalyzerDialog {
                             + " (" + StorageModels.formatDate(fe.mtimeMs) + ")");
                     tvF.setTextSize(10.5f);
                     tvF.setTextColor(textColor);
-                    tvF.setPadding(0, dp(2f), 0, dp(2f));
+                    tvF.setPadding(0, dp(3f), 0, dp(3f));
+                    tvF.setOnClickListener(v -> showFileHeadPreview(fe.path));
                     tvF.setOnLongClickListener(v -> {
                         UiUtils.copyToClipboard(activity, "qq_dup_path", fe.path);
                         ToastHelper.show(activity, "已复制文件路径");
@@ -1115,6 +1453,7 @@ public final class StorageAnalyzerDialog {
     private void renderLargeFiles(ScanResult res) {
         LinearLayout card = makeCard();
         card.addView(makeTitle("单文件占用 Top " + res.topFiles.size()));
+        card.addView(makeBody("点击文件可预览开头 256 字节，长按复制完整路径"));
         if (!res.topFiles.isEmpty()) {
             long base = Math.max(1L, res.topFiles.get(0).size);
             for (int i = 0; i < res.topFiles.size(); i++) {
@@ -1189,32 +1528,6 @@ public final class StorageAnalyzerDialog {
 
     private interface BoolListener {
         void onChanged(boolean checked);
-    }
-
-    private View makeToggleOption(String label, boolean initial, BoolListener listener) {
-        final boolean[] state = new boolean[]{initial};
-        LinearLayout row = new LinearLayout(activity);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(0, dp(2f), dp(6f), dp(2f));
-
-        final TextView box = makeCheckBoxVisual(state[0], accentColor);
-        row.addView(box);
-
-        TextView tv = new TextView(activity);
-        tv.setText(label);
-        tv.setTextSize(12f);
-        tv.setTextColor(textColor);
-        tv.setSingleLine(true);
-        tv.setPadding(dp(7f), 0, 0, 0);
-        row.addView(tv);
-
-        row.setOnClickListener(v -> {
-            state[0] = !state[0];
-            styleCheckBoxVisual(box, state[0], accentColor);
-            if (listener != null) listener.onChanged(state[0]);
-        });
-        return row;
     }
 
     private TextView makeCheckBoxVisual(boolean checked, int color) {
@@ -1326,6 +1639,8 @@ public final class StorageAnalyzerDialog {
         btnCopy.setEnabled(enabled);
         btnExport.setTextColor(enabled ? accentColor : subTextColor);
         btnCopy.setTextColor(enabled ? accentColor : subTextColor);
+        btnExport.setAlpha(enabled ? 1.0f : 0.48f);
+        btnCopy.setAlpha(enabled ? 1.0f : 0.48f);
     }
 
     private void postProgress(int gen, String phase, String stats, String path) {
