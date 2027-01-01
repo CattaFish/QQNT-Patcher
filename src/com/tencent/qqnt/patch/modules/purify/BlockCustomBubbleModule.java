@@ -63,7 +63,7 @@ public class BlockCustomBubbleModule implements IPatchModule {
 
     @Override
     public String getSubName() {
-        return "屏蔽聊天中他人的个性化气泡，保留自己的气泡";
+        return "屏蔽聊天中他人的个性化气泡";
     }
 
     @Override
