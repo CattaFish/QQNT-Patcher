@@ -25,6 +25,7 @@ import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import com.tencent.qqnt.patch.AppContext;
 import com.tencent.qqnt.patch.modules.misc.CustomUiModule;
 import com.tencent.qqnt.patch.uiengine.theme.ThemeManager;
 import com.tencent.qqnt.patch.uiengine.theme.UiTheme;
@@ -38,7 +39,7 @@ import java.util.WeakHashMap;
 
 /**
  * 全局 QQCustomDialog 液态玻璃适配器：
- * - 登录/注册页对齐折射缓存壁纸并跟随 custom_ui 外观模式；非登录页抓取真实窗口画面并严格跟随 QQ 内部日夜
+ * - 登录/注册页对齐折射缓存壁纸并跟随 custom_ui 外观模式；非登录页优先走实时跨窗口模糊/动态 PixelCopy 并跟随 QQ 内部日夜
  * - 代理重着色消息区 ClickableSpan / ForegroundColorSpan（保留危险红语义色），支持免重启热切换与复原
  */
 public final class QQCustomDialogStyler {
@@ -126,6 +127,12 @@ public final class QQCustomDialogStyler {
         UiTheme probeTheme = ThemeManager.loadActiveTheme(ctx);
         String resolvedScene = SceneBackdropRegistry.resolveSceneKey(hostAct, probeTheme);
         boolean allowSceneCache = (resolvedScene != null);
+        if (hostAct == null && !allowSceneCache) {
+            Activity curAct = AppContext.getCurrentActivity();
+            if (curAct != null && !curAct.isFinishing() && !curAct.isDestroyed()) {
+                hostAct = curAct;
+            }
+        }
         boolean curNight = allowSceneCache ? ThemeManager.isEffectiveNightMode() : isNightSafe();
         UiTheme theme = allowSceneCache
                 ? probeTheme
@@ -141,7 +148,11 @@ public final class QQCustomDialogStyler {
         if (st.decorated) {
             if (st.appliedThemeVersion == curVer && st.appliedNight == curNight
                     && st.appliedSceneCache == allowSceneCache) {
-                return;
+                Drawable curBg = rootView.getBackground();
+                if (curBg instanceof FloatingGlassCardDrawable) {
+                    ((FloatingGlassCardDrawable) curBg).syncHostAndWindow();
+                    return;
+                }
             }
             restoreDialogState(dialog, st);
         }
@@ -165,12 +176,14 @@ public final class QQCustomDialogStyler {
         });
 
         FloatingGlassCardDrawable cardBg = new FloatingGlassCardDrawable(
-                ctx, rootView, hostAct, theme, sceneKey, allowSceneCache, DIALOG_RADIUS_DP);
+                ctx, rootView, hostAct, dialog, theme, sceneKey, allowSceneCache, DIALOG_RADIUS_DP);
         rootView.setBackground(cardBg);
+        snap.addCleanup(cardBg::release);
         try {
             rootView.setClipToOutline(true);
         } catch (Throwable ignored) {}
         GlassSupport.attachLiveRefractionTracker(rootView);
+        cardBg.attachLifecycle();
 
         TextView titleTv = getFieldOrNull(dialog, "title", TextView.class);
         TextView msgTv = getFieldOrNull(dialog, "text", TextView.class);
@@ -259,7 +272,7 @@ public final class QQCustomDialogStyler {
         if (allowSceneCache) {
             lp.dimAmount = theme.isNight ? 0.08f : 0.04f;
         } else {
-            lp.dimAmount = theme.isNight ? 0.14f : 0.08f;
+            lp.dimAmount = theme.isNight ? 0.22f : 0.12f;
         }
         try {
             window.setAttributes(lp);
