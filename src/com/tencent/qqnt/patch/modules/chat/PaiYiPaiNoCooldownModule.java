@@ -33,7 +33,7 @@ public class PaiYiPaiNoCooldownModule implements IPatchModule {
 
     @Override
     public String getSubName() {
-        return "移除拍一拍客户端 10 秒冷却限制，并防止连拍后误打开资料页";
+        return "移除拍一拍客户端 10 秒冷却限制";
     }
 
     @Override
