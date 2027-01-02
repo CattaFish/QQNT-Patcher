@@ -38,6 +38,7 @@ env:
     protobuf.jar https://repo1.maven.org/maven2/com/google/protobuf/protobuf-java/3.25.3/protobuf-java-3.25.3.jar
     android.jar https://raw.githubusercontent.com/Sable/android-platforms/master/android-30/android.jar
     arsclib.jar https://repo1.maven.org/maven2/io/github/reandroid/ARSCLib/1.4.0/ARSCLib-1.4.0.jar
+    apksig.jar https://dl.google.com/dl/android/maven2/com/android/tools/build/apksig/8.3.0/apksig-8.3.0.jar
 
 jobs:
   build:
@@ -270,7 +271,7 @@ jobs:
           done
           ls -la tools/killer_lib/*/
 
-      - name: 12. 缓存基础组件与调试签名密钥
+      - name: 12. 缓存基础组件
         id: cache-tools
         uses: actions/cache@v4
         with:
@@ -284,10 +285,10 @@ jobs:
             qqPatch/tools/protobuf.jar
             qqPatch/tools/android.jar
             qqPatch/tools/arsclib.jar
-            qqPatch/tools/debug.keystore
-          key: ${{ runner.os }}-tools-jars-v1-${{ steps.resolve.outputs.tools_hash }}
+            qqPatch/tools/apksig.jar
+          key: ${{ runner.os }}-tools-jars-v2-${{ steps.resolve.outputs.tools_hash }}
 
-      - name: 13. 下载基础组件与初始化调试密钥
+      - name: 13. 下载基础组件
         if: steps.cache-tools.outputs.cache-hit != 'true'
         run: |
           python3 - << 'PYEOF'
@@ -324,17 +325,6 @@ jobs:
 
           with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
               list(pool.map(download, items))
-
-          ks = os.path.join(tools_dir, "debug.keystore")
-          if not os.path.exists(ks):
-              subprocess.run([
-                  "keytool", "-genkeypair", "-v",
-                  "-keystore", ks,
-                  "-alias", "androiddebugkey",
-                  "-keyalg", "RSA", "-keysize", "2048", "-validity", "10000",
-                  "-storepass", "android", "-keypass", "android",
-                  "-dname", "CN=Android Debug,O=Android,C=US",
-              ], check=True)
           PYEOF
           ls -la qqPatch/tools/
 
@@ -380,14 +370,88 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-build-cache-v1-${{ steps.resolve.outputs.apk_cache_key }}-${{ steps.resolve.outputs.tools_hash }}-
 
+      - name: 16.5 准备正式签名材料 (Secrets)
+        id: signing
+        env:
+          SIGNER: ${{ steps.resolve.outputs.signer }}
+          RELEASE_KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_B64 }}
+          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          TESTKEY_PK8_B64: ${{ secrets.TESTKEY_PK8_B64 }}
+          TESTKEY_CERT_B64: ${{ secrets.TESTKEY_CERT_B64 }}
+          SIGNING_LINEAGE_B64: ${{ secrets.SIGNING_LINEAGE_B64 }}
+        run: |
+          if [ "$SIGNER" = "none" ]; then
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # 未配置正式密钥（例如 fork 构建）时显式回退，并给产物文件名加上 _UNOFFICIAL_DEBUG 标记
+          if [ -z "$RELEASE_KEYSTORE_B64" ]; then
+            echo "::warning::未配置 RELEASE_KEYSTORE_B64，产物将使用临时 Debug 签名并标记为 _UNOFFICIAL_DEBUG"
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # 一旦配置了正式密钥库，则必须同时齐备旧 testkey、lineage.bin 和密钥库密码，防止静默误签
+          if [ -z "$RELEASE_KEYSTORE_PASSWORD" ] || [ -z "$TESTKEY_PK8_B64" ] || [ -z "$TESTKEY_CERT_B64" ] || [ -z "$SIGNING_LINEAGE_B64" ]; then
+            echo "Error: 已配置 RELEASE_KEYSTORE_B64，但缺少 RELEASE_KEYSTORE_PASSWORD / TESTKEY_PK8_B64 / TESTKEY_CERT_B64 / SIGNING_LINEAGE_B64" >&2
+            exit 1
+          fi
+
+          SIGN_DIR="${RUNNER_TEMP}/signing"
+          rm -rf "$SIGN_DIR"
+          mkdir -p "$SIGN_DIR"
+          chmod 700 "$SIGN_DIR"
+
+          python3 - << 'PYEOF'
+          import base64
+          import os
+
+          sign_dir = os.path.join(os.environ["RUNNER_TEMP"], "signing")
+          mapping = {
+              "RELEASE_KEYSTORE_B64": "release.p12",
+              "TESTKEY_PK8_B64": "testkey.pk8",
+              "TESTKEY_CERT_B64": "testkey.x509.pem",
+              "SIGNING_LINEAGE_B64": "lineage.bin",
+          }
+          for env_key, fname in mapping.items():
+              raw_b64 = "".join(os.environ[env_key].split())
+              data = base64.b64decode(raw_b64, validate=True)
+              if not data:
+                  raise SystemExit(f"Decoded secret is empty: {env_key}")
+              fp = os.path.join(sign_dir, fname)
+              with open(fp, "wb") as f:
+                  f.write(data)
+              os.chmod(fp, 0o600)
+          PYEOF
+
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
+          echo "dir=$SIGN_DIR" >> "$GITHUB_OUTPUT"
+
       - name: 17. 执行自动化构建与打包流水线
         id: build
         env:
           SIGNER: ${{ steps.resolve.outputs.signer }}
           QQ_VERSION: ${{ steps.resolve.outputs.qq_version }}
+          HAS_RELEASE_SIGN: ${{ steps.signing.outputs.enabled }}
+          SIGN_DIR: ${{ steps.signing.outputs.dir }}
+          PATCH_SIGN_KS_PASS: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          PATCH_SIGN_KEY_PASS: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          PATCH_SIGN_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
         run: |
           cd qqPatch
+          if [ "$HAS_RELEASE_SIGN" = "true" ]; then
+            export PATCH_REQUIRE_RELEASE_SIGN=1
+            export PATCH_SIGN_KS="${SIGN_DIR}/release.p12"
+            export PATCH_OLD_PK8="${SIGN_DIR}/testkey.pk8"
+            export PATCH_OLD_CERT="${SIGN_DIR}/testkey.x509.pem"
+            export PATCH_SIGN_LINEAGE="${SIGN_DIR}/lineage.bin"
+            export PATCH_MIN_SDK=24
+            export PATCH_ROTATION_MIN_SDK=28
+          fi
+
           python3 patcher.py --signer="$SIGNER" QQ.apk QQ_Patched.apk
+
           python3 - << 'PYEOF'
           import json
           import os
@@ -404,7 +468,15 @@ jobs:
                       pass
 
           safe_ver = re.sub(r'[^A-Za-z0-9._-]+', '_', ver).strip('._-') or "custom"
-          out_name = f"QQ_{safe_ver}_Patched.apk"
+          signer = os.environ.get("SIGNER", "killer")
+          if signer == "none":
+              suffix = "Unsigned"
+          elif os.environ.get("HAS_RELEASE_SIGN") == "true":
+              suffix = "Patched"
+          else:
+              suffix = "Patched_UNOFFICIAL_DEBUG"
+
+          out_name = f"QQ_{safe_ver}_{suffix}.apk"
           if not os.path.isfile("QQ_Patched.apk"):
               raise SystemExit("QQ_Patched.apk not found")
           if out_name != "QQ_Patched.apk":
@@ -414,6 +486,10 @@ jobs:
               f.write(f"apk_name={out_name}\n")
           print(f"Output APK: {out_name} ({os.path.getsize(out_name) / (1024 * 1024):.2f} MB)")
           PYEOF
+
+      - name: 17.5 清理临时签名密钥
+        if: always()
+        run: rm -rf "${RUNNER_TEMP}/signing"
 
       - name: 18. 上传编译产物
         uses: actions/upload-artifact@v7
@@ -434,6 +510,7 @@ jobs:
         env:
           QQ_VERSION: ${{ steps.resolve.outputs.qq_version }}
           SIGNER: ${{ steps.resolve.outputs.signer }}
+          RELEASE_SIGN_ENABLED: ${{ steps.signing.outputs.enabled }}
           APK_NAME: ${{ steps.build.outputs.apk_name }}
           CACHE_NEOAPK: ${{ steps.cache-neoapk.outputs.cache-hit }}
           CACHE_NATIVE: ${{ steps.cache-killer-native.outputs.cache-hit }}
@@ -447,6 +524,7 @@ jobs:
             echo "- **触发方式**: \`${{ github.event_name }}\`"
             echo "- **目标 QQ 版本**: \`${QQ_VERSION}\`"
             echo "- **签名模式**: \`${SIGNER}\`"
+            echo "- **正式 V3 轮换签名**: \`${RELEASE_SIGN_ENABLED:-false}\`"
             if [ -n "$APK_NAME" ] && [ -f "qqPatch/${APK_NAME}" ]; then
               SIZE_MB=$(python3 -c 'import os, sys; print("%.2f MB" % (os.path.getsize(sys.argv[1]) / (1024 * 1024)))' "qqPatch/${APK_NAME}")
               echo "- **产物文件**: \`${APK_NAME}\`"

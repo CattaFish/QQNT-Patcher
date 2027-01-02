@@ -1,10 +1,16 @@
 # -*- coding: utf-8 -*-
 import os
 import sys
-import subprocess
 from .base import BaseProvider
+from .apksig_helper import (
+    has_release_signing_env,
+    is_release_signing_required,
+    sign_apk_with_rotation,
+    verify_apk,
+)
 from .. import killer_config as KC
 from ..context import Colors
+
 
 class KillerProvider(BaseProvider):
     name = "killer"
@@ -47,18 +53,33 @@ class KillerProvider(BaseProvider):
             ctx.log("ERR", "host_entry_path 为空，终止 Killer 打包")
             sys.exit(1)
 
-        ctx.log("INFO", f"启动 NeoPacker 流式装配引擎 ({Colors.CYAN}Killer模式 / 原包数据复用 / V2原地签名{Colors.RESET})")
+        # 检测到正式签名环境变量时，NeoPacker 仅做数据复用装配 (--no-sign)，
+        # 避免事后跑 apksigner sign/zipalign 破坏复用偏移，再由 RotationSigner 原地注入 V2/V3 签名块
+        use_release = has_release_signing_env()
+        if is_release_signing_required() and not use_release:
+            ctx.log("ERR", "已启用 PATCH_REQUIRE_RELEASE_SIGN=1，但未检测到正式签名密钥配置")
+            sys.exit(1)
 
-        keystore_path = self._ensure_keystore(ctx)
         neoapk_jar = os.path.join(ctx.tools_dir, "neoapk.jar")
         inject_dir = os.path.join(ctx.work_dir, "inject")
-
         cp = ctx.join_classpath(neoapk_jar, ctx.engine_bin)
-        cmd = [
-            "java", "-cp", cp, "com.tencent.qqnt.patcher.NeoPacker",
-            ctx.input_apk, out_apk, inject_dir, keystore_path,
-            f"--host-path={ctx.host_entry_path}",
-        ]
+
+        if use_release:
+            ctx.log("INFO", f"启动 NeoPacker 流式装配引擎 ({Colors.CYAN}Killer模式 / 原包数据复用 / 移交 RotationSigner{Colors.RESET})")
+            cmd = [
+                "java", "-cp", cp, "com.tencent.qqnt.patcher.NeoPacker",
+                ctx.input_apk, out_apk, inject_dir, "--no-sign",
+                f"--host-path={ctx.host_entry_path}",
+            ]
+        else:
+            ctx.log("WARN", "未配置正式签名密钥，回退使用本地 debug.keystore (非正式包，无法覆盖正式包)")
+            ctx.log("INFO", f"启动 NeoPacker 流式装配引擎 ({Colors.CYAN}Killer模式 / 原包数据复用 / V2原地签名{Colors.RESET})")
+            keystore_path = self._ensure_keystore(ctx)
+            cmd = [
+                "java", "-cp", cp, "com.tencent.qqnt.patcher.NeoPacker",
+                ctx.input_apk, out_apk, inject_dir, keystore_path,
+                f"--host-path={ctx.host_entry_path}",
+            ]
 
         def handle_packer_output(line):
             if "数据复用完成:" in line:
@@ -66,6 +87,8 @@ class KillerProvider(BaseProvider):
                 print(f"  {Colors.CYAN}│{Colors.RESET} 数据复用映射: {Colors.BOLD}{m_count}{Colors.RESET}")
             elif "V2 签名完成" in line:
                 print(f"  {Colors.CYAN}│{Colors.RESET} V2 原地签名: {Colors.GREEN}OK{Colors.RESET}")
+            elif use_release and "跳过签名阶段" in line:
+                print(f"  {Colors.CYAN}│{Colors.RESET} 签名阶段移交: {Colors.CYAN}RotationSigner (V2 + V3){Colors.RESET}")
             elif "致命异常" in line or "[ERROR]" in line:
                 ctx.log("ERR", line)
 
@@ -74,14 +97,9 @@ class KillerProvider(BaseProvider):
             ctx.log("ERR", "NeoPacker 打包流程失败！")
             sys.exit(1)
 
-        # 官方 apksigner 验签
-        apksigner_bin = ctx.find_tool("apksigner")
-        if os.path.isfile(apksigner_bin):
-            ret_verify = subprocess.run(
-                [apksigner_bin, "verify", "--min-sdk-version", "24", out_apk],
-                capture_output=True, text=True
-            )
-            if ret_verify.returncode == 0:
-                ctx.log("OK", "官方 apksigner (min-sdk=24) 签名链校验通过")
-            else:
-                ctx.log("WARN", f"apksigner 校验提示: {ret_verify.stderr.strip()}")
+        if use_release:
+            # 正式签名模式：原地注入签名块并强制执行 apksigner 校验
+            sign_apk_with_rotation(ctx, out_apk, out_apk)
+        else:
+            # 调试回退模式：官方 apksigner 验签（仅告警不阻断）
+            verify_apk(ctx, out_apk, strict=False)
