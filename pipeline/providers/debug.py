@@ -3,8 +3,7 @@ import os
 import sys
 from .base import BaseProvider
 from .apksig_helper import (
-    has_release_signing_env,
-    is_release_signing_required,
+    prepare_release_signing,
     sign_apk_with_rotation,
 )
 from ..context import Colors
@@ -14,11 +13,8 @@ class DebugSignerProvider(BaseProvider):
     name = "debug"
 
     def sign(self, ctx, in_apk, out_apk):
-        # 纯净模式（无 Killer 壳）在配置了正式签名环境变量时，同样统一走 RotationSigner 签名
-        use_release = has_release_signing_env()
-        if is_release_signing_required() and not use_release:
-            ctx.log("ERR", "已启用 PATCH_REQUIRE_RELEASE_SIGN=1，但未检测到正式签名密钥配置")
-            sys.exit(1)
+        # 纯净模式（无 Killer 壳）在检测到正式签名环境变量或 .signing/ 时，同样统一走 RotationSigner 签名
+        use_release, sign_env = prepare_release_signing(ctx)
 
         neoapk_jar = os.path.join(ctx.tools_dir, "neoapk.jar")
         inject_dir = os.path.join(ctx.work_dir, "inject")
@@ -53,6 +49,6 @@ class DebugSignerProvider(BaseProvider):
             sys.exit(1)
 
         if use_release:
-            sign_apk_with_rotation(ctx, out_apk, out_apk)
+            sign_apk_with_rotation(ctx, out_apk, out_apk, env_overrides=sign_env)
         else:
             ctx.log("OK", "纯净打包签名完成")

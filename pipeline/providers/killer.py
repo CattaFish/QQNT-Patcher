@@ -3,8 +3,7 @@ import os
 import sys
 from .base import BaseProvider
 from .apksig_helper import (
-    has_release_signing_env,
-    is_release_signing_required,
+    prepare_release_signing,
     sign_apk_with_rotation,
     verify_apk,
 )
@@ -53,12 +52,9 @@ class KillerProvider(BaseProvider):
             ctx.log("ERR", "host_entry_path 为空，终止 Killer 打包")
             sys.exit(1)
 
-        # 检测到正式签名环境变量时，NeoPacker 仅做数据复用装配 (--no-sign)，
+        # 检测到正式签名环境变量或 .signing/ 时，NeoPacker 仅做数据复用装配 (--no-sign)，
         # 避免事后跑 apksigner sign/zipalign 破坏复用偏移，再由 RotationSigner 原地注入 V2/V3 签名块
-        use_release = has_release_signing_env()
-        if is_release_signing_required() and not use_release:
-            ctx.log("ERR", "已启用 PATCH_REQUIRE_RELEASE_SIGN=1，但未检测到正式签名密钥配置")
-            sys.exit(1)
+        use_release, sign_env = prepare_release_signing(ctx)
 
         neoapk_jar = os.path.join(ctx.tools_dir, "neoapk.jar")
         inject_dir = os.path.join(ctx.work_dir, "inject")
@@ -99,7 +95,7 @@ class KillerProvider(BaseProvider):
 
         if use_release:
             # 正式签名模式：原地注入签名块并强制执行 apksigner 校验
-            sign_apk_with_rotation(ctx, out_apk, out_apk)
+            sign_apk_with_rotation(ctx, out_apk, out_apk, env_overrides=sign_env)
         else:
-            # 调试回退模式：官方 apksigner 验签（仅告警不阻断）
+            # 调试回退模式：官方 apksigner 验签
             verify_apk(ctx, out_apk, strict=False)
