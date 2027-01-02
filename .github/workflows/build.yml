@@ -46,12 +46,12 @@ jobs:
 
     steps:
       - name: 1. Checkout qqPatch
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           path: 'qqPatch'
 
       - name: 2. Checkout NeoApk
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: 'HSSkyBoy/NeoApk'
           path: 'NeoApk'
@@ -155,21 +155,21 @@ jobs:
           PYEOF
 
       - name: 4. Setup Java 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: 'temurin'
           java-version: '17'
 
       - name: 5. 缓存 NeoApk 构建产物
         id: cache-neoapk
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: qqPatch/tools/neoapk.jar
           key: ${{ runner.os }}-neoapk-jar-v1-${{ steps.resolve.outputs.neoapk_commit }}
 
       - name: 6. 缓存 NeoApk Gradle 依赖
         if: steps.cache-neoapk.outputs.cache-hit != 'true'
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.gradle/caches
@@ -206,7 +206,7 @@ jobs:
 
       - name: 8. 缓存 killer_native (libzcraft.so)
         id: cache-killer-native
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             qqPatch/tools/killer_lib/arm64-v8a/libzcraft.so
@@ -273,7 +273,7 @@ jobs:
 
       - name: 12. 缓存基础组件
         id: cache-tools
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             qqPatch/tools/baksmali.jar
@@ -337,7 +337,7 @@ jobs:
 
       - name: 14. 缓存官方原版 QQ.apk
         id: cache-qq-apk
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: qqPatch/QQ.apk
           key: ${{ runner.os }}-qq-apk-v1-${{ steps.resolve.outputs.apk_cache_key }}
@@ -361,9 +361,9 @@ jobs:
           touch -d "@$(stat -c %Y QQ.apk)" QQ.apk
           ls -lh QQ.apk
 
-      - name: 16. 缓存 patcher 增量构建产物 (build_cache)
+      - name: 16. 恢复 patcher 增量构建产物 (build_cache)
         id: cache-build
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v6
         with:
           path: qqPatch/build_cache
           key: ${{ runner.os }}-build-cache-v1-${{ steps.resolve.outputs.apk_cache_key }}-${{ steps.resolve.outputs.tools_hash }}-${{ steps.resolve.outputs.neoapk_commit }}-${{ hashFiles('qqPatch/patcher.py', 'qqPatch/DexPatcher.java', 'qqPatch/compile_stubs/**', 'qqPatch/src/**', 'qqPatch/rules/**', 'qqPatch/pipeline/**', 'qqPatch/killer/**', 'qqPatch/icons/**', 'qqPatch/preset_plugins/**', 'qqPatch/tools/*.java') }}
@@ -491,6 +491,13 @@ jobs:
         if: always()
         run: rm -rf "${RUNNER_TEMP}/signing"
 
+      - name: 17.8 保存 patcher 增量构建产物 (build_cache)
+        if: steps.cache-build.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: qqPatch/build_cache
+          key: ${{ runner.os }}-build-cache-v1-${{ steps.resolve.outputs.apk_cache_key }}-${{ steps.resolve.outputs.tools_hash }}-${{ steps.resolve.outputs.neoapk_commit }}-${{ hashFiles('qqPatch/patcher.py', 'qqPatch/DexPatcher.java', 'qqPatch/compile_stubs/**', 'qqPatch/src/**', 'qqPatch/rules/**', 'qqPatch/pipeline/**', 'qqPatch/killer/**', 'qqPatch/icons/**', 'qqPatch/preset_plugins/**', 'qqPatch/tools/*.java') }}
+
       - name: 18. 上传编译产物
         uses: actions/upload-artifact@v7
         with:
@@ -499,7 +506,7 @@ jobs:
           retention-days: 7
 
       - name: 19. 上传 killer_libs (供本地离线复用)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: killer_libs
           path: qqPatch/tools/killer_lib/**
@@ -516,8 +523,16 @@ jobs:
           CACHE_NATIVE: ${{ steps.cache-killer-native.outputs.cache-hit }}
           CACHE_TOOLS: ${{ steps.cache-tools.outputs.cache-hit }}
           CACHE_APK: ${{ steps.cache-qq-apk.outputs.cache-hit }}
-          CACHE_BUILD: ${{ steps.cache-build.outputs.cache-hit }}
+          CACHE_BUILD_HIT: ${{ steps.cache-build.outputs.cache-hit }}
+          CACHE_BUILD_MATCHED: ${{ steps.cache-build.outputs.cache-matched-key }}
         run: |
+          if [ "${CACHE_BUILD_HIT}" = "true" ]; then
+            BUILD_CACHE_STATUS="true"
+          elif [ -n "${CACHE_BUILD_MATCHED}" ]; then
+            BUILD_CACHE_STATUS="partial"
+          else
+            BUILD_CACHE_STATUS="false"
+          fi
           {
             echo "### QQNT-Patcher 构建报告"
             echo ""
@@ -537,5 +552,5 @@ jobs:
             echo "| killer_native (.so) | \`${CACHE_NATIVE:-false}\` |"
             echo "| 基础组件 JARs | \`${CACHE_TOOLS:-false}\` |"
             echo "| 官方原版 QQ.apk | \`${CACHE_APK:-false}\` |"
-            echo "| build_cache (DEX/规则缓存) | \`${CACHE_BUILD:-false}\` |"
+            echo "| build_cache (DEX/规则缓存) | \`${BUILD_CACHE_STATUS}\` |"
           } >> "$GITHUB_STEP_SUMMARY"
