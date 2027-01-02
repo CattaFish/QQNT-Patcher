@@ -3,7 +3,7 @@
 主人好喵！欢迎来到 QQNT-Patcher~ 这是一个专门给 Android QQNT 做修补、去签和跑脚本的小工具，不用 Root 也不用装 Xposed 或 LSPosed 框架就能直接用喵！
 
 - Telegram 频道：[ZcraftMod](https://t.me/ZcraftMod)
-- GitHub 仓库：[Cattafish/QQNT-Patcher](https://github.com/Cattafish/QQNT-Patcher)
+- GitHub 仓库：[Cattafish/QQNT-Patcher](https://github.com/CattaFish/QQNT-Patcher)
 
 ---
 
@@ -15,16 +15,24 @@ QQNT-Patcher 会在本地把官方 QQ 安装包拆开，通过直接修改 DEX �
 
 ## 实现原理
 
-- **打包与去签**：用 NeoApk 把原版 QQ 塞进 `assets/Zcraft/meow.apk`，没改到的资源直接复用原包数据，不占多余体积，同时保留原本的 `META-INF/` 证书文件并重新做 V2 签名。运行时注入 `libzcraft.so` 和 Java 代理拦住底层 IO 和系统签名校验；我们自己加进去的 `assets/` 文件通过 `PatchAssetHelper` 直接从外层包体读取。
-- **构建流程**：打包脚本按 5 个步骤跑：检查工具并编译扩展代码 -> 提取原包信息并扫 DEX 定位要改的方法 -> 用 `DexPatcher` 修改目标 DEX -> 整理要注入的 DEX、so 库、图标和配置 -> 打包并签名。
-- **规则扫描**：各个功能的修改规则放在 `rules/` 下，运行前自动读取。大部分规则通过特征字符串动态查找类名和方法名，尽量不写死混淆名，QQ 升级后也不容易失效。
+核心做法是直接修改官方 QQ 的 DEX 字节码，注入功能与去签模块后重新签名。
+
+- **去签原理**：打包时会将原版 QQ 放进 `assets/Zcraft/meow.apk`，未改动的文件共用同一份数据，包体积只会增加改过 Dex 和新增的库的体积。运行时，`libzcraft.so` 和 Java 代理会拦截签名与安装包读取请求，让 QQ 看到内嵌的原版信息；新增的资源则通过 `PatchAssetHelper` 从外层读取。这样无需 Root 或 Xposed 框架即可安装使用。
+- **签名方式**：重打包后无法保留腾讯签名，常规重签工具又会破坏上述共享数据布局，因此项目会直接将签名块原地写入 APK。配置正式密钥后使用 V2 + V3 轮换签名：Android 9 及以上可从旧 `testkey` 无缝覆盖升级到正式私钥，Android 7–8.1 仍兼容 V2；未配置时回退至本地 `debug.keystore`。
+- **动态定位**：各功能的修改规则存放在 `rules/` 目录，主要依据相对固定的字符串特征查找目标类和方法，不写死混淆名称，QQ 升级后大多数规则仍可继续生效。
+- **打包流程**：
+  1. 检查构建工具，编译扩展代码；
+  2. 提取原包信息，扫描 DEX 定位修改点；
+  3. 修改目标 DEX（未变动的分包复用缓存）；
+  4. 汇总 DEX、so 库、图标与配置；
+  5. 拼装 APK 并原地写入签名。
 
 ---
 
 ## 兼容版本
 
-- **支持版本**：QQ `9.2.90` ~ `9.5.0`
-- **支持架构**：打包时会看原包里带了哪些架构的库再注入对应的 `libzcraft.so`，比如纯 64 位包只会注入 `arm64-v8a`。
+- **支持版本**：QQ `9.2.90` ~ `9.5.5`
+- **支持架构**：按原包自带的架构注入对应的 `libzcraft.so`。
 
 ---
 
@@ -163,6 +171,9 @@ curl -L -o tools/protobuf.jar https://repo1.maven.org/maven2/com/google/protobuf
 
 # Android 编译期桩库
 curl -L -o tools/android.jar https://raw.githubusercontent.com/Sable/android-platforms/master/android-30/android.jar
+
+# 正式签名与 V3 轮换依赖（仅使用自有私钥 / .signing/ 时需要）
+curl -f -L -o tools/apksig.jar https://dl.google.com/dl/android/maven2/com/android/tools/build/apksig/8.3.0/apksig-8.3.0.jar
 ```
 
 ---
@@ -185,7 +196,7 @@ python3 patcher.py QQ.apk QQ_Patched.apk
 ```
 
 #### 方式 B：Debug 签名打包
-不注入去签壳也不嵌原包，直接使用 Debug 密钥签名，包体积更小，适合系统已经做了核心破解的环境：
+不注入去签壳也不嵌原包，直接使用 Debug 密钥签名，配置了 .signing/ 或正式密钥时同样走正式签名：
 ```bash
 python3 patcher.py --signer=debug QQ.apk QQ_Patched.apk
 # 也可以简写为
@@ -219,6 +230,11 @@ python3 scan_files.py --check
 python3 tests/run_tests.py
 ```
 
+#### 可选：自有私钥与 V3 轮换签名
+- **默认回退**：未配置任何正式密钥时，本地构建会自动回退到 `tools/debug.keystore` 并打印警告；GitHub Actions 未配置 Secrets 时，产物文件名会自动带上 `_UNOFFICIAL_DEBUG` 后缀，不会与正式包混淆。
+- **本地 `.signing/` 自动探测**：将 `release.p12`（或 `release.jks`）、`testkey.pk8`、`testkey.x509.pem`、`lineage.bin` 放进项目根目录 `.signing/`（已被 `.gitignore` 忽略），直接运行 `python3 patcher.py` 即可自动启用正式 V2 + V3 轮换签名。密钥库密码可通过环境变量 `PATCH_SIGN_KS_PASS` 提供，或运行到签名阶段时交互输入。
+- **环境变量 / CI Secrets**：支持显式环境变量 `PATCH_SIGN_KS`、`PATCH_SIGN_ALIAS`、`PATCH_SIGN_KS_PASS`、`PATCH_SIGN_KEY_PASS`、`PATCH_OLD_PK8`、`PATCH_OLD_CERT`、`PATCH_SIGN_LINEAGE`、`PATCH_MIN_SDK`、`PATCH_ROTATION_MIN_SDK`（优先级高于 `.signing/`）。GitHub Actions 对应的 Secrets 为 `RELEASE_KEYSTORE_B64`、`RELEASE_KEYSTORE_PASSWORD`、`RELEASE_KEY_ALIAS`、`RELEASE_KEY_PASSWORD`（可选）、`TESTKEY_PK8_B64`、`TESTKEY_CERT_B64`、`SIGNING_LINEAGE_B64`。
+
 ---
 
 ## 项目结构
@@ -243,7 +259,8 @@ QQNT-Patcher/
 ├── compile_stubs/                 # 仅参与编译期 javac 的宿主桩类
 ├── tools/                         # 打包工具链与依赖库
 │   ├── NeoPacker.java             # 负责流式打包、复用原包条目和 V2 签名
-│   └── IconManifestPatcher.java   # 修改 Manifest 和 resources.arsc 注入桌面图标与名称
+│   ├── IconManifestPatcher.java   # 修改 Manifest 和 resources.arsc 注入桌面图标与名称
+│   └── RotationSigner.java        # 基于 apksig 原地注入 V2/V3 签名块与轮换链
 ├── killer/                        # 去签 Application Java 模板与 stub
 ├── killer_native/                 # libzcraft.so 的 C 源码与 xHook
 ├── assets/                        # 图标、内置主题和版本字典等静态资产
@@ -269,6 +286,7 @@ QQNT-Patcher/
 - [QFun](https://github.com/oneQAQone/QFun)：提供 QQNT 防撤回思路、脚本引擎与 API 设计参考
 - [Smali / Baksmali / Dexlib2](https://github.com/JesusFreke/smali)：提供 DEX 反汇编与重汇编支持
 - [ARSCLib](https://github.com/REAndroid/ARSCLib)：提供 Manifest 与资源表修改支持
+- [apksig](https://android.googlesource.com/platform/tools/apksig/)：提供 APK Signature Scheme v2/v3 原地签名块与轮换链支持
 
 ---
 
